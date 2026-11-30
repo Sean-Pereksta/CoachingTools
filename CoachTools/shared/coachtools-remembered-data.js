@@ -167,25 +167,40 @@
         const db = request.result;
         if (!db.objectStoreNames.contains(HANDLE_STORE)) db.createObjectStore(HANDLE_STORE);
       };
-      request.onsuccess = () => resolve(request.result);
+      let blocked = false;
+      request.onblocked = () => {
+        blocked = true;
+        reject(new Error('Remembered-folder storage is blocked by another tab.'));
+      };
+      request.onsuccess = () => {
+        const db = request.result;
+        if (blocked) {
+          db.close();
+          return;
+        }
+        db.onversionchange = () => db.close();
+        resolve(db);
+      };
       request.onerror = () => reject(request.error || new Error('Could not open remembered-folder storage.'));
     });
   }
   async function loadSavedHandle() {
     const version = handleVersion;
+    let db;
     try {
-      const db = await openHandleDb();
+      db = await openHandleDb();
       const handle = await new Promise((resolve, reject) => {
         const tx = db.transaction(HANDLE_STORE, 'readonly');
         const request = tx.objectStore(HANDLE_STORE).get(HANDLE_KEY);
         request.onsuccess = () => resolve(request.result || null);
         request.onerror = () => reject(request.error || new Error('Could not read the saved folder.'));
+        tx.onabort = () => reject(tx.error || new Error('Reading the saved folder was interrupted.'));
       });
-      db.close();
       if (version === handleVersion) cachedDirectoryHandle = handle && handle.kind === 'directory' ? handle : null;
     } catch (_) {
       if (version === handleVersion) cachedDirectoryHandle = null;
     } finally {
+      if (db) db.close();
       handleLoaded = true;
       refreshAvailabilityNote();
     }
@@ -293,9 +308,14 @@
     return new Promise(resolve => {
       function finish(confirmed) {
         dialog.oncancel = confirm.onclick = null;
-        dialog.close();
+        dialog.removeEventListener('close', onClose);
+        if (dialog.open) dialog.close();
         resolve(confirmed);
       }
+      function onClose() {
+        if (!dialog.open) finish(false);
+      }
+      dialog.addEventListener('close', onClose);
       confirm.onclick = () => finish(true);
       dialog.oncancel = event => {
         event.preventDefault();
@@ -405,7 +425,8 @@
     }));
   }
   function finishProgress(summary, options) {
-    setProgress(100, options && options.warning ? 'Review needed' : 'Ready', '', options && options.count || '', summary);
+    const status = options?.cancelled ? 'Cancelled' : options?.warning ? 'Review needed' : 'Ready';
+    setProgress(100, status, '', options?.count || '', summary);
     const close = $('importClose');
     if (close) close.hidden = false;
   }
@@ -434,7 +455,9 @@
       note.textContent = 'This browser cannot remember a local folder. Use Chrome or Edge, or use Clean Upload / Data Manager for manual file selection.';
     }
   }
-  function delegateToLauncherScanner() {
+  function delegateToLauncherScanner(rememberedNames) {
+    const desktop = root.CoachToolsDesktop;
+    if (typeof desktop?.scanStorage === 'function') return desktop.scanStorage({ manual: true, rememberedNames });
     const proxy = root.document.createElement('button');
     proxy.type = 'button';
     proxy.hidden = true;
@@ -444,32 +467,17 @@
     proxy.remove();
   }
 
-  async function updateFromRememberedDirectory() {
+  async function updateFromRememberedDirectory(baseline, rememberedNames) {
     const importer = root.CoachToolsImport;
-    const baselineApi = root.CoachToolsCleanUploadBaseline;
     if (!importer || typeof importer.analyzeFiles !== 'function' || typeof importer.saveRecognizedEntry !== 'function') {
-      showToast('CoachTools shared import services are not ready yet. Try Update Data again.', 5600);
-      return;
-    }
-
-    // remembered-scope sees the same Update Data click first. Cancel its older
-    // planning mode so this path can literally replay the Clean Upload contract
-    // instead of resolving a second, potentially conflicting "active" scope.
-    if (baselineApi && typeof baselineApi.cancelPending === 'function') baselineApi.cancelPending();
-
-    const baseline = baselineApi && typeof baselineApi.getBaseline === 'function'
-      ? baselineApi.getBaseline()
-      : readJson(BASELINE_KEY, null);
-    if (!baseline || !baseline.scope || !Array.isArray(baseline.datasetTypes) || !baseline.datasetTypes.length) {
-      finishProgress('Update Data needs one successful Clean Upload first. No existing data was changed.', { warning: true });
-      showToast('Run Clean Upload once first. Update Data will then reuse that exact scope and source set.', 6500);
+      finishProgress('CoachTools shared import services are still loading. Try Update Data again.', { warning: true });
       return;
     }
 
     const directory = await resolveDirectoryForClick();
     if (!directory) {
       const manualInput = $('quickDataInput');
-      showToast('Remembered folders are not supported here. Opening manual file selection instead.', 5200);
+      finishProgress('This browser cannot reopen the saved folder. Select your updated reports manually.', { warning: true });
       if (manualInput) manualInput.click();
       return;
     }
@@ -494,7 +502,6 @@
       return;
     }
 
-    const rememberedNames = readJson(SOURCE_NAMES_KEY, {});
     const matched = selectBaselineCandidates(records, baseline, rememberedNames);
     if (!matched.length) { finishProgress('No matching files found for your selected sources. Existing data is unchanged.',{warning:false}); return; }
 
@@ -520,9 +527,7 @@
     });
 
     const recognizedAllowed = analysis.recognized.filter(entry => allowedTypes.has(entry.classification && entry.classification.id));
-    const entries = analysis.updateMode ? analysis.recognized : newestEntriesByType(recognizedAllowed);
-    const recognizedTypes = new Set(entries.map(entry => entry.classification.id));
-    const missingTypes = baseline.datasetTypes.filter(type => !recognizedTypes.has(type));
+    const entries = newestEntriesByType(recognizedAllowed);
 
     setSteps([
       { label: 'Finding Clean Upload source files', status: 'success' },
@@ -588,15 +593,28 @@
       return;
     }
     updateRunning = true;
+    const baselineApi = root.CoachToolsCleanUploadBaseline;
     try {
-      if (!handleLoaded && handleLoadPromise) await handleLoadPromise;
-      if (root.location.protocol !== 'file:' && !cachedDirectoryHandle) {
-        delegateToLauncherScanner();
+      setProgress(0, 'Preparing Update Data', '', '', 'Retrieving your Clean Upload sources…');
+      setSteps([]);
+      const baseline = baselineApi?.getBaseline?.() ?? readJson(BASELINE_KEY, null);
+      const rememberedNames = readJson(SOURCE_NAMES_KEY, {});
+      if (!baseline?.scope || !Array.isArray(baseline.datasetTypes) || !baseline.datasetTypes.length
+          || !candidateTemplates(baseline, rememberedNames).length) {
+        finishProgress('Run Clean Upload to choose the reports that Update Data should refresh.', { warning: true });
         return;
       }
-      await updateFromRememberedDirectory();
+
+      baselineApi?.cancelPending?.();
+      if (!handleLoaded && handleLoadPromise) await handleLoadPromise;
+      if (root.location.protocol !== 'file:' && !cachedDirectoryHandle) {
+        await delegateToLauncherScanner(rememberedNames);
+        return;
+      }
+      await updateFromRememberedDirectory(baseline, rememberedNames);
     } catch (error) {
       if (error && error.name === 'AbortError') {
+        finishProgress('Update cancelled.', { cancelled: true });
         showToast('Data update cancelled.');
       } else {
         console.error('[CoachToolsRememberedData] Update failed.', error);
@@ -605,8 +623,7 @@
       }
     } finally {
       updateRunning = false;
-      const baselineApi = root.CoachToolsCleanUploadBaseline;
-      if (baselineApi && typeof baselineApi.cancelPending === 'function') baselineApi.cancelPending();
+      baselineApi?.cancelPending?.();
     }
   }
 

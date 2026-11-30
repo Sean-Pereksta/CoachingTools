@@ -44,6 +44,8 @@
   const FILTERS = Object.freeze(['All', 'Favorites', 'Data', 'Coaching', 'Performance', 'Quality', 'Needs Data']);
   const elements = {};
   const openWindows = new Map();
+  let activeStorageScan = null;
+  let queuedManualScan = null;
   const state = {
     query: '',
     filter: 'All',
@@ -1190,6 +1192,7 @@
   }
 
   function renderProgressSteps() {
+    if (state.startupScanActive && queuedManualScan) return;
     elements.importSteps.replaceChildren(...state.progressSteps.map(step => {
       const item = document.createElement('li');
       item.className = 'progress-step ' + step.status;
@@ -1393,41 +1396,82 @@
     }
   }
 
-  async function scanStorage(options) {
+  function scanStorage(options) {
+    const manual = Boolean(options && options.manual);
+    if (activeStorageScan) {
+      if (!manual || !activeStorageScan.background) return activeStorageScan.done;
+      if (!queuedManualScan) {
+        elements.importProgress.hidden = false;
+        elements.importClose.hidden = true;
+        elements.importReview.hidden = true;
+        elements.importProgressFill.style.width = '0%';
+        elements.importProgressFill.parentElement.setAttribute('aria-valuenow', '0');
+        elements.importCurrentSource.textContent = 'Waiting for shared storage';
+        elements.importCurrentFile.textContent = '';
+        elements.importCount.textContent = '';
+        elements.importSteps.replaceChildren();
+        elements.importSummary.textContent = 'Update Data will start when the background storage check finishes.';
+        queuedManualScan = activeStorageScan.done.then(() => {
+          queuedManualScan = null;
+          return scanStorage(options);
+        });
+      }
+      return queuedManualScan;
+    }
+    if (state.autoScanRunning) {
+      if (manual) showToast('Another data import is already running.');
+      return;
+    }
+
+    const scan = { background: Boolean(options && options.background) };
+    activeStorageScan = scan;
+    state.autoScanRunning = true;
+    scan.done = runStorageScan(options).catch(error => {
+      const summary = `Storage scan failed: ${error && error.message || error}`;
+      saveScanRecord({ available: false, fileCount: 0, ambiguous: [], summary });
+      if (manual) finishImportProgress(summary, { warning: true });
+    }).finally(() => {
+      activeStorageScan = null;
+      state.autoScanRunning = false;
+      if (options?.startup) state.startupScanActive = false;
+    });
+    return scan.done;
+  }
+
+  async function runStorageScan(options) {
     const manual = Boolean(options && options.manual);
     const startup = Boolean(options && options.startup);
     const background = Boolean(options && options.background);
-    if (state.autoScanRunning) {
-      if (manual) showToast('A storage scan is already running.');
-      return;
+    if (manual) {
+      beginImportProgress({ startup: false });
+      setProgressStep('Scanning storage', 'active');
     }
     if (startup) {
       state.startupScanActive = true;
       setStartupProgress(14, 'Checking shared data', 'Comparing shared files with local IndexedDB history…', null);
     }
     const baseline=root.CoachToolsCleanUploadBaseline?.getBaseline?.();
-    if (!baseline?.datasetTypes?.length) {
-      if(manual) showToast('Use Clean Upload to choose your files from any folder first.');
+    if (!baseline?.scope || !baseline.datasetTypes?.length) {
+      if (manual) finishImportProgress('Run Clean Upload to choose the reports that Update Data should refresh.', { warning: true });
       if(startup) setStartupProgress(50,'Ready','Use Clean Upload to choose the source files you want.',null);
       return;
     }
     const statuses = currentDatasetStatuses().filter(item=>baseline.datasetTypes.includes(item.datasetType || item.id));
-    let datasetTypes = statuses.map(item => item.datasetType || item.id);
+    let datasetTypes = manual ? baseline.datasetTypes : statuses.map(item => item.datasetType || item.id);
     const totalSources = datasetTypes.length || datasetTotal(statuses);
     const readyBefore = statuses.filter(item => item.ready).length;
     if (location.protocol === 'file:') {
       saveScanRecord({ available: false, fileCount: 0, ambiguous: [], summary: 'Direct-file mode · manual import available' });
       if (startup) setStartupProgress(50, 'Shared data ready', `${readyBefore} of ${totalSources} data sources ready · use START COACHTOOLS for automatic storage loading.`, `${readyBefore} of ${totalSources} ready`);
-      if (manual) showToast('Start CoachTools with START COACHTOOLS to scan storage. Manual Data Manager import is still available.', 5800);
+      if (manual) finishImportProgress('Start CoachTools with START COACHTOOLS to scan storage, or use Data Manager to import files.', { warning: true });
       return;
     }
     if (!importer) {
       if (startup) setStartupProgress(50, 'Shared data ready', 'Shared import utilities are unavailable. Manual Data Manager import remains available.', `${readyBefore} of ${totalSources} ready`);
-      if (manual) showToast('The shared import utility is unavailable. Use Data Manager for manual import.', 5600);
+      if (manual) finishImportProgress('The shared import utility is unavailable. Use Data Manager for manual import.', { warning: true });
       return;
     }
 
-    state.autoScanRunning = true;
     if (startup) setStartupProgress(20, 'Checking storage folder', 'Looking for new, updated, duplicate, and older shared files…', `${readyBefore} of ${totalSources} ready`);
     let listing;
     try {
@@ -1436,10 +1480,9 @@
       if (!response.ok) throw new Error(`Storage scan returned ${response.status}`);
       listing = await response.json();
     } catch (error) {
-      state.autoScanRunning = false;
       saveScanRecord({ available: false, fileCount: 0, ambiguous: [], summary: 'Storage API unavailable' });
       if (startup) setStartupProgress(50, 'Shared data ready', 'Storage scanning is unavailable. Existing data is unchanged and manual import remains available.', `${readyBefore} of ${totalSources} ready`);
-      if (manual) showToast('Storage scanning is unavailable. Manual Data Manager import remains available.', 5600);
+      if (manual) finishImportProgress('Shared storage is unavailable. Try again or use Clean Upload to select the reports.', { warning: true });
       return;
     } finally {
       if (root.CoachToolsDiagnostics) root.CoachToolsDiagnostics.end('Storage listing');
@@ -1447,17 +1490,20 @@
 
     const folderFiles = Array.isArray(listing && listing.files) ? listing.files : [];
     const candidates=folderFiles.map(metadata=>({file:{name:metadata.filename,lastModified:Date.parse(metadata.modifiedTime)||0,size:metadata.size},path:metadata.url,metadata}));
-    const allListedFiles=(root.CoachToolsRememberedData?.selectBaselineCandidates?.(candidates,baseline,{}) || []).map(item=>item.metadata);
-    let scopeResolution = root.CoachToolsData && typeof root.CoachToolsData.resolveUpdateScope === 'function'
+    const rememberedNames = options?.rememberedNames || {};
+    const allListedFiles=(root.CoachToolsRememberedData?.selectBaselineCandidates?.(candidates,baseline,rememberedNames) || []).map(item=>item.metadata);
+    let scopeResolution = { needsReview: false, scope: baseline.scope };
+    if (!manual) {
+      scopeResolution = root.CoachToolsData && typeof root.CoachToolsData.resolveUpdateScope === 'function'
       ? await root.CoachToolsData.resolveUpdateScope(datasetTypes)
       : { needsReview: false, scope: storage && storage.getScope ? storage.getScope() : { mode: 'all', label: 'All people' }, source: 'global-scope' };
+    }
     if (scopeResolution.needsReview && datasetTypes.some(type=>['weeklyRetail','weeklyReferral'].includes(type))) {
       setProgressStep('Other sources need scope review. Weekly uploads will continue with the incoming files.', 'warning');
       datasetTypes=datasetTypes.filter(type=>['weeklyRetail','weeklyReferral'].includes(type));
       scopeResolution={needsReview:false,scope:{mode:'all',label:'All people'},source:'weekly-authoritative'};
     }
     if (scopeResolution.needsReview) {
-      state.autoScanRunning = false;
       const summary = scopeResolution.reason || 'Update needs scope review. Existing data was retained.';
       saveScanRecord({ available: true, fileCount: allListedFiles.length, ambiguous: [summary], loaded: [], summary });
       finishImportProgress(summary, { warning: true, review: false, count: `${readyBefore} of ${totalSources}` });
@@ -1471,21 +1517,18 @@
     const unchangedFiles = manual ? [] : allListedFiles.filter(metadata => isStorageFileUnchanged(metadata, processedFiles, scopeHash));
     const listedFiles = manual ? allListedFiles : allListedFiles.filter(metadata => !isStorageFileUnchanged(metadata, processedFiles, scopeHash));
     if (!allListedFiles.length) {
-      state.autoScanRunning = false;
       saveScanRecord({ available: true, fileCount: 0, ambiguous: [], summary: 'No supported storage files found' });
       if (startup) setStartupProgress(50, 'Shared data ready', 'No XLSX, XLS, or CSV files were found in CoachTools/storage. Existing data is unchanged.', `${readyBefore} of ${totalSources} ready`);
-      if (manual) showToast('No XLSX, XLS, or CSV files were found in CoachTools/storage.');
+      if (manual) finishImportProgress('No reports matching your Clean Upload selection were found in shared storage.', { count: `${readyBefore} of ${totalSources}` });
       return;
     }
     if (!listedFiles.length) {
-      state.autoScanRunning = false;
       const summary = `Scope preserved: ${scopeName} · ${unchangedFiles.length} file${unchangedFiles.length === 1 ? '' : 's'} checked · no scoped changes found and no spreadsheets downloaded.`;
       saveScanRecord({ available: true, fileCount: allListedFiles.length, unchanged: unchangedFiles.length, ambiguous: [], loaded: [], summary });
-      if (manual) showToast(summary);
       return;
     }
 
-    beginImportProgress({ startup });
+    if (!manual) beginImportProgress({ startup });
     setProgressStep('Scanning storage', 'success');
     setProgressStep('Reading files', 'active');
     setImportProgress(8, 'Reading files', '', `0 of ${listedFiles.length}`, `${listedFiles.length} supported file${listedFiles.length === 1 ? '' : 's'} found.`);
@@ -1543,10 +1586,11 @@
       }
       setImportProgress(48 + ((index + 1) / Math.max(1, parsedEntries.length)) * 23, `Comparing ${importer.SOURCES[id].label}`, entry.metadata.filename, `${index + 1} of ${parsedEntries.length}`);
       await nextPaint();
+      const entryScope = manual ? baseline.sourceScopes?.[id] || scope : scope;
       let prepared;
-      try { prepared=await importer.prepareRecognizedEntry(entry,{scope}); }
+      try { prepared=await importer.prepareRecognizedEntry(entry,{scope:entryScope}); }
       catch(error) {
-        try { prepared=await importer.prepareOverrideEntry(entry,{scope},error); }
+        try { prepared=await importer.prepareOverrideEntry(entry,{scope:entryScope},error); }
         catch(failure) {
           ambiguous.push(`${entry.metadata.filename} (${failure.message || failure})`);
           setProgressStep(importer.uploadFailureMessage(entry,failure),'warning');
@@ -1571,13 +1615,13 @@
         });
       } catch(error) {
         try {
-          prepared=await importer.prepareOverrideEntry(entry,{scope},error);
+          prepared=await importer.prepareOverrideEntry(entry,{scope:entryScope},error);
           inspection={status:'updated',becomesCurrent:true,candidate:{periodSort:entry.classification.detectedPeriod?.sortKey || ''}};
         } catch(failure) { ambiguous.push(`${entry.metadata.filename} (${failure.message || failure})`);setProgressStep(importer.uploadFailureMessage(entry,failure),'warning');continue; }
       }
       if(inspection.status==='needs-review') {
         try {
-          prepared=await importer.prepareOverrideEntry(entry,{scope},new Error(inspection.reason));
+          prepared=await importer.prepareOverrideEntry(entry,{scope:entryScope},new Error(inspection.reason));
           inspection={...inspection,status:'updated',becomesCurrent:true};
         } catch(error) { ambiguous.push(`${entry.metadata.filename} (${error.message || error})`);setProgressStep(importer.uploadFailureMessage(entry,error),'warning');continue; }
       }
@@ -1614,7 +1658,6 @@
       writeJson(STORAGE_FILES_KEY, processedFiles);
       saveScanRecord({ available: true, fileCount: allListedFiles.length, unchanged: unchangedFiles.length, ambiguous, skipped, results: scanResults, loaded: [], summary });
       finishImportProgress(summary, { warning: Boolean(ambiguous.length), review: state.pendingStageFiles.length > 0, count: `${readyBefore} of ${totalSources}` });
-      state.autoScanRunning = false;
       return;
     }
 
@@ -1636,7 +1679,7 @@
           detectedPeriod: entry.classification.detectedPeriod,
           classificationMethod: entry.classification.classificationMethod || entry.classification.reason,
           automaticImport: true,
-          scopeLabel: scopeName,
+          scopeLabel: manual ? scopeText(entry.prepared.scopeSnapshot) : scopeName,
           scopeSnapshot: entry.prepared.scopeSnapshot,
           scopeHash: entry.prepared.scopeHash,
           scopeMode: entry.prepared.scopeSnapshot.mode,
@@ -1648,7 +1691,7 @@
         rememberStorageFile(processedFiles, entry.metadata, { datasetType: entry.id, scopeHash, scopedFingerprint: entry.prepared.scopedFingerprint, scopedRowCount: entry.prepared.matchedRows, datasetId: result.dataset && (result.dataset.datasetId || result.dataset.id) || '' });
       } catch (error) {
         try {
-          const result=await importer.overrideEntry(entry,{scope},error);
+          const result=await importer.overrideEntry(entry,{scope:entry.prepared.scopeSnapshot},error);
           written.push({id:entry.id,fileName:entry.metadata.filename,status:'updated',datasetId:result.dataset?.id || ''});
           rememberStorageFile(processedFiles,entry.metadata,{datasetType:entry.id,scopeHash,datasetId:result.dataset?.id || ''});
         } catch(failure) {
@@ -1675,7 +1718,6 @@
     writeJson(STORAGE_FILES_KEY, processedFiles);
     saveScanRecord({ available: true, fileCount: allListedFiles.length, unchanged: unchangedFiles.length, ambiguous, skipped, results: scanResults, loaded: written, errors: writeErrors, summary });
     finishImportProgress(summary, { warning: Boolean(missingLabels.length || ambiguous.length || writeErrors.length), review: state.pendingStageFiles.length > 0, count: `${readyCount} of ${totalSources}` });
-    state.autoScanRunning = false;
   }
 
   function reviewStagedFiles() {
@@ -1998,6 +2040,7 @@
     runStartupSequence();
   }
 
+  root.CoachToolsDesktop = Object.freeze({ scanStorage });
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init, { once: true });
   else init();
 })(window);

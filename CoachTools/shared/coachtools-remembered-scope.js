@@ -554,7 +554,7 @@
         }
         const input = $('quickDataInput');
         if (input) { input.removeAttribute?.('webkitdirectory'); input.removeAttribute?.('directory'); input.multiple=true; input.value=''; input.click(); }
-      } else if (action === 'update-data' && root.location.protocol === 'file:') {
+      } else if (action === 'update-data' && root.location.protocol === 'file:' && !root.CoachToolsRememberedData) {
         mode = 'update';
       }
     }, true);
