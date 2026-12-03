@@ -14,6 +14,15 @@
 <script src="individual-messages.js" onerror="this.onerror=null;this.src='qualtrics/individual-messages.js'"></script>
 <script src="individual-ui.js" onerror="this.onerror=null;this.src='qualtrics/individual-ui.js'"></script>
 <style>
+.sheetPicker{width:min(620px,94vw);max-height:90vh;overflow:auto;border:1px solid var(--line);border-radius:16px;padding:22px;color:#17243a;box-shadow:0 20px 70px #10182840;overflow-wrap:anywhere}
+.sheetPicker::backdrop{background:#14243b88}
+.sheetPicker h2{margin:0 0 8px}
+.sheetChoices{margin:14px 0;max-height:46vh;overflow:auto;border:1px solid var(--line);border-radius:10px}
+.sheetChoices label{display:flex;align-items:center;gap:12px;padding:11px 14px;border-bottom:1px solid var(--line);cursor:pointer;text-transform:none;letter-spacing:normal;font-size:14px}
+.sheetChoices label:has(:checked){background:#eff6ff}
+.sheetChoices input{width:18px;height:18px;flex:none}
+.sheetChoices small{display:block;margin-top:3px;color:#475569}
+.sheetPicker button:disabled{opacity:.5;cursor:default}
 #view-report,#view-report>.card,#reportBody{min-width:0}
 #executiveHistoryEdition{min-width:0;max-width:100%}
 #executiveHistoryPreview{max-width:100%;overflow-x:auto}
@@ -160,7 +169,7 @@ label{color:#526174;font-size:10.5px}input,select,textarea{border-color:#d6dee8;
             <div class="ruleSectionContent">
               <div class="fileIdentityGrid">
                 <label>Rule set title<input id="ruleTitle" placeholder="Skipped Insurance Cash"></label>
-                <label>Base file name contains — file rules only<input id="ruleBaseName" placeholder="Insurance_Cash_Usage"></label>
+                <label>File or worksheet name contains<input id="ruleBaseName" placeholder="Insurance_Cash_Usage"></label>
                 <label>Rule type<select id="ruleType"><option value="multiHeader">Match conditions across headers</option><option value="headerCount">Count matching report rows</option><option value="statRule">Check weekly or QA performance</option><option value="statCount">Count matching key-file rows</option><option value="coachingCorrective">Check coaching-to-corrective follow-up</option></select></label>
                 <label>Agent header<input id="ruleAgentHeader" value="Agent Name"></label>
                 <div class="sub">Recent coaching uses the weeks setting in Load Key Files for every rule.</div>
@@ -172,10 +181,10 @@ label{color:#526174;font-size:10.5px}input,select,textarea{border-color:#d6dee8;
                 <label id="ruleDisplayTextTemplateField" class="hidden">Display text template<input id="ruleDisplayTextTemplate" placeholder="{value} scheduling when providing Afterpay"></label>
               </div>
               <div id="ruleDisplayColumnHelp" class="sub">Display column is off by default. When enabled for a report-file rule, the selected imported Excel value becomes the rule-specific evidence beside each representative name. Optionally use {value} in the Display Text Template, such as “{value} scheduling when providing Afterpay.” Coached trend and the not-coached KPI average still use the associated overall KPI.</div>
-              <div class="note" id="ruleMatchNote"><strong>File matching:</strong> any uploaded report filename containing the base filename above will use this complete rule set, including its formatted coach instructions.</div>
+              <div class="note" id="ruleMatchNote"><strong>File matching:</strong> any report filename or multi-sheet workbook tab containing the text above will use this complete rule set, including its formatted coach instructions.</div>
               <div class="row">
-                <label class="btn blue" style="display:inline-flex;text-transform:none;letter-spacing:0;color:#fff">Upload sample file<input id="ruleSampleInput" type="file" accept=".csv,.tsv,.txt,.xlsx,.xls" class="hidden"></label>
-                <span class="pill" id="sampleHint">No sample loaded.</span>
+                <label class="btn blue" style="display:inline-flex;text-transform:none;letter-spacing:0;color:#fff">Choose sample file or sheet<input id="ruleSampleInput" type="file" accept=".csv,.tsv,.txt,.xlsx,.xls" class="hidden"></label>
+                <label class="switchLabel"><input type="checkbox" id="sampleOnly"> Preview only this sample</label><span class="pill" id="sampleHint">No sample loaded.</span>
                 <span class="pill blue hidden" id="sampleHeaderHint"></span>
               </div>
 
@@ -453,7 +462,7 @@ label{color:#526174;font-size:10.5px}input,select,textarea{border-color:#d6dee8;
           <details class="ruleSection" open>
             <summary><span class="sectionCopy">Live representative preview<small>Confirm the selected file rule is pulling the intended people.</small></span><span class="pill blue sectionState">Validation</span></summary>
             <div class="ruleSectionContent">
-              <div class="row"><div class="sub">Uses matching uploaded report files first, then this rule’s sample file. Names resolve against the four key files.</div><span class="spacer"></span><button class="btn blue" id="refreshRulePreviewBtn">Detailed Preview</button><button type="button" class="btn primary" id="sampleKeyRuleBtn">Test rule</button><button type="button" class="btn" id="fullKeyRuleBtn">Run full preview</button><button type="button" class="btn" id="cancelKeyRuleTest" hidden>Cancel test</button></div>
+              <div class="row"><div class="sub">Check Preview only this sample to test a single sheet. Otherwise matching reports take priority. Names resolve against the four key files.</div><span class="spacer"></span><button class="btn blue" id="refreshRulePreviewBtn">Detailed Preview</button><button type="button" class="btn primary" id="sampleKeyRuleBtn">Test rule</button><button type="button" class="btn" id="fullKeyRuleBtn">Run full preview</button><button type="button" class="btn" id="cancelKeyRuleTest" hidden>Cancel test</button></div>
               <div id="keyRuleTestResult" role="status" aria-live="polite"></div><div id="ruleNamePreview" class="previewBox empty">Add the four key files first, then build or select a rule to preview pulled names.</div>
             </div>
           </details>
@@ -557,7 +566,7 @@ label{color:#526174;font-size:10.5px}input,select,textarea{border-color:#d6dee8;
     </div>
     <div class="card">
       <div class="row"><h2>Report Files</h2><span class="spacer"></span><button class="btn bad" id="clearDashboardFilesBtn">Clear Uploaded Report Files</button></div>
-      <label class="drop" id="dashboardDrop"><input id="dashboardInput" type="file" accept=".csv,.tsv,.txt,.xlsx,.xls" multiple><strong>Drop Qualtrics dashboard/report exports here</strong><span class="sub">Multiple files are okay. Files with matching base names use their saved rules automatically. Unmatched files can become new rule sets.</span><button class="btn primary" type="button">Choose report files</button></label>
+      <label class="drop" id="dashboardDrop"><input id="dashboardInput" type="file" accept=".csv,.tsv,.txt,.xlsx,.xls" multiple><strong>Drop Qualtrics dashboard/report exports here</strong><span class="sub">Upload one workbook or several files. Choose individual tabs or all tabs with a matching saved rule. Each selected tab becomes a separate report.</span><button class="btn primary" type="button">Choose report files</button></label>
       <div class="list" id="dashboardFileList" style="margin-top:12px"></div>
     </div>
     <div class="card">
@@ -1445,6 +1454,14 @@ function detectHeaderRow(aoa, required='Agent Name'){
   aoa.forEach((row,i)=>{ const filled=(row||[]).filter(c=>String(c??'').trim()).length; const text=(row||[]).join(' ').toLowerCase(); const score=filled+(text.includes('agent')?20:0)+(text.includes('name')?10:0); if(score>best.score) best={i,score}; });
   return best.i;
 }
+async function openExcelWorkbook(file){
+  if(!window.XLSX)throw Error('XLSX parser is not loaded yet.');
+  return XLSX.read(await file.arrayBuffer(),{type:'array',cellDates:true});
+}
+function readExcelSheet(wb,sheetName,preferredHeader){
+  const aoa=XLSX.utils.sheet_to_json(wb.Sheets[sheetName],{header:1,defval:'',raw:false});
+  return {sheetName,aoa,...aoaToRows(aoa,detectHeaderRow(aoa,preferredHeader))};
+}
 async function readFileAsWorkbookRows(file, preferredHeader='Agent Name'){
   if(file?.__selectedSheets){
     // The key-file reader emits exactly these physical headers on every row.
@@ -1466,15 +1483,8 @@ async function readFileAsWorkbookRows(file, preferredHeader='Agent Name'){
   }
   const ext = (file.name.split('.').pop()||'').toLowerCase();
   if(ext === 'xlsx' || ext === 'xls'){
-    const ab = await file.arrayBuffer();
-    if(!window.XLSX) throw new Error('XLSX parser is not loaded yet.');
-    const wb = XLSX.read(ab,{type:'array',cellDates:true});
-    const sheets=[];
-    for(const name of wb.SheetNames){
-      const aoa = XLSX.utils.sheet_to_json(wb.Sheets[name],{header:1,defval:'',raw:false});
-      const headerIndex = detectHeaderRow(aoa, preferredHeader);
-      sheets.push({sheetName:name, aoa, ...aoaToRows(aoa, headerIndex)});
-    }
+    const wb=await openExcelWorkbook(file);
+    const sheets=wb.SheetNames.map(name=>readExcelSheet(wb,name,preferredHeader));
     return {type:'workbook', fileName:file.name, sheets};
   }
   const text = await file.text();
@@ -1482,7 +1492,6 @@ async function readFileAsWorkbookRows(file, preferredHeader='Agent Name'){
   const headerIndex = detectHeaderRow(aoa, preferredHeader);
   return {type:'text', fileName:file.name, sheets:[{sheetName:'text/csv', aoa, ...aoaToRows(aoa, headerIndex)}]};
 }
-function bestSheet(parsed){ return (parsed.sheets||[]).slice().sort((a,b)=>(b.rows?.length||0)-(a.rows?.length||0))[0] || {headers:[],rows:[],headerIndex:0,sheetName:''}; }
 function findHeader(headers, aliases){
   const hs = headers || [];
   const exact = hs.find(h=>aliases.some(a=>headerKey(h)===headerKey(a))); if(exact) return exact;
@@ -1640,6 +1649,7 @@ async function saveRuleObj(rule, options={}){
   const relevant=state.selectedOtherRuleIds?.has(rule.id)||state.dashboardFiles?.some(file=>file.ruleId===rule.id||(!file.ruleId&&[rule.baseName,previous?.baseName].some(name=>name&&String(file.fileName||'').toLowerCase().includes(name.toLowerCase()))));
   if(relevant&&studioDefinition(previous)!==studioDefinition(rule))state.evaluationRevision=(state.evaluationRevision||0)+1;
   if(idx>=0) state.rules[idx]=rule; else state.rules.push(rule);
+  refreshReportMatches();
   rulesetDraftDirty=false; updateRulesetStatus();
   invalidateIndividualRunCache('individual message rules changed');
   state.currentRuleId=rule.id;
@@ -1687,11 +1697,12 @@ function readRuleForm(){
 }
 function fillRuleForm(rule){
   if(state.ruleStudio&&state.ruleStudio.value.id!==rule?.id)parkStudioDraft();
+  if(els.sampleOnly)els.sampleOnly.checked=false;
   rule = rule ? normalizeRule(rule) : null;
   state.currentRuleId = rule?.id || null;
   if(els.deleteRuleBtn) els.deleteRuleBtn.disabled = !rule;
   els.ruleEditorTitle.textContent = rule ? rule.title : 'File Rule Editor';
-  if(els.ruleEditorSubtitle) els.ruleEditorSubtitle.textContent = rule ? (isCoreDataRule(rule) ? 'Runs directly from the four key files; select it under Add Other Types.' : `Matches filenames containing: ${rule.baseName || 'base filename not set'}`) : 'Choose a saved rule or create a new one.';
+  if(els.ruleEditorSubtitle) els.ruleEditorSubtitle.textContent = rule ? (isCoreDataRule(rule) ? 'Runs directly from the four key files; select it under Add Other Types.' : `Matches file or sheet names containing: ${rule.baseName || 'base filename not set'}`) : 'Choose a saved rule or create a new one.';
   renderOpenRuleSetName(rule);
   els.ruleTitle.value = rule?.title || '';
   els.ruleBaseName.value = rule?.baseName || '';
@@ -1872,7 +1883,7 @@ function renderRuleGuidancePreview(){
 function updateRuleSectionStates(){
   const rule=currentRule(); if(!rule) return;
   if(els.identitySectionState) els.identitySectionState.textContent=isCoreDataRule(rule)?'4 key files':(rule.baseName?'File matched':'Needs filename');
-  if(els.ruleMatchNote) els.ruleMatchNote.innerHTML=isCoreDataRule(rule)?'<strong>Four-key-file rule:</strong> this rule does not match a report filename. Save it here, then select it under Add Other Types when building a report.':'<strong>File matching:</strong> any uploaded report filename containing the base filename above will use this complete rule set, including its formatted coach instructions.';
+  if(els.ruleMatchNote) els.ruleMatchNote.innerHTML=isCoreDataRule(rule)?'<strong>Four-key-file rule:</strong> this rule does not match a report filename. Save it here, then select it under Add Other Types when building a report.':'<strong>File matching:</strong> any report filename or multi-sheet workbook tab containing the text above will use this complete rule set, including its formatted coach instructions.';
   if(els.criteriaSectionState) els.criteriaSectionState.textContent=isHeaderCountRule(rule)?`Count ≥ ${Number(rule.countRule?.minCount??1)}`:isStatRule(rule)?'Stat threshold':isCoachingCorrectiveRule(rule)?'Coaching → corrective':`${rule.criteria?.length||0} rule${(rule.criteria?.length||0)===1?'':'s'}`;
   if(els.coachingSectionState) els.coachingSectionState.textContent=rule.coaching?.mode&&rule.coaching.mode!=='none'?'Linked':'Not linked';
   if(els.statsSectionState) els.statsSectionState.textContent=`${rule.stats?.length||0} check${(rule.stats?.length||0)===1?'':'s'}`;
@@ -2224,39 +2235,168 @@ function renderOtherRulePicker(){
   els.otherRulePicker.querySelectorAll('[data-other-rule-id]').forEach(cb=>cb.onchange=()=>{ cb.checked?state.selectedOtherRuleIds.add(cb.dataset.otherRuleId):state.selectedOtherRuleIds.delete(cb.dataset.otherRuleId); saveOtherRuleSelection(); });
   bindReportOptionInputs(els.otherRulePicker);
 }
+// A multi-sheet export is a collection of independent reports. Never apply
+// the container filename to every tab, even if it happens to match a rule.
+function reportIdentity(workbookName,sheetName,multi,excel){
+  const matches=name=>QualtricsWorkflow.matchingRules(name,state.rules);
+  let fileName=multi?sheetName:workbookName, rules=matches(fileName);
+  if(excel&&!multi&&!rules.length){
+    const bySheet=matches(sheetName);
+    if(bySheet.length){fileName=sheetName;rules=bySheet;}
+  }
+  return {fileName,rules};
+}
+function selectReportSheet(choice,mode){
+  return !choice.empty&&(mode==='all'||(mode==='matched'&&choice.rules.length===1));
+}
+function chooseReportSheets(name,choices,sample){
+  const dialog=document.createElement('dialog');
+  dialog.className='sheetPicker';
+  dialog.setAttribute('aria-label',sample?'Choose a sample sheet':'Choose report sheets');
+  dialog.innerHTML=`
+    <h2>${sample?'Choose one sample sheet':'Choose report sheets'}</h2>
+    <strong>${esc(name)}</strong>
+    <p>${sample?'Only the selected sheet supplies headers and sample rows.':'Each checked sheet becomes a separate report. A sheet needs exactly one matching rule to run automatically.'}</p>
+    ${sample?'':'<div class="row"><button class="btn blue" data-mode="matched">Select sheets with saved rules</button><button class="btn" data-mode="all">Select all</button><button class="btn" data-mode="none">Clear all</button></div>'}
+    <div class="sheetChoices">${choices.map(c=>{
+      const status=c.empty?'Empty sheet':c.rules.length===1?'Matched · '+c.rules[0].title:c.rules.length?'Multiple matches · '+c.rules.map(r=>r.title).join(', '):'No matching rule';
+      return '<label><input name="worksheet" type="'+(sample?'radio':'checkbox')+'" '+(c.empty?'disabled':!sample&&!c.hidden?'checked':'')+'><span><strong>'+esc(c.sheetName)+(c.hidden?' (hidden)':'')+'</strong><small>'+esc(status)+'</small></span></label>';
+    }).join('')}</div>
+    <div class="row"><span aria-live="polite"></span><span class="spacer"></span><button class="btn" data-cancel>Cancel</button><button class="btn primary" data-apply>${sample?'Use this sheet':'Add reports'}</button></div>`;
+  const inputs=[...dialog.querySelectorAll('input')], apply=dialog.querySelector('[data-apply]');
+  const selected=()=>choices.filter((_,i)=>inputs[i].checked&&!inputs[i].disabled);
+  function update(){
+    const count=selected().length;
+    apply.disabled=!count;
+    dialog.querySelector('[aria-live]').textContent=count+' of '+choices.length+' selected';
+  }
+  dialog.onchange=update;
+  for(const button of dialog.querySelectorAll('[data-mode]'))button.onclick=()=>{
+    inputs.forEach((input,i)=>input.checked=selectReportSheet(choices[i],button.dataset.mode));
+    update();
+  };
+  update();
+  return new Promise(resolve=>{
+    dialog.onclose=()=>{dialog.remove();resolve(dialog.returnValue==='apply'?selected():[]);};
+    dialog.querySelector('[data-cancel]').onclick=()=>dialog.close();
+    apply.onclick=()=>dialog.close('apply');
+    document.body.append(dialog);
+    dialog.showModal();
+  });
+}
+async function reportSources(file,sample=false){
+  if(!/\.(xlsx|xls)$/i.test(file.name)){
+    const sheet=(await readFileAsWorkbookRows(file,sample?els.ruleAgentHeader.value||'Agent Name':'Agent Name')).sheets[0];
+    return [{workbookName:file.name,sheetName:sheet.sheetName,...reportIdentity(file.name,sheet.sheetName,false,false),read:()=>sheet}];
+  }
+  const wb=await openExcelWorkbook(file);
+  const multi=wb.SheetNames.length>1;
+  const choices=wb.SheetNames.map((sheetName,i)=>({
+    workbookName:file.name,sheetName,multi,excel:true,
+    ...reportIdentity(file.name,sheetName,multi,true),
+    hidden:!!wb.Workbook?.Sheets?.[i]?.Hidden,empty:!wb.Sheets[sheetName]?.['!ref'],
+    // Convert only chosen tabs. Keep workbook objects out of report state.
+    read:header=>readExcelSheet(wb,sheetName,header)
+  }));
+  if(!choices.length)throw Error('Workbook has no worksheets.');
+  return multi?chooseReportSheets(file.name,choices,sample):choices;
+}
 async function loadRuleSample(file){
-  if(!file) return;
-  const parsed = await readFileAsWorkbookRows(file, els.ruleAgentHeader.value || 'Agent Name');
-  const sheet = bestSheet(parsed);
-  state.currentHeaders = sheet.headers;
-  state.sampleRows = sheet.rows;
-  renderHeaderOptions();
-  els.sampleHint.textContent = `${file.name} • ${sheet.rows.length.toLocaleString()} row(s)`;
-  els.sampleHeaderHint.classList.remove('hidden'); els.sampleHeaderHint.textContent = `Header row ${sheet.headerIndex+1} • ${sheet.headers.length} headers`;
-  setStatus(`Loaded sample headers from ${file.name}.`);
-  markRulePreviewStale('Sample headers loaded. Click Refresh Preview to calculate pulled representatives.');
+  if(!file)return;
+  try{
+    const [source]=await reportSources(file,true);
+    if(!source)return;
+    const sheet=source.read(els.ruleAgentHeader.value||'Agent Name');
+    if(!sheet.headers.length)throw Error('The selected sheet has no headers.');
+    state.currentHeaders=sheet.headers;
+    state.sampleRows=sheet.rows;
+    els.sampleOnly.checked=!!source.multi;
+    renderHeaderOptions();
+    const label=source.excel?file.name+' / '+sheet.sheetName:file.name;
+    els.sampleHint.textContent=label+' • '+sheet.rows.length.toLocaleString()+' row(s)';
+    els.sampleHeaderHint.classList.remove('hidden');
+    els.sampleHeaderHint.textContent='Header row '+(sheet.headerIndex+1)+' • '+sheet.headers.length+' headers';
+    if(source.multi&&!els.ruleBaseName.value.trim()&&!isCoreDataRule(currentRule()||{})){
+      els.ruleBaseName.value=sheet.sheetName;
+      els.ruleBaseName.dispatchEvent(new Event('input'));
+    }else if(source.multi)autoSaveRuleEdit();
+    setStatus('Loaded sample headers from '+label+'.');
+    markRulePreviewStale('Sample headers loaded. Click Refresh Preview to calculate pulled representatives.');
+  }catch(error){setStatus('Could not load sample: '+error.message);toast(error.message);}
 }
 
 function matchRuleForFile(name){ const matches=QualtricsWorkflow.matchingRules(name,state.rules); return matches.length===1?matches[0]:null; }
-async function addDashboardFiles(files){
-  const arr = Array.from(files||[]); if(!arr.length) return [];
-  const added=[];
-  setProgress(2,'Reading files');
-  for(let i=0;i<arr.length;i++){
-    const file=arr[i];
-    try{
-      const parsed = await readFileAsWorkbookRows(file, 'Agent Name');
-      const sheet = bestSheet(parsed);
-      const rule = matchRuleForFile(file.name);
-      const item={ id:uid(), fileName:file.name, parsed, sheetName:sheet.sheetName, headerIndex:sheet.headerIndex, headers:sheet.headers, rows:sheet.rows, ruleId:rule?.id||'', status:rule?'matched':'unmatched' }; state.dashboardFiles.push(item); added.push(item); reportSettingForFile(item,state.reportSettings.orderInitialized?nextReportPriority():state.dashboardFiles.length);
-    }catch(err){
-      const item={ id:uid(), fileName:file.name, error:String(err.message||err), rows:[], headers:[], status:'error' }; state.dashboardFiles.push(item); added.push(item); reportSettingForFile(item,state.reportSettings.orderInitialized?nextReportPriority():state.dashboardFiles.length);
-    }
-    setProgress(5 + (i+1)/arr.length*85, file.name);
+function refreshReportMatches(){
+  let changed=false;
+  for(const f of state.dashboardFiles||[]){
+    if(f.status==='error')continue;
+    const {fileName,rules}=reportIdentity(f.workbookName||f.fileName,f.sheetName,f.multi,f.excel);
+    const id=rules.length===1?rules[0].id:'';
+    const signature=JSON.stringify(rules.map(r=>[r.id,r.title]));
+    if(f.ruleId===id&&f.fileName===fileName&&f.matchSignature===signature)continue;
+    if(id&&id!==f.ruleId&&individualReportSelection().has(f.id))individualRuleSelection().add(id);
+    Object.assign(f,{fileName,ruleId:id,status:id?'matched':'unmatched',matchSignature:signature});
+    changed=true;
   }
-  autoSelectUploadedRules(added);
-  setProgress(null); saveReportSettings(); invalidateIndividualScopeIndex('report files changed'); renderDashboardFileList(); setStatus(`${arr.length} dashboard file(s) added.`);
-  return added;
+  if(changed){
+    invalidateIndividualScopeIndex('report rule matches changed');
+    renderDashboardFileList();
+  }
+}
+async function addDashboardFiles(files){
+  const arr=Array.from(files||[]);if(!arr.length)return [];
+  const added=[];
+  function add(item){
+    item.id=uid();
+    state.dashboardFiles.push(item);added.push(item);
+    reportSettingForFile(item,state.reportSettings.orderInitialized?nextReportPriority():state.dashboardFiles.length);
+  }
+  setProgress(2,'Reading files');
+  try{
+    for(const [i,file] of arr.entries()){
+      try{
+        const sources=await reportSources(file);
+        for(const source of sources){
+          const {fileName,workbookName,sheetName,multi,excel,rules}=source;
+          try{
+            const rule=rules.length===1?rules[0]:null;
+            const {headers,rows,headerIndex}=source.read(rule?.agentHeader||'Agent Name');
+            if(!headers.length)throw Error('No headers found.');
+            add({fileName,workbookName,sheetName,multi,excel,headers,rows,headerIndex,
+              ruleId:rule?.id||'',status:rule?'matched':'unmatched',
+              matchSignature:JSON.stringify(rules.map(r=>[r.id,r.title]))});
+          }catch(error){add({fileName,workbookName,sheetName,error:String(error.message||error),rows:[],headers:[],status:'error'});}
+        }
+      }catch(error){add({fileName:file.name,error:String(error.message||error),rows:[],headers:[],status:'error'});}
+      setProgress(5+(i+1)/arr.length*85,file.name);
+    }
+    if(added.length){
+      autoSelectUploadedRules(added);
+      saveReportSettings();invalidateIndividualScopeIndex('report files changed');renderDashboardFileList();
+    }
+    const errors=added.filter(f=>f.status==='error').length;
+    setStatus((added.length-errors)+' report(s) added.'+(errors?' '+errors+' failed. See Report Files.':''));
+    return added;
+  }finally{setProgress(null);}
+}
+function viewReportRows(file){
+  const dialog=document.createElement('dialog');
+  dialog.className='sheetPicker';dialog.style.width='min(1100px,94vw)';
+  dialog.setAttribute('aria-label',file.fileName);
+  dialog.innerHTML='<h2>'+esc(file.fileName)+'</h2><p>'+esc(file.workbookName||file.fileName)+' · '+esc(file.sheetName)+'</p>'+
+    '<div class="tableWrap" style="max-height:58vh;overflow:auto"><table><thead><tr>'+file.headers.map(h=>'<th>'+esc(h)+'</th>').join('')+'</tr></thead><tbody></tbody></table></div>'+
+    '<div class="row"><button class="btn">Previous</button><span aria-live="polite"></span><button class="btn">Next</button><span class="spacer"></span><button class="btn primary">Close</button></div>';
+  const [prev,next,close]=dialog.querySelectorAll('button'), size=50, total=file.rows.length;
+  function page(start){
+    const end=Math.min(start+size,total);
+    dialog.querySelector('tbody').innerHTML=file.rows.slice(start,end).map(row=>'<tr>'+file.headers.map(h=>'<td>'+esc(row[h]??'')+'</td>').join('')+'</tr>').join('');
+    dialog.querySelector('.tableWrap').scrollTop=0;
+    dialog.querySelector('[aria-live]').textContent=total?(start+1)+'–'+end+' of '+total:'No data rows';
+    prev.disabled=!start;next.disabled=end>=total;
+    prev.onclick=()=>page(start-size);next.onclick=()=>page(end);
+  }
+  close.onclick=()=>dialog.close();dialog.onclose=()=>dialog.remove();
+  page(0);document.body.append(dialog);dialog.showModal();
 }
 function renderDashboardFileList(){
   els.dashboardFileList.innerHTML = '';
@@ -2267,7 +2407,11 @@ function renderDashboardFileList(){
     const setting=reportSettingForFile(f,fileIndex+1);
     const statusClass = f.status==='matched'?'good': f.status==='error'?'bad':'warn';
     const div=document.createElement('div'); div.className='fileBadge'+((state.reportSettings.orderEnabled||state.reportSettings.weightsEnabled)?' reportConfigured':'');
-    div.innerHTML = `<div><strong>${esc(f.fileName)}</strong><small>${f.error?esc(f.error):`${(f.rows||[]).length.toLocaleString()} rows • header row ${(f.headerIndex??0)+1} • ${esc(f.sheetName||'')}`}</small></div>${reportControlsHtml(setting)}<div class="row"><span class="pill ${statusClass}">${f.status==='matched'?'✓ Loaded • 1 applicable rule selected: '+esc(rule?.title||'matched'):f.status==='unmatched'?(QualtricsWorkflow.matchingRules(f.fileName,state.rules).length>1?'Multiple matching rules — review required':'No matching rule'):'Error'}</span>${f.status==='unmatched'?`<button class="btn small" data-build-from-file="${esc(f.id)}">Build Rule</button>`:''}<button class="btn small bad" data-remove-file="${esc(f.id)}">×</button></div>`;
+    div.innerHTML = `<div><strong>${esc(f.fileName)}</strong><small>${f.workbookName&&f.workbookName!==f.fileName?esc(f.workbookName)+" • ":""}${f.error?esc(f.error):`${(f.rows||[]).length.toLocaleString()} rows • header row ${(f.headerIndex??0)+1} • ${esc(f.sheetName||'')}`}</small></div>${reportControlsHtml(setting)}<div class="row"><span class="pill ${statusClass}">${f.status==='matched'?'✓ Loaded • 1 applicable rule selected: '+esc(rule?.title||'matched'):f.status==='unmatched'?(QualtricsWorkflow.matchingRules(f.fileName,state.rules).length>1?'Multiple matching rules — review required':'No matching rule'):'Error'}</span>${f.status==='unmatched'?`<button class="btn small" data-build-from-file="${esc(f.id)}">Build Rule</button>`:''}<button class="btn small bad" data-remove-file="${esc(f.id)}">×</button></div>`;
+    if(!f.error){
+      const view=document.createElement('button');view.className='btn small';view.textContent='View rows';
+      view.onclick=()=>viewReportRows(f);div.lastElementChild.prepend(view);
+    }
     els.dashboardFileList.appendChild(div);
   }
   bindReportOptionInputs(els.dashboardFileList);
@@ -2275,7 +2419,10 @@ function renderDashboardFileList(){
   els.dashboardFileList.querySelectorAll('[data-build-from-file]').forEach(b=>b.onclick=async()=>{
     const f=state.dashboardFiles.find(x=>x.id===b.dataset.buildFromFile); if(!f) return;
     const r=newRule(); r.title=f.fileName.replace(/\.(xlsx|xls|csv|tsv|txt)$/i,''); r.baseName=r.title.replace(/[_\- ]?\d{6,}.*/,''); r.headers=f.headers || [];
-    state.currentHeaders = r.headers.slice(); await saveRuleObj(r); switchTab('rules'); fillRuleForm(r); toast('Started a new rule set from the unmatched file.');
+    if(state.ruleStudioEnabled)parkStudioDraft();
+    await saveRuleObj(r); switchTab('rules');
+    if(state.ruleStudioEnabled)await beginRuleStudio(r);else fillRuleForm(r);
+    state.sampleRows=f.rows; els.sampleHint.textContent=f.fileName; toast('Started a new rule set from the unmatched file.');
   });
   renderUploadReadiness();
   renderOtherRulePicker();
@@ -3030,6 +3177,7 @@ function coreRulePreviewHtml(rule,reportDate){
   const records=filterWeeklyStatsRecords(buildCoachingCorrectiveRecords(rule,reportDate),reportDate), rows=records.slice(0,150); const c=rule.coachingCorrective||{}; const trendLabel=metricLabel(c.buildUp?.metric,c.buildUp?.customHeader); return `<div class="row"><span class="pill blue">${records.length} representative(s) meet Coaching → Corrective rule</span><span class="pill coreRuleBadge">4 key files only</span><span class="pill">Ratio = documented coachings : checklist items</span>${records.excludedImproving?`<span class="pill good">${records.excludedImproving} improving rep(s) not flagged</span>`:''}</div><div class="tableWrap"><table><thead><tr><th>Representative</th><th>Coach / Team</th><th>Documented Coachings</th><th>Checklist / Corrective</th><th>Ratio</th>${c.buildUp?.enabled?'<th>Representative Trend</th><th>Latest Coaching Impact</th>':''}<th>Why Included</th></tr></thead><tbody>${rows.map(r=>`<tr><td><strong>${esc(r.repName)}</strong></td><td>${esc(r.coach)}<div class="mini muted">${esc(r.team)}</div></td><td><span class="pill good">${r.coachings.length}</span></td><td><span class="pill ${r.checklist.length?'warn':'bad'}">${r.checklist.length}</span></td><td><span class="ratioBadge">${esc(r.ratioLabel)}</span></td>${c.buildUp?.enabled?`<td>${trendHtml(r.trend,trendLabel)}</td><td>${trendHtml(r.coachingImpactTrend,trendLabel)}</td>`:''}<td>${esc(r.matchedValues)}</td></tr>`).join('')||`<tr><td colspan="${c.buildUp?.enabled?8:6}">No representatives currently meet this Coaching → Corrective rule.</td></tr>`}</tbody></table></div>${records.length>150?'<div class="sub">Preview capped at 150 representatives for responsiveness.</div>':''}`;
 }
 function previewSourceRowsForRule(rule){
+  if(els.sampleOnly?.checked)return state.sampleRows?.length?[{name:els.sampleHint.textContent,rows:state.sampleRows}]:[];
   const sources=[];
   for(const f of state.dashboardFiles||[]){
     const matchedById = rule?.id && f.ruleId===rule.id;
@@ -3782,7 +3930,7 @@ bind=function(){
       for(const raw of source){ const rule=normalizeRule(raw); (ccCoachingPhraseValidation(rule,{mark:false,notify:false}).ok?valid:invalid).push(rule); }
       for(const rule of valid) await put(STORES.rules,rule);
       state.rules=(await getAll(STORES.rules)).map(normalizeRule); state.currentRuleId=state.rules[0]?.id||null;
-      invalidateIndividualRunCache('rules imported');
+      refreshReportMatches(); invalidateIndividualRunCache('rules imported');
       await attachRuleset(file.name,invalid.length?'Some imported rules failed validation; review the file.':'',valid);
       renderRules(); if(state.currentRuleId) fillRuleForm(state.rules[0]); renderIndividualDataSelection();
       toast('Imported '+valid.length+' rule set(s).'+(invalid.length?' Skipped '+invalid.length+' invalid rule(s).':''));
@@ -6431,7 +6579,7 @@ function renderStudioControls(){
 function parkStudioDraft(){
   autoSaveRuleEdit.cancel?.();
   const d=state.ruleStudio;
-  if(d){d.value=studioFormValue();d.sampleRows=state.sampleRows;state.parkedRuleDrafts.set(d.value.id,d);}
+  if(d){d.value=studioFormValue();d.sampleRows=state.sampleRows;d.sampleOnly=els.sampleOnly.checked;d.sampleHint=els.sampleHint.textContent;state.parkedRuleDrafts.set(d.value.id,d);}
   state.ruleStudio=null;
 }
 async function beginRuleStudio(saved,template){
@@ -6447,7 +6595,9 @@ async function beginRuleStudio(saved,template){
   state.ruleStudio=existing||{value,expected:studioDefinition(stored),returnId,isNew:!saved,dirty:!saved,revision:0,sampleRows:[]};
   state.ruleStudioEnabled=true;state.parkedRuleDrafts.delete(value.id);
   state.sampleRows=state.ruleStudio.sampleRows||[];
-  fillRuleForm(value);renderRules();renderStudioControls();
+  fillRuleForm(value);
+  if(existing?.sampleHint){els.sampleHint.textContent=existing.sampleHint;els.sampleOnly.checked=!!existing.sampleOnly;}
+  renderRules();renderStudioControls();
   $('keyRuleTestResult').replaceChildren();els.ruleTitle.focus();
 }
 function leaveRuleStudio(discard){
@@ -6660,13 +6810,13 @@ function renderBatchReview(){
     const sheetSummary=item.selected.map(s=>{const e=s.evidence[item.slot];return s.name+' · '+(s.representative||'No representative header')+(e?.matched.length?' · '+e.matched.join(', '):'');}).join(' / ');
     const candidates=[...new Set(item.sheets.flatMap(s=>s.candidates))].map(id=>slots[id].label);
     const previous=state.masterFileNames[item.slot];
-    row.innerHTML='<strong>'+esc(item.file.name)+'</strong><div class="sub">'+esc(candidates.length?'Possible sources: '+candidates.join(', '):'No distinctive key-file headers found.')+'</div><fieldset '+(batch.busy?'disabled':'')+'><legend>Review destination</legend><label>Slot<select data-edit="slot">'+option('','Choose destination',!item.slot)+Object.entries(slots).map(([id,slot])=>option(id,slot.label,id===item.slot)).join('')+option('report','Report Files',item.slot==='report')+'</select></label>'+item.sheets.map((s,idx)=>'<label><input type="checkbox" style="width:auto" data-sheet="'+idx+'" '+(item.selected.includes(s)?'checked':'')+'> '+esc(s.name)+'</label>').join('')+'<label><input type="checkbox" style="width:auto" data-edit="skip" '+(item.skip?'checked':'')+'> Skip this file</label></fieldset><div class="sub">'+esc(sheetSummary)+'</div>'+(previous?'<div>Replaces '+esc(previous)+'</div>':'')+(item.selected.length?'<details><summary>Inspect headers and sample</summary>'+item.selected.map(s=>'<div class="tableWrap"><table><thead><tr>'+s.headers.map(h=>'<th>'+esc(h)+'</th>').join('')+'</tr></thead><tbody>'+s.sample.map(r=>'<tr>'+s.headers.map((_,i)=>'<td>'+esc(r[i]??'')+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>').join('')+'</details>':'')+'<div>'+esc(item.skip?'Skipped':batchIssue(item,batch.items)||'Ready to apply')+'</div>';
+    row.innerHTML='<strong>'+esc(item.file.name)+'</strong><div class="sub">'+esc(candidates.length?'Possible sources: '+candidates.join(', '):'No distinctive key-file headers found.')+'</div><fieldset '+(batch.busy?'disabled':'')+'><legend>Review destination</legend><label>Slot<select data-edit="slot">'+option('','Choose destination',!item.slot)+Object.entries(slots).map(([id,slot])=>option(id,slot.label,id===item.slot)).join('')+option('report','Report Files',item.slot==='report')+'</select></label>'+(item.slot==='report'?[]:item.sheets).map((s,idx)=>'<label><input type="checkbox" style="width:auto" data-sheet="'+idx+'" '+(item.selected.includes(s)?'checked':'')+'> '+esc(s.name)+'</label>').join('')+'<label><input type="checkbox" style="width:auto" data-edit="skip" '+(item.skip?'checked':'')+'> Skip this file</label></fieldset><div class="sub">'+esc(sheetSummary)+'</div>'+(previous?'<div>Replaces '+esc(previous)+'</div>':'')+(item.selected.length?'<details><summary>Inspect headers and sample</summary>'+item.selected.map(s=>'<div class="tableWrap"><table><thead><tr>'+s.headers.map(h=>'<th>'+esc(h)+'</th>').join('')+'</tr></thead><tbody>'+s.sample.map(r=>'<tr>'+s.headers.map((_,i)=>'<td>'+esc(r[i]??'')+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>').join('')+'</details>':'')+'<div>'+esc(item.skip?'Skipped':batchIssue(item,batch.items)||'Ready to apply')+'</div>';
     if(!batch.busy){
       const replacement=document.createElement('input');replacement.type='file';replacement.accept='.csv,.tsv,.txt,.xlsx,.xls';
       const label=document.createElement('label');label.textContent='Replace this candidate';label.append(replacement);row.append(label);
       replacement.onchange=()=>{if(replacement.files[0]){item.file=replacement.files[0];item.skip=false;discoverBatchFile(batch,item);}};
       if(item.error){const retry=document.createElement('button');retry.className='btn';retry.textContent='Retry';retry.onclick=()=>discoverBatchFile(batch,item);row.append(retry);}
-      if(item.slot==='report'&&!item.skip){const route=document.createElement('button');route.className='btn';route.textContent='Add to Report Files';route.onclick=async()=>{batch.busy=true;renderBatchReview();try{await addDashboardFiles([item.file]);item.skip=true;switchTab('reportfiles');}finally{batch.busy=false;renderBatchReview();}};row.append(route);}
+      if(item.slot==='report'&&!item.skip){const route=document.createElement('button');route.className='btn';route.textContent='Add to Report Files';route.onclick=async()=>{batch.busy=true;renderBatchReview();try{if((await addDashboardFiles([item.file])).length){item.skip=true;switchTab('reportfiles');}}finally{batch.busy=false;renderBatchReview();}};row.append(route);}
     }
     review.append(row);
   }
@@ -6678,7 +6828,7 @@ async function discoverBatchFile(batch,item){
   try{
     await QualtricsKeyIntake.run(item.file,null,chunk=>{if(chunk.sheet)item.sheets.push(chunk.sheet);},batch.controller.signal);
     const candidates=[...new Set(item.sheets.flatMap(s=>s.candidates.filter(id=>s.evidence[id].score===s.evidence[s.candidates[0]].score)))];
-    item.slot=item.requested||((candidates.length===1)?candidates[0]:!candidates.length&&QualtricsWorkflow.matchingRules(item.file.name,state.rules).length?'report':'');
+    item.slot=item.requested||((candidates.length===1)?candidates[0]:!candidates.length&&([item.file.name,...item.sheets.map(s=>s.name)].some(name=>QualtricsWorkflow.matchingRules(name,state.rules).length))?'report':'');
     item.selected=item.sheets.filter(s=>item.slot&&s.candidates.includes(item.slot));
     if(!item.selected.length&&item.sheets.length===1)item.selected=item.sheets.slice();
   }catch(error){item.error=String(error.message||error);}
@@ -7031,12 +7181,13 @@ function bind(){
   document.querySelectorAll('[data-switch]').forEach(b=>b.onclick=()=>switchTab(b.dataset.switch));
   els.newRuleBtn.onclick=openBlankRuleForm;
   els.saveRuleBtn.onclick=async()=>{ const r=readRuleForm(); await saveRuleObj(r,{preview:false}); flashBtn(els.saveRuleBtn); markRulePreviewStale('Rule saved. Click Refresh Preview to calculate representatives.'); toast('Rules saved locally without running the preview.'); };
-  els.deleteRuleBtn.onclick=async()=>{ const r=currentRule(); if(!r) return; if(!confirm(`Delete ${r.title}?`)) return; await del(STORES.rules,r.id); state.rules=state.rules.filter(x=>x.id!==r.id); updateRulesetStatus(); state.selectedOtherRuleIds.delete(r.id); delete state.reportSettings.items[reportItemKeyForRule(r)]; saveOtherRuleSelection(); saveReportSettings(); invalidateIndividualRunCache('rule deleted'); state.currentRuleId=state.rules[0]?.id||null; renderRules(); renderOtherRulePicker(); if(state.currentRuleId) fillRuleForm(state.rules[0]); else fillRuleForm(null); };
-  els.ruleSampleInput.onchange=e=>loadRuleSample(e.target.files[0]);
+  els.deleteRuleBtn.onclick=async()=>{ const r=currentRule(); if(!r) return; if(!confirm(`Delete ${r.title}?`)) return; await del(STORES.rules,r.id); state.rules=state.rules.filter(x=>x.id!==r.id); refreshReportMatches(); updateRulesetStatus(); state.selectedOtherRuleIds.delete(r.id); delete state.reportSettings.items[reportItemKeyForRule(r)]; saveOtherRuleSelection(); saveReportSettings(); invalidateIndividualRunCache('rule deleted'); state.currentRuleId=state.rules[0]?.id||null; renderRules(); renderOtherRulePicker(); if(state.currentRuleId) fillRuleForm(state.rules[0]); else fillRuleForm(null); };
+  els.sampleOnly.onchange=()=>markRulePreviewStale('Preview source changed. Click Refresh Preview.');
+  els.ruleSampleInput.onchange=e=>{const file=e.target.files[0];e.target.value='';return loadRuleSample(file);};
   els.refreshRulePreviewBtn.onclick=()=>{ setStatus('Calculating representative preview...'); requestAnimationFrame(()=>{ renderRuleNamePreview(); setStatus('Representative preview refreshed.'); }); };
   if(els.ruleType) els.ruleType.onchange=async()=>{ updateRuleTypeVisibility(); const r=readRuleForm(); await saveRuleObj(r); toast(`Rule type set to ${ruleTypeLabel(r)}.`); };
   if(els.ruleCriteriaLogic) els.ruleCriteriaLogic.onchange=async()=>{ const r=readRuleForm(); await saveRuleObj(r); toast(`Dashboard criteria logic set to ${String(r.criteriaLogic).toUpperCase()}.`); };
-  ['ruleTitle','ruleBaseName','ruleAgentHeader'].forEach(id=>{ if(els[id]) els[id].addEventListener('input',()=>{ if(id==='ruleTitle' && els.ruleEditorTitle) els.ruleEditorTitle.textContent=els.ruleTitle.value||'Untitled Rule Set'; if(id==='ruleBaseName' && els.ruleEditorSubtitle && !isCoreDataRule(readRuleForm())) els.ruleEditorSubtitle.textContent=`Matches filenames containing: ${els.ruleBaseName.value||'base filename not set'}`; autoSaveRuleEdit(); }); });
+  ['ruleTitle','ruleBaseName','ruleAgentHeader'].forEach(id=>{ if(els[id]) els[id].addEventListener('input',()=>{ if(id==='ruleTitle' && els.ruleEditorTitle) els.ruleEditorTitle.textContent=els.ruleTitle.value||'Untitled Rule Set'; if(id==='ruleBaseName' && els.ruleEditorSubtitle && !isCoreDataRule(readRuleForm())) els.ruleEditorSubtitle.textContent=`Matches file or sheet names containing: ${els.ruleBaseName.value||'base filename not set'}`; autoSaveRuleEdit(); }); });
   ['countNameHeader','countMin','countLabel'].forEach(id=>{ if(els[id]) els[id].addEventListener(id==='countNameHeader'?'change':'input', autoSaveRuleEdit); });
   if(els.ruleDisplayColumnEnabled) els.ruleDisplayColumnEnabled.addEventListener('change',()=>{ updateRuleTypeVisibility(); autoSaveRuleEdit(); markRulePreviewStale('Display column setting saved. Generated reports will use the selected report-file value beside representative names.'); });
   if(els.ruleDisplayColumn) els.ruleDisplayColumn.addEventListener('change',()=>{ autoSaveRuleEdit(); markRulePreviewStale('Display column changed. Generate the report to use the selected value beside representative names.'); });
@@ -7063,7 +7214,7 @@ function bind(){
   ['correctiveContextEnabled','correctiveContextLookbackWeeks','correctiveContextRecentWeeks','correctiveContextScope','correctiveContextPhrase','correctiveContextMatch','correctiveContextPersistentWeeks','correctiveWatchlistEnabled'].forEach(id=>{ const field=els[id]; if(!field) return; field.addEventListener((field.tagName==='SELECT'||field.type==='checkbox')?'change':'input',()=>{ renderCorrectiveContextState(); autoSaveRuleEdit(); markRulePreviewStale('Corrective Context changed. Generate the report to recalculate signals and Follow-Up.'); }); });
   if(els.saveCorrectiveContextBtn) els.saveCorrectiveContextBtn.onclick=async()=>{ const r=readRuleForm(); await saveRuleObj(r,{preview:false}); renderCorrectiveContextState(); flashBtn(els.saveCorrectiveContextBtn); toast('Corrective Context saved.'); };
   els.exportRulesBtn.onclick=()=>downloadBlob(new Blob([JSON.stringify(state.rules,null,2)],{type:'application/json'}),`coaching_email_rules_${ymd(new Date())}.json`);
-  els.importRulesInput.onchange=async e=>{ const f=e.target.files[0]; if(!f) return; const data=JSON.parse(await f.text()); const arr=(Array.isArray(data)?data:data.rules||[]).map(normalizeRule); for(const r of arr){ await put(STORES.rules,r); } state.rules=(await getAll(STORES.rules)).map(normalizeRule); invalidateIndividualRunCache('rules imported'); state.currentRuleId=state.rules[0]?.id||null; renderRules(); if(state.currentRuleId) fillRuleForm(state.rules[0]); toast(`Imported ${arr.length} rule set(s).`); };
+  els.importRulesInput.onchange=async e=>{ const f=e.target.files[0]; if(!f) return; const data=JSON.parse(await f.text()); const arr=(Array.isArray(data)?data:data.rules||[]).map(normalizeRule); for(const r of arr){ await put(STORES.rules,r); } state.rules=(await getAll(STORES.rules)).map(normalizeRule); refreshReportMatches(); invalidateIndividualRunCache('rules imported'); state.currentRuleId=state.rules[0]?.id||null; renderRules(); if(state.currentRuleId) fillRuleForm(state.rules[0]); toast(`Imported ${arr.length} rule set(s).`); };
   els.qaInput.onchange=e=>loadQA(e.target.files[0]); els.coachingInput.onchange=e=>loadCoaching(e.target.files[0]); els.checklistInput.onchange=e=>loadChecklist(e.target.files[0]); els.weeklyStatsInput.onchange=e=>loadWeeklyStats(e.target.files[0]);
   ['hireDateFilterMode','hireDateSource','hireDateRepColumn','hireDateColumn','hireDateFilterStart','hireDateFilterEnd'].forEach(id=>{ if(els[id]) els[id].addEventListener('change',refreshHireDateMappingFromControls); });
   if(els.reportAudienceScope) els.reportAudienceScope.addEventListener('change',()=>{ state.reportAudienceSettings={...state.reportAudienceSettings,scope:els.reportAudienceScope.value,value:''}; if(els.reportAudienceSearch) els.reportAudienceSearch.value=''; saveReportAudienceSettings(); renderReportAudienceControls(); setStatus('Report audience changed. Click Generate Report when ready; nothing has run.'); });
@@ -7078,7 +7229,8 @@ function bind(){
   if(els.selectAllOtherRulesBtn) els.selectAllOtherRulesBtn.onclick=()=>{ state.rules.filter(isCoreDataRule).forEach(r=>state.selectedOtherRuleIds.add(r.id)); saveOtherRuleSelection(); renderOtherRulePicker(); toast('Selected all four-key-file rules.'); };
   if(els.clearOtherRulesBtn) els.clearOtherRulesBtn.onclick=()=>{ state.selectedOtherRuleIds.clear(); saveOtherRuleSelection(); renderOtherRulePicker(); toast('Cleared Other Type rule selections.'); };
   if(els.refreshReportFilePreviewBtn) els.refreshReportFilePreviewBtn.onclick=()=>{ renderDashboardFileList(); renderRuleNamePreview(); toast('Report-file rule preview refreshed. Open Build Rules to see the pulled-name table.'); };
-  els.dashboardInput.onchange=e=>addDashboardFiles(e.target.files); els.dashboardDrop.onclick=e=>{ if(e.target.tagName!=='INPUT') els.dashboardInput.click(); };
+  els.dashboardInput.onchange=e=>{const files=Array.from(e.target.files);e.target.value='';return addDashboardFiles(files);};
+  els.dashboardDrop.onclick=e=>{if(e.target!==els.dashboardInput){e.preventDefault();els.dashboardInput.click();}};
   ['dragenter','dragover'].forEach(ev=>els.dashboardDrop.addEventListener(ev,e=>{e.preventDefault(); els.dashboardDrop.classList.add('drag');}));
   ['dragleave','drop'].forEach(ev=>els.dashboardDrop.addEventListener(ev,e=>{e.preventDefault(); els.dashboardDrop.classList.remove('drag');}));
   els.dashboardDrop.addEventListener('drop',e=>addDashboardFiles(e.dataTransfer.files));

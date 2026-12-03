@@ -83,7 +83,60 @@ assert.ok(html.includes('id="individualPreflight"'));
 // Superseded All-Star bridge conversion must stop by the next yield boundary.
 const bridge=fs.readFileSync(path.join(__dirname,'../js/qualtrics-bridge.js'),'utf8');
 const bridgeContext=vm.createContext({setTimeout,console});vm.runInContext(bridge,bridgeContext);
+// Exercise the actual workbook reader and report intake with a scripted picker.
+async function checkReportSheets(){
+  let id=0,choose,opened=0;
+  const noop=()=>{},selected=new Set(),selectedRules=new Set();
+  const state={rules:rules.slice(),dashboardFiles:[],reportSettings:{}};
+  const els={ruleAgentHeader:{value:'Agent Name'},ruleBaseName:{value:'',dispatchEvent:noop},
+    sampleOnly:{},sampleHint:{},sampleHeaderHint:{classList:{remove:noop}}};
+  const ctx=vm.createContext({state,els,XLSX,window:{XLSX},QualtricsWorkflow:workflow,Event,
+    uid:()=>String(++id),reportSettingForFile:noop,saveReportSettings:noop,setProgress:noop,setStatus:noop,
+    invalidateIndividualScopeIndex:noop,renderDashboardFileList:noop,renderHeaderOptions:noop,
+    individualReportSelection:()=>selected,individualRuleSelection:()=>selectedRules,
+    isCoreDataRule:()=>false,currentRule:()=>null,autoSaveRuleEdit:noop,markRulePreviewStale:noop,
+    toast:message=>{throw Error(message);}});
+  const section=(start,end)=>html.slice(html.indexOf(start),html.indexOf(end,html.indexOf(start)));
+  vm.runInContext([html.match(/function headerKey.*$/m)[0],
+    section('function parseDelimitedText','function findHeader'),
+    section('function autoSelectUploadedRules','function currentRule'),
+    section('function reportIdentity','function viewReportRows'),
+    section('function previewSourceRowsForRule','function criteriaValueSummary')].join('\n'),ctx);
+  ctx.chooseReportSheets=(name,choices,sample)=>{opened++;return choose(choices,sample);};
+  function workbook(names,bookType='xlsx'){
+    const wb=XLSX.utils.book_new();
+    names.forEach((name,i)=>XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(name==='Empty'?[]:
+      [['Export'],['Agent Name','Value '+i],...Array.from({length:i+1},()=>['Rep '+i,i])]),name));
+    const data=XLSX.write(wb,{type:'array',bookType});
+    return {name:'Insurance Cash.'+bookType,arrayBuffer:async()=>data};
+  }
+  const file=workbook(['insurance cash weekly','QA 90','Other','Insurance Cash QA 90','Empty',...Array.from({length:7},(_,i)=>'Extra '+i)]);
+  choose=(choices,sample)=>{
+    assert.equal(sample,false);assert.equal(choices.length,12);
+    assert.equal(choices.filter(c=>ctx.selectReportSheet(c,'all')).length,11);
+    assert.equal(choices.filter(c=>ctx.selectReportSheet(c,'none')).length,0);
+    return choices.filter(c=>ctx.selectReportSheet(c,'matched'));
+  };
+  const added=await ctx.addDashboardFiles([file]);
+  assert.deepEqual(Array.from(added,f=>[f.fileName,f.ruleId,f.headerIndex,f.rows.length]),[['insurance cash weekly','a',1,1],['QA 90','b',1,2]]);
+  assert.equal(selected.size,2);assert.equal(selectedRules.size,2);
+  choose=()=>[];assert.equal((await ctx.addDashboardFiles([file])).length,0);
+  choose=(choices,sample)=>{assert.equal(sample,true);return [choices[2]];};
+  await ctx.loadRuleSample(file);
+  assert.equal(els.ruleBaseName.value,'Other');assert.equal(state.currentHeaders[1],'Value 2');
+  assert.equal(ctx.previewSourceRowsForRule(rules[0])[0].rows[0]['Agent Name'],'Rep 2');
+  choose=()=>[];await ctx.loadRuleSample(file);assert.equal(state.sampleRows.length,3);
+  choose=choices=>[choices[2]];
+  const [other]=await ctx.addDashboardFiles([file]);assert.equal(other.status,'unmatched');
+  state.rules.push({id:'new',title:'Other',baseName:'Other'});ctx.refreshReportMatches();
+  assert.equal(other.ruleId,'new');assert.ok(selectedRules.has('new'));
+  const before=opened;
+  const [single,csv]=await ctx.addDashboardFiles([workbook(['QA 90'],'xls'),{name:'QA 90.csv',text:async()=>'Agent Name,Count\nPat,2'}]);
+  assert.equal(opened,before);assert.equal(single.ruleId,'a');assert.equal(csv.ruleId,'b');
+  assert.equal(ctx.reportIdentity('Generic.xlsx','QA 90',false,true).rules[0].id,'b');
+}
 (async()=>{
+  await checkReportSheets();
   let count=0;bridgeContext.qualtricsBridgeRow=row=>{count++;return row;};
   await assert.rejects(()=>bridgeContext.qualtricsBridgeRowsDeferred(Array.from({length:5000},()=>({x:1})),'qa','',()=>count<1500),{name:'AbortError'});
   assert.equal(count,1500,'cancelled conversion skips remaining rows');
