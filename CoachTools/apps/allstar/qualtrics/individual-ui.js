@@ -7,16 +7,19 @@ function individualSideIds(side){
   const cap=side[0].toUpperCase()+side.slice(1);
   return {cap,enabled:`individual${cap}Enabled`,sourceType:`individual${cap}SourceType`,source:`individual${cap}Source`,field:`individual${cap}Field`,operator:`individual${cap}Operator`,threshold:`individual${cap}Threshold`,threshold2:`individual${cap}Threshold2`,message:`individual${cap}Message`,variables:`individual${cap}Variables`};
 }
+function individualFieldList(type){
+  return type==='scopedReportField'?'individualScopedFieldOptions':type==='reportField'?'individualReportFieldOptions':'individualMetricOptions';
+}
 function individualVariableRowHtml(variable={}){
-  const sourceType=variable.sourceType==='reportField'?'reportField':'stat', source=sourceType==='reportField'?(variable.field||variable.source||''):(variable.source||'');
-  return `<div class="individualVariableRow" data-individual-variable><label>Name<input data-variable-name value="${esc(variable.name||'')}" placeholder="AR"></label><label>Source type<select data-variable-source-type><option value="stat"${sourceType==='stat'?' selected':''}>Stat</option><option value="reportField"${sourceType==='reportField'?' selected':''}>Report field</option></select></label><label>Source<input data-variable-source value="${esc(source)}" list="${sourceType==='reportField'?'individualReportFieldOptions':'individualMetricOptions'}" placeholder="Metric or report field"></label><label>Format<select data-variable-format>${['raw','number','percent','duration','text'].map(format=>`<option value="${format}"${format===(variable.format||'raw')?' selected':''}>${format[0].toUpperCase()+format.slice(1)}</option>`).join('')}</select></label><button class="btn small bad" type="button" data-remove-variable>Remove</button></div>`;
+  const sourceType=['scopedReportField','reportField'].includes(variable.sourceType)?variable.sourceType:'stat', source=sourceType!=='stat'?(variable.field||variable.source||''):(variable.source||'');
+  return `<div class="individualVariableRow" data-individual-variable><label>Name<input data-variable-name value="${esc(variable.name||'')}" placeholder="AR"></label><label>Source type<select data-variable-source-type><option value="stat"${sourceType==='stat'?' selected':''}>Stat</option><option value="reportField"${sourceType==='reportField'?' selected':''}>Report field</option><option value="scopedReportField"${sourceType==='scopedReportField'?' selected':''}>Field from this report only</option></select></label><label>Source<input data-variable-source value="${esc(source)}" list="${individualFieldList(sourceType)}" placeholder="Metric or report field"></label><label>Format<select data-variable-format>${['raw','number','percent','duration','text'].map(format=>`<option value="${format}"${format===(variable.format||'raw')?' selected':''}>${format[0].toUpperCase()+format.slice(1)}</option>`).join('')}</select></label><button class="btn small bad" type="button" data-remove-variable>Remove</button></div>`;
 }
 function renderIndividualVariables(side,variables){
   const ids=individualSideIds(side), root=els[ids.variables]; if(!root) return;
   root.innerHTML=(variables||[]).map(individualVariableRowHtml).join('')||'<div class="sub" data-empty-variables>No custom variables. Built-in variables are always available.</div>';
   root.querySelectorAll('[data-variable-source-type]').forEach(select=>select.addEventListener('change',()=>{
     const input=select.closest('[data-individual-variable]').querySelector('[data-variable-source]');
-    input.setAttribute('list',select.value==='reportField'?'individualReportFieldOptions':'individualMetricOptions');
+    input.setAttribute('list',individualFieldList(select.value));
     autoSaveRuleEdit();
   }));
   root.querySelectorAll('input,select').forEach(field=>field.addEventListener(field.tagName==='SELECT'?'change':'input',autoSaveRuleEdit));
@@ -26,7 +29,7 @@ function readIndividualVariables(side){
   const root=els[individualSideIds(side).variables];
   return Array.from(root?.querySelectorAll('[data-individual-variable]')||[]).map(row=>{
     const sourceType=row.querySelector('[data-variable-source-type]').value, source=row.querySelector('[data-variable-source]').value.trim();
-    return {name:row.querySelector('[data-variable-name]').value.trim().replace(/^\(|\)$/g,''),sourceType,source:sourceType==='stat'?source:'',field:sourceType==='reportField'?source:'',format:row.querySelector('[data-variable-format]').value};
+    return {name:row.querySelector('[data-variable-name]').value.trim().replace(/^\(|\)$/g,''),sourceType,source:sourceType==='stat'?source:'',field:sourceType!=='stat'?source:'',format:row.querySelector('[data-variable-format]').value};
   }).filter(variable=>variable.name);
 }
 function individualSideFormSnapshot(side,existing={}){
@@ -43,7 +46,8 @@ function updateIndividualRuleVisibility(side){
   const operator=els[ids.operator]?.value||'lt';
   const sourceField=els[`${ids.source}Field`], reportField=els[`${ids.field}Field`], thresholdField=els[ids.threshold]?.parentElement;
   if(sourceField) sourceField.classList.toggle('hidden',sourceType!=='stat');
-  if(reportField) reportField.classList.toggle('hidden',sourceType!=='reportField');
+  if(reportField) reportField.classList.toggle('hidden',!['reportField','scopedReportField'].includes(sourceType));
+  els[ids.field]?.setAttribute('list',individualFieldList(sourceType));
   if(thresholdField) thresholdField.classList.toggle('hidden',sourceType==='legacy');
   if(els[`${ids.threshold2}Field`]) els[`${ids.threshold2}Field`].classList.toggle('hidden',sourceType==='legacy'||operator!=='between');
   if(sourceType==='legacy'&&els[ids.operator]) els[ids.operator].value='legacy';
@@ -63,7 +67,17 @@ function individualReportHeaders(){
   for(const source of ['qa','coaching','checklist','weeklyStats']) for(const row of (state.masterRows?.[source]||[]).slice(0,100)) for(const header of Object.keys(row.raw||{})) if(String(header||'').trim()) headers.add(String(header).trim());
   return [...headers].sort((a,b)=>a.localeCompare(b));
 }
+function populateIndividualScopedOptions(){
+  const list=els.individualScopedFieldOptions;
+  if(!list) return;
+  const rule={...currentRule(),baseName:els.ruleBaseName?.value.trim()||'',ruleType:els.ruleType?.value};
+  const files=els.sampleOnly?.checked&&state.sampleRows?.length?[]:individualScopedReportFiles(rule,state.dashboardFiles||[]);
+  const headers=files.length?files.flatMap(file=>file.headers||[]):state.currentHeaders||[];
+  const names=[...new Set(headers.map(value=>String(value||'').trim()).filter(Boolean))];
+  list.innerHTML=names.sort((a,b)=>a.localeCompare(b)).map(value=>`<option value="${esc(value)}"></option>`).join('');
+}
 function populateIndividualSourceOptions(){
+  populateIndividualScopedOptions();
   if(els.individualMetricOptions){
     const options=['Consumer Appointment Rate','Insurance Appointment Rate','Commercial Appointment Rate','Cash Appointment Rate','QA Score','Call Quality','Wiper Rate','Calls Per Hour','Save the Sale usage',...(typeof weeklyStatHeaders==='function'?weeklyStatHeaders():[])];
     els.individualMetricOptions.innerHTML=[...new Set(options.filter(Boolean))].sort((a,b)=>a.localeCompare(b)).map(value=>`<option value="${esc(value)}"></option>`).join('');
@@ -125,9 +139,12 @@ function individualReportSelection(){
   for(const id of [...state.individualSelectedReportFileIds]) if(!state.dashboardFiles.some(file=>file.id===id)) state.individualSelectedReportFileIds.delete(id);
   return state.individualSelectedReportFileIds;
 }
-function individualRulesForFile(file){
+function individualRulesForFile(file,availableRules=state.rules){
   if(file.status==='error') return [];
-  return reportIdentity(file.workbookName||file.fileName,file.sheetName,file.multi,file.excel).reviewRules;
+  return reportIdentity(file.workbookName||file.fileName,file.sheetName,file.multi,file.excel,availableRules).reviewRules;
+}
+function individualScopedReportFiles(rule,files){
+  return rule?(files||[]).filter(file=>individualRulesForFile(file,[rule]).length):[];
 }
 function individualReportFilesByRule(files){
   const byRule=new Map();
@@ -164,17 +181,109 @@ function renderIndividualReportOptions(){
   els.individualReportOptions.querySelectorAll('[data-individual-report-file]').forEach(input=>input.onchange=()=>{ input.checked?selected.add(input.dataset.individualReportFile):selected.delete(input.dataset.individualReportFile); invalidateIndividualRunCache('individual report selection changed'); renderIndividualDataSelectionSummary(); renderIndividualRuleOptions(); });
   if(els.individualReportSelectionCount) els.individualReportSelectionCount.textContent=`${individualSelectedReportFiles().length.toLocaleString()} selected`;
 }
+// Both pickers use the same report identities as individual review. One saved
+// rule can appear under several sheets, but every occurrence shares one ID.
+function ruleSourcePaths(rule,files){
+  if(!ruleNeedsReportFile(rule)){
+    const slot=isStatRule(rule)?(rule.statRule?.metric==='callQuality'?'qa':'weeklyStats'):isStatCountRule(rule)?rule.statCount?.source||'qa':'coaching';
+    return [['Key files',statCountSourceLabel(slot)]];
+  }
+  if(!files?.length)return [[String(rule.baseName||'').trim()||'No filename or sheet set']];
+  return files.map(file=>[file.workbookName||file.fileName,(file.excel||file.multi)&&file.sheetName].filter(Boolean));
+}
+function buildRuleBranches(rules,filesByRule,query,library){
+  const roots=new Map(), words=query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  for(const rule of rules){
+    for(const path of ruleSourcePaths(rule,filesByRule.get(rule.id))){
+      const text=[...path,rule.title,rule.baseName,ruleTypeLabel(rule)].join(' ').toLowerCase();
+      const visible=words.every(word=>text.includes(word)||(library&&QualtricsWorkflow.matchesSearch(rule,word)));
+      let children=roots,branch;
+      for(const name of path){
+        const key=name.toLowerCase();
+        if(!children.has(key))children.set(key,{name,ids:new Set(),children:new Map(),leaves:new Map()});
+        branch=children.get(key);branch.ids.add(rule.id);children=branch.children;
+      }
+      if(visible)branch.leaves.set(rule.id,rule);
+    }
+  }
+  const compare=(a,b)=>String(a||'').localeCompare(String(b||''),undefined,{numeric:true,sensitivity:'base'});
+  function sorted(map){
+    return [...map.values()].map(b=>({...b,children:sorted(b.children),leaves:[...b.leaves.values()].sort((a,c)=>compare(a.title,c.title))}))
+      .filter(b=>b.children.length||b.leaves.length).sort((a,b)=>compare(a.name,b.name));
+  }
+  return sorted(roots);
+}
+function renderSourceTree(host,rules,query,{selected,onChange,onOpen,activeId,expand=false}){
+  const files=individualReportFilesByRule(state.dashboardFiles||[]);
+  const branches=buildRuleBranches(rules,files,query,!!onOpen);
+  const scroll=host.scrollTop, searching=!!query.trim()||expand;
+  const memory=host.ruleExpansion||(host.ruleExpansion={normal:new Map()});
+  if(memory.query!==query||memory.expand!==expand)Object.assign(memory,{query,expand,filtered:new Map()});
+  const open=searching?memory.filtered:memory.normal;
+  host.replaceChildren();
+  host.classList.add('sourceTree');
+  const checks=[];
+  function add(parent,tag,cls,text){
+    const el=document.createElement(tag);el.className=cls;
+    if(text!=null)el.textContent=text;
+    if(tag==='button')el.type='button';
+    parent.appendChild(el);return el;
+  }
+  function checkbox(row,ids,label,count){
+    const box=add(row,'input','sourceCheck');box.type='checkbox';
+    box.setAttribute('aria-label',label);
+    checks.push(()=>{
+      let n=0;for(const id of ids)if(selected.has(id))n++;
+      box.checked=n===ids.size;box.indeterminate=n>0&&n<ids.size;
+      if(count)count.textContent=n+' / '+ids.size;
+    });
+    box.onchange=()=>{
+      for(const id of ids)box.checked?selected.add(id):selected.delete(id);
+      checks.forEach(sync=>sync());onChange();
+    };
+    return box;
+  }
+  function draw(parent,branch,path){
+    const names=[...path,branch.name],key=JSON.stringify(names);
+    const group=add(parent,'div','sourceBranch'),row=add(group,'div','sourceHead');
+    const total=document.createElement('span');total.className='sourceTotal';total.textContent=String(branch.ids.size);
+    if(selected)checkbox(row,branch.ids,'Select all '+branch.ids.size+' rules in '+names.join(' / '),total);
+    const toggle=add(row,'button','sourceToggle');
+    add(toggle,'span','sourceTitle',branch.name);toggle.appendChild(total);
+    const arrow=add(toggle,'span','sourceArrow');arrow.setAttribute('aria-hidden','true');
+    const body=add(group,'div','sourceChildren');
+    function show(value){
+      toggle.setAttribute('aria-expanded',String(value));body.hidden=!value;arrow.textContent=value?'▾':'▸';
+    }
+    show(open.get(key)??(searching||branch.ids.has(activeId)));
+    toggle.onclick=()=>{open.set(key,body.hidden);show(body.hidden);};
+    for(const child of branch.children)draw(body,child,names);
+    for(const rule of branch.leaves){
+      const title=rule.title||'Untitled rule';
+      const leaf=add(body,selected?'label':'button','sourceLeaf');
+      if(selected)checkbox(leaf,new Set([rule.id]),title).dataset.individualRule=rule.id;
+      else{
+        leaf.dataset.ruleId=rule.id;leaf.setAttribute('aria-pressed',String(rule.id===activeId));
+        leaf.onclick=()=>onOpen(rule);
+      }
+      add(leaf,'span','sourceTitle',title);
+      leaf.title=[title,ruleTypeLabel(rule),rule.baseName].filter(Boolean).join(' · ');
+    }
+  }
+  if(!branches.length)add(host,'div','empty compact','No saved rules match this search or filter.');
+  for(const branch of branches)draw(host,branch,[]);
+  checks.forEach(sync=>sync());host.scrollTop=scroll;
+}
 function renderIndividualRuleOptions(){
-  if(!els.individualRuleOptions) return;
-  const selected=individualRuleSelection(), filesByRule=individualReportFilesByRule(individualSelectedReportFiles()), query=QualtricsIndividualMessages.normalizeName(els.individualRuleSearch?.value||'');
-  const rules=(state.rules||[]).filter(rule=>!query||QualtricsIndividualMessages.normalizeName(`${rule.title} ${ruleTypeLabel(rule)} ${rule.baseName||''}`).includes(query));
-  els.individualRuleOptions.innerHTML=rules.map(rule=>{
-    const config=QualtricsIndividualMessages.normalizeRuleConfig(rule), enabledSides=[config.concern.enabled?'Concern':'',config.strength.enabled?'Strength':''].filter(Boolean), reportFiles=filesByRule.get(rule.id)||[], needsFile=ruleNeedsReportFile(rule);
-    const source=needsFile?`${reportFiles.length.toLocaleString()} selected matching report${reportFiles.length===1?'':'s'}`:'Uses the four key files';
-    return `<label class="individualSelectionOption"><input type="checkbox" data-individual-rule="${esc(rule.id)}"${selected.has(rule.id)?' checked':''}><span><strong>${esc(rule.title||'Untitled Rule')}</strong><small>${esc(ruleTypeLabel(rule))} • ${esc(enabledSides.join(' + ')||'No individual outcome enabled')} • ${esc(source)}</small><span class="pill ${needsFile?(reportFiles.length?'good':'warn'):'blue'}">${needsFile?'Report file rule':'4 key files'}</span></span></label>`;
-  }).join('')||'<div class="empty compact">No saved rules match this search.</div>';
-  els.individualRuleOptions.querySelectorAll('[data-individual-rule]').forEach(input=>input.onchange=()=>{ input.checked?selected.add(input.dataset.individualRule):selected.delete(input.dataset.individualRule); invalidateIndividualRunCache('individual rule selection changed'); renderIndividualDataSelectionSummary(); renderIndividualScopeSummary(); });
-  if(els.individualRuleSelectionCount) els.individualRuleSelectionCount.textContent=`${individualSelectedRules().length.toLocaleString()} selected`;
+  if(!els.individualRuleOptions)return;
+  const selected=individualRuleSelection();
+  renderSourceTree(els.individualRuleOptions,state.rules||[],els.individualRuleSearch?.value||'',{
+    selected,onChange(){
+      invalidateIndividualRunCache('individual rule selection changed');
+      renderIndividualDataSelectionSummary();
+    }
+  });
+  if(els.individualRuleSelectionCount)els.individualRuleSelectionCount.textContent=selected.size.toLocaleString()+' selected';
 }
 function renderIndividualDataSelectionSummary(){
   if(!els.individualDataSelectionSummary) return;
@@ -338,18 +447,30 @@ function individualDashboardRowsFor(rep,rule,context){
   const preferred=context?.dashboardByRuleRep?.get(rule.id)?.get(rep.repKey)||[];
   return preferred.length?preferred:(context?.dashboardByRep?.get(rep.repKey)||[]);
 }
-function individualReportObservation(rep,field,rule,context){
-  const rows=individualDashboardRowsFor(rep,rule,context); let selected=null, header='';
-  for(const item of rows){ header=findHeader(Object.keys(item.raw||{}),[field]); if(header){ selected=item.raw[header]; break; } }
-  if(selected==null||String(selected).trim()===''){
+function individualReportObservation(rep,field,rule,context,scoped=false){
+  const requested=String(field||'').trim().toLowerCase();
+  if(!requested) return {missing:true,label:'Report field',reason:'No report field selected'};
+  // Only rows indexed for both the rule and person qualify in scoped mode.
+  const rows=scoped?(context?.dashboardByRuleRep?.get(rule.id)?.get(rep.repKey)||[]):individualDashboardRowsFor(rep,rule,context);
+  if(scoped&&!rows.length) return {missing:true,label:field,reason:'No row for this representative in a selected matching report'};
+  let selected=null, header='';
+  const hasValue=value=>value!=null&&String(value).trim()!=='';
+  for(const item of rows){
+    const headers=Object.keys(item.raw||{});
+    header=scoped?headers.find(name=>name.trim().toLowerCase()===requested):findHeader(headers,[field]);
+    if(header){ selected=item.raw[header]; if(hasValue(selected)||!scoped) break; }
+  }
+  if(!scoped&&!hasValue(selected)){
     for(const source of ['weeklyByRep','qaByRep','coachingByRep','checklistByRep']){
       const item=(state.indexes?.[source]?.get(rep.repKey)||[]).find(row=>findHeader(Object.keys(row.raw||{}),[field]));
       if(!item) continue; header=findHeader(Object.keys(item.raw||{}),[field]); selected=item.raw[header]; if(selected!=null&&String(selected).trim()!=='') break;
     }
   }
-  if(selected==null||String(selected).trim()==='') return {missing:true,label:field||'Report field',reason:`Report field ${field||'(not selected)'} is missing`};
-  const isPercent=isPercentHeader(header)||hasPercentSign(selected), value=numberForComparison(selected,header,isPercent), numericValue=isFinite(value)?value:NaN;
-  return {missing:false,value:numericValue,raw:selected,formatted:formatValueForHeader(header,selected)||String(selected),label:header||field,source:'Report field',isPercent};
+  if(!hasValue(selected)) return {missing:true,label:field,reason:`Report field ${field} is missing${scoped?' in the matching report':''}`};
+  const isPercent=isPercentHeader(header)||hasPercentSign(selected);
+  const numericValue=QualtricsIndividualMessages.isNumericField(selected)?numberForComparison(selected,header,isPercent):NaN;
+  const formatted=Number.isFinite(numericValue)?formatValueForHeader(header,selected):String(selected);
+  return {missing:false,value:numericValue,raw:selected,formatted:formatted||String(selected),label:header||field,source:scoped?'Matching report field':'Report field',isPercent};
 }
 function individualLegacyRecordValue(rule,base){
   if(base.check){
@@ -382,15 +503,16 @@ function individualLegacyObservation(rep,rule,reportDate,cache,context){
 function createIndividualResolver(reportDate,context){
   const legacyCache=new Map(), observationCache=new Map();
   const cached=(key,build)=>{ if(!observationCache.has(key)) observationCache.set(key,build()); return observationCache.get(key); };
+  const report=(rep,config,rule,field)=>cached(JSON.stringify([config.sourceType,rule.id,rep.repKey,field]),()=>individualReportObservation(rep,field,rule,context,config.sourceType==='scopedReportField'));
   return {
     resolveObservation(rep,side,rule){
       if(side.sourceType==='legacy') return individualLegacyObservation(rep,rule,reportDate,legacyCache,context);
-      if(side.sourceType==='reportField') return cached(`report|${rule.id}|${rep.repKey}|${side.field}`,()=>individualReportObservation(rep,side.field,rule,context));
+      if(['reportField','scopedReportField'].includes(side.sourceType)) return report(rep,side,rule,side.field);
       return cached(`stat|${rep.repKey}|${side.source}`,()=>individualStatObservation(rep,side.source,reportDate));
     },
     resolveVariable(rep,variable,rule){
       const source=variable.field||variable.source;
-      return variable.sourceType==='reportField'?cached(`report|${rule.id}|${rep.repKey}|${source}`,()=>individualReportObservation(rep,source,rule,context)):cached(`stat|${rep.repKey}|${source}`,()=>individualStatObservation(rep,source,reportDate));
+      return ['reportField','scopedReportField'].includes(variable.sourceType)?report(rep,variable,rule,source):cached(`stat|${rep.repKey}|${source}`,()=>individualStatObservation(rep,source,reportDate));
     },
     observationCache,legacyCache
   };
@@ -417,7 +539,7 @@ async function buildIndividualRunContext(scopeIndex,rules,reportFiles,signal,onP
   let processed=0;
   for(const file of files){
     individualThrowIfCancelled(signal);
-    const matched=individualRulesForFile(file).filter(rule=>rulesById.has(rule.id));
+    const matched=individualRulesForFile(file,rules||[]);
     const targets=matched.length?matched:[null];
     for(const {id} of matched) if(!dashboardByRuleRep.has(id)) dashboardByRuleRep.set(id,new Map());
     for(const raw of file.rows||[]){
@@ -648,6 +770,12 @@ function individualPreflight(){
         if(isCoachingCorrectiveRule(rule)){ requireMaster('coaching','Documented Coaching'); if(rule.coachingCorrective?.requireChecklist) requireMaster('checklist','Checklist'); }
       }
       for(const item of [side,...(side.variables||[])]){
+        if(item.sourceType==='scopedReportField'){
+          const field=String(item.field||'').trim().toLowerCase();
+          if(!matched.length) issues.push('No matching checked report file');
+          else if(!field||!matched.some(file=>(file.headers||[]).some(header=>String(header).trim().toLowerCase()===field)))
+            issues.push('Exact column missing in matching reports — '+(item.field||'(not selected)'));
+        }
         if(item.sourceType==='reportField'&&!headers.has(headerKey(item.field||item.source||''))) issues.push(`Report column missing: ${item.field||item.source||'(not selected)'}`);
         if(item.sourceType==='stat'){
           const metric=individualMetricConfig(item.source), key=metric.metric==='callQuality'?'qa':'weeklyStats'; requireMaster(key,key==='qa'?'90-day QA':'Weekly Stats');
@@ -786,6 +914,9 @@ async function exportEmailCoachingNeeds(){
 }
 
 function bindIndividualMessages(){
+  els.sampleOnly?.addEventListener?.('change',populateIndividualScopedOptions);
+  els.ruleBaseName?.addEventListener?.('input',populateIndividualScopedOptions);
+  els.ruleType?.addEventListener?.('change',populateIndividualScopedOptions);
   if(!els.individualConcernEnabled) return;
   for(const side of ['concern','strength']){
     const ids=individualSideIds(side);

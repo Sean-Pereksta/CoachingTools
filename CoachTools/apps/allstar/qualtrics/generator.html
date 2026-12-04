@@ -102,6 +102,22 @@ label{color:#526174;font-size:10.5px}input,select,textarea{border-color:#d6dee8;
 #reportBody .card{content-visibility:auto;contain-intrinsic-size:auto 400px}
 @media(max-width:900px){.messageWorkspace{grid-template-columns:1fr}.messagePeople{max-height:300px}.rulesLibrary .ruleSetList{height:clamp(420px,60dvh,720px)}#view-rules>.stepBanner{padding-right:16px;padding-top:55px}}
 .emailHistoryCard{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;border:1px solid #dbe2ea;border-radius:12px;padding:12px;margin:10px 0;background:#f8fafc}.emailPrimaryActions{margin:12px 0}.emailAdvanced{margin-top:12px}.emailAdvanced>summary,.individualWrapper>summary{cursor:pointer;font-weight:900;padding:8px 0}.historyLoadLabel{position:relative;overflow:hidden;text-transform:none;letter-spacing:0}.historyLoadLabel input{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%;height:100%}.historyLoadLabel:focus-within{outline:3px solid #93c5fd;outline-offset:2px}.individualExportPanel{border-color:#93c5fd}.individualExportChoices{display:flex;flex-wrap:wrap;gap:10px 22px;padding:12px 0;border:0;margin:0 0 8px}.individualExportChoices label{display:flex;align-items:center;gap:7px;text-transform:none;letter-spacing:0;font-size:14px;color:var(--text)}.individualExportChoices input{width:18px;height:18px;accent-color:#2563eb}.exportStep{font-weight:900}.individualExportPanel .sub{margin-top:4px}
+
+.sourceTree{align-content:start;grid-template-columns:minmax(0,1fr);gap:5px}
+.sourceBranch{border:1px solid var(--line);border-radius:10px;background:white;overflow:hidden}
+.sourceHead,.sourceToggle,.sourceLeaf{display:flex;align-items:center;gap:9px}
+.sourceHead{padding-left:10px;background:#f1f5f9}
+.sourceTree .sourceCheck{width:17px;height:17px;flex:none;margin:0;cursor:pointer;accent-color:#1d4ed8}
+.sourceTree .sourceToggle,.sourceTree .sourceLeaf{width:100%;min-width:0;margin:0;border:0;border-radius:0;background:transparent;color:#1e293b;cursor:pointer;text-align:left;letter-spacing:normal;text-transform:none;font-family:inherit;font-size:13px;font-weight:600;line-height:1.4;padding:8px 10px}
+.sourceTree .sourceToggle{padding-left:0;font-weight:750}
+.sourceTitle{flex:1;overflow-wrap:anywhere}
+.sourceTotal{font-size:12px;color:#475569}
+.sourceArrow{width:18px;font-size:18px;text-align:center;color:#1d4ed8}
+.sourceChildren{padding:4px 4px 4px 14px}
+.sourceChildren>.sourceBranch+.sourceBranch{margin-top:4px}
+.sourceTree .sourceLeaf:hover,.sourceHead:hover{background:#eff6ff}
+.sourceTree .sourceLeaf[aria-pressed="true"]{color:#1746a2;background:#dbeafe;box-shadow:inset 3px 0 #2563eb}
+.sourceTree button:focus-visible{outline:2px solid #2563eb;outline-offset:-2px}
 </style>
 </head>
 <body>
@@ -132,7 +148,7 @@ label{color:#526174;font-size:10.5px}input,select,textarea{border-color:#d6dee8;
     <div class="rulesWorkspace">
       <aside class="card rulesLibrary">
         <div class="rulesLibraryHeader">
-          <div class="row"><div><h2 style="margin:0">File Rule Library</h2><div class="sub">One saved rule set per report-file format.</div></div><span class="spacer"></span><button class="btn primary" id="newRuleBtn">+ New</button></div>
+          <div class="row"><div><h2 style="margin:0">File Rule Library</h2><div class="sub">Expand a filename or sheet to edit its rules.</div></div><span class="spacer"></span><button class="btn primary" id="newRuleBtn">+ New</button></div>
           <div class="rulesLibraryStats" id="rulesLibraryStats"></div>
           <div class="rulesLibraryTools">
             <label>Find a file rule<input id="ruleSearchInput" type="search" placeholder="Search name, source, metric, category or message"></label>
@@ -423,12 +439,12 @@ label{color:#526174;font-size:10.5px}input,select,textarea{border-color:#d6dee8;
           <details class="ruleSection" id="individualRuleSection" open>
             <summary><span class="sectionCopy">Individual message outcomes<small>Configure the measurable Concern and Strength sides used for representative messages.</small></span><span class="pill sectionState" id="individualRuleSectionState">Concern only</span></summary>
             <div class="ruleSectionContent">
-              <div class="note"><strong>Backward compatible:</strong> older rules keep their existing concern behavior and load with Strength disabled. These settings only add personalized representative messages; coach, team, and bulk reporting stay unchanged.</div>
+              <div class="note">Choose <strong>Field from this report only</strong> to use the exact column in checked reports matching this rule’s file or worksheet name. People without a score are skipped for that outcome. You can also choose this source for message variables. <strong>Report field</strong> keeps the broader lookup across sources.</div>
               <div class="individualRuleGrid">
                 <section class="individualSide concern">
                   <div class="row"><h3>Concern</h3><span class="spacer"></span><label class="inlineCheck"><input id="individualConcernEnabled" type="checkbox" checked> Enabled</label></div>
                   <div class="individualSideGrid">
-                    <label>Metric source<select id="individualConcernSourceType"><option value="legacy">Existing rule result</option><option value="stat">Calculated stat</option><option value="reportField">Report field</option></select></label>
+                    <label>Metric source<select id="individualConcernSourceType"><option value="legacy">Existing rule result</option><option value="stat">Calculated stat</option><option value="reportField">Report field</option><option value="scopedReportField">Field from this report only</option></select></label>
                     <label id="individualConcernSourceField">Stat / source<input id="individualConcernSource" list="individualMetricOptions" placeholder="Consumer Appointment Rate"></label>
                     <label id="individualConcernFieldField">Report field<input id="individualConcernField" list="individualReportFieldOptions" placeholder="Appointment Rate"></label>
                     <label>Comparison<select id="individualConcernOperator"><option value="legacy">Existing rule result</option><option value="lt">&lt;</option><option value="lte">&lt;=</option><option value="gt">&gt;</option><option value="gte">&gt;=</option><option value="eq">=</option><option value="neq">!=</option><option value="between">Between</option></select></label>
@@ -442,7 +458,7 @@ label{color:#526174;font-size:10.5px}input,select,textarea{border-color:#d6dee8;
                 <section class="individualSide strength">
                   <div class="row"><h3>Strength</h3><span class="spacer"></span><label class="inlineCheck"><input id="individualStrengthEnabled" type="checkbox"> Enabled</label></div>
                   <div class="individualSideGrid">
-                    <label>Metric source<select id="individualStrengthSourceType"><option value="stat">Calculated stat</option><option value="reportField">Report field</option><option value="legacy">Existing rule result</option></select></label>
+                    <label>Metric source<select id="individualStrengthSourceType"><option value="stat">Calculated stat</option><option value="reportField">Report field</option><option value="scopedReportField">Field from this report only</option><option value="legacy">Existing rule result</option></select></label>
                     <label id="individualStrengthSourceField">Stat / source<input id="individualStrengthSource" list="individualMetricOptions" placeholder="Consumer Appointment Rate"></label>
                     <label id="individualStrengthFieldField">Report field<input id="individualStrengthField" list="individualReportFieldOptions" placeholder="Appointment Rate"></label>
                     <label>Comparison<select id="individualStrengthOperator"><option value="gte">&gt;=</option><option value="gt">&gt;</option><option value="lte">&lt;=</option><option value="lt">&lt;</option><option value="eq">=</option><option value="neq">!=</option><option value="between">Between</option><option value="legacy">Existing rule result</option></select></label>
@@ -454,7 +470,7 @@ label{color:#526174;font-size:10.5px}input,select,textarea{border-color:#d6dee8;
                   <div class="individualVariableList" id="individualStrengthVariables"></div>
                 </section>
               </div>
-              <datalist id="individualMetricOptions"></datalist><datalist id="individualReportFieldOptions"></datalist>
+              <datalist id="individualMetricOptions"></datalist><datalist id="individualReportFieldOptions"></datalist><datalist id="individualScopedFieldOptions"></datalist>
               <div class="row"><span class="sub">Built in: (FirstName), (LastName), (FullName), (Email), (ConcernName), (ConcernValue), (OpportunityValue), (StrengthName), (StrengthValue), (ConcernThreshold), (StrengthThreshold), and (CoachName). Percentages: (StrengthValue%) or (OpportunityValue%) adds % without scaling (0.436 &rarr; 0.436%); (StrengthValue%100) or (OpportunityValue%100) multiplies by 100 (0.436 &rarr; 43.6%). OpportunityValue is an alias for ConcernValue; the same formats work with ConcernValue. Names are case-insensitive.</span><span class="spacer"></span><button class="btn primary" type="button" id="saveIndividualRuleBtn">Save Concern &amp; Strength</button></div>
             </div>
           </details>
@@ -649,7 +665,7 @@ label{color:#526174;font-size:10.5px}input,select,textarea{border-color:#d6dee8;
           <div class="individualSelectionList" id="individualReportOptions"><div class="empty compact">No report files uploaded.</div></div>
         </section>
         <section class="individualSetupPane">
-          <div><h3>Rules to run</h3><div class="sub">Choose report-file rules or four-key-file rules independently. No saved rule is selected by default.</div></div>
+          <div><h3>Rules to run</h3><div class="sub">Check a branch to select every rule under it, including hidden search results. Expand it to choose individual rules. Rules shared by multiple sheets are selected once.</div></div>
           <input id="individualRuleSearch" type="search" placeholder="Search saved rules...">
           <div class="row"><button class="btn small blue" type="button" id="selectMatchedIndividualRulesBtn">Select Rules Matching Files</button><button class="btn small" type="button" id="clearIndividualRulesBtn">Clear Rules</button><span class="spacer"></span><span class="pill" id="individualRuleSelectionCount">0 selected</span></div>
           <div class="individualSelectionList" id="individualRuleOptions"><div class="empty compact">No rules selected. Choose at least one rule before reviewing.</div></div>
@@ -1810,49 +1826,23 @@ function renderRules(){
   renderOpenRuleSetName(currentRule());
   renderRuleLibraryStats();
   if(!state.rules.length){ els.ruleList.innerHTML = '<div class="empty">No file rules saved yet. Create one to define matching, coaching logic, and coach instructions.</div>'; if(!state.ruleStudio)fillRuleForm(null); return; }
-  // Normalize at load/save boundaries, never on a cosmetic search.
-  const ordered=state.rules.sort((a,b)=>String(a.title).localeCompare(String(b.title)));
-  const q=norm(els.ruleSearchInput?.value||'');
+  const query=els.ruleSearchInput?.value||'';
   const filter=els.ruleTypeFilter?.value||'all';
-  const filtered=ordered.filter(r=>{
-    const matchesSearch=QualtricsWorkflow.matchesSearch(r,els.ruleSearchInput?.value||'');
+  const filtered=state.rules.filter(r=>{
     const hasGuide=r.guidance?.enabled!==false && !!String(r.guidance?.html||'').trim();
     const individual=r.individualMessage||{}, enabled=individual.concern?.enabled||individual.strength?.enabled;
     const matchesFilter=(filter==='enabled'&&enabled)||(filter==='disabled'&&!enabled)||(filter==='individual'&&enabled)||(filter==='concern'&&individual.concern?.enabled)||(filter==='strength'&&individual.strength?.enabled)||filter==='all' || filter===r.ruleType || (filter==='withGuidance'&&hasGuide) || (filter==='withoutGuidance'&&!hasGuide);
-    return matchesSearch && matchesFilter;
+    return matchesFilter;
   });
-  if(!filtered.length){ els.ruleList.innerHTML='<div class="empty">No file rules match this search or filter.</div>'; return; }
-  const fragment=document.createDocumentFragment();
-  for(const r of filtered.slice(0,state.ruleRenderLimit||100)){
-    const isActive = r.id===state.currentRuleId;
-    const hasGuide=r.guidance?.enabled!==false && !!String(r.guidance?.html||'').trim();
-    const div=document.createElement('div');
-    div.className='item ruleSetCard'+(isActive?' active':'');
-    div.dataset.ruleId = r.id; div.tabIndex = 0; div.setAttribute('role','button'); div.setAttribute('aria-pressed', isActive ? 'true' : 'false'); div.setAttribute('aria-label', `Open file rule ${r.title}`);
-    div.innerHTML = `<div class="itemHead"><div><div class="itemTitle">${esc(r.title)}</div><div class="ruleCardBase">${isCoreDataRule(r)?'Source: four key files':`Filename contains: <span class="mono">${esc(r.baseName||'Not set')}</span>`}</div></div><span class="pill ${isActive?'good':'blue'}">${isActive?'Selected':'Open'}</span></div><div class="ruleCardMeta"><span class="pill">${ruleTypeLabel(r)}</span><span class="pill">${isHeaderCountRule(r) ? 'Count ≥ '+Number(r.countRule?.minCount ?? 1) : isStatRule(r) ? `${r.statRule?.minimumMode==='weeks'?Number(r.statRule?.minWeeks||1)+' weeks':r.statRule?.minPctRaw||'75%'} below goal` : isStatCountRule(r) ? `${statCountSourceLabel(r.statCount?.source)} count ≥ ${Number(r.statCount?.minCount??1)}` : isCoachingCorrectiveRule(r) ? `Coaching count ≥ ${Number(r.coachingCorrective?.minCoachingCount??1)}` : (r.criteria?.length||0)+' dashboard rule(s)'}</span><span class="pill ${isCoreDataRule(r)?'coreRuleBadge':'blue'}">${isCoreDataRule(r)?'4 key files only':(r.stats?.length||0)+' stat check(s)'}</span></div><div class="ruleCardGuide"><span class="alertDot ${hasGuide?'good':'warn'}"></span>${hasGuide?`Coach instructions: ${esc(r.guidance.title||'Saved')}`:'Coach instructions not added'}</div>`;
-    const required=isStatRule(r)?[r.statRule?.metric==='callQuality'?'qa':'weeklyStats']:isStatCountRule(r)?[r.statCount?.source||'qa']:isCoachingCorrectiveRule(r)?['coaching',...(r.coachingCorrective?.requireChecklist?['checklist']:[])]:[];
-    const missing=required.filter(slot=>!state.masterRows?.[slot]?.length);
-    const hasReport=state.dashboardFiles?.some(file=>file.ruleId===r.id&&file.rows?.length);
-    const readiness=!isCoreDataRule(r)&&!r.baseName?'Draft':missing.length||(!required.length&&!hasReport)?'Missing data':'Ready';
-    const badge=document.createElement('span');badge.className='pill '+(readiness==='Ready'?'good':'warn');badge.textContent=readiness;
-    badge.title=missing.length?missing.map(statCountSourceLabel).join(', '):!hasReport&&!required.length?'Load a matching report file.':readiness;
-    div.appendChild(badge);fragment.appendChild(div);
-  }
-  els.ruleList.appendChild(fragment);
-  if(filtered.length>(state.ruleRenderLimit||100)){
-    const more=document.createElement('button'); more.className='btn'; more.textContent=`Show more (${filtered.length-(state.ruleRenderLimit||100)} remaining)`;
-    more.onclick=()=>{ state.ruleRenderLimit=(state.ruleRenderLimit||100)+100; renderRules(); }; els.ruleList.appendChild(more);
-  }
-  els.ruleList.scrollTop=scrollTop;
-  els.ruleList.querySelectorAll('[data-rule-id]').forEach(card=>{
-    const open = async ()=>{
-      const rule=state.rules.find(r=>r.id===card.dataset.ruleId);if(!rule)return;
+  renderSourceTree(els.ruleList,filtered,query,{
+    activeId:state.currentRuleId,expand:filter!=='all',
+    async onOpen(rule){
       if(state.ruleStudioEnabled){await beginRuleStudio(rule);return;}
       autoSaveRuleEdit.cancel?.();if(state.currentRuleId&&rulesetDraftDirty&&!await saveRuleObj(readRuleForm(),{fullRender:false,preview:false}))return;
       fillRuleForm(rule);renderRules();
-    };
-    card.onclick=open; card.onkeydown=e=>{ if(e.key==='Enter' || e.key===' '){ e.preventDefault(); open(); } };
+    }
   });
+  els.ruleList.scrollTop=scrollTop;
 }
 function sanitizeRichHtml(html){
   const box=document.createElement('div'); box.innerHTML=String(html||'');
@@ -1898,6 +1888,7 @@ function ruleGuidanceBlockHtml(rule, email=false){
   return `<div class="guidanceReportBlock"><div class="guidanceTitle">${title}</div><div class="guidanceContent">${html}</div></div>`;
 }
 function renderHeaderOptions(){
+  populateIndividualScopedOptions();
   const opts = [''].concat(state.currentHeaders || []);
   const prevCriteria=els.criteriaHeader?.value || '';
   const prevCount=els.countNameHeader?.value || currentRule()?.countRule?.nameHeader || '';
@@ -2237,8 +2228,8 @@ function renderOtherRulePicker(){
 }
 // A multi-sheet export is a collection of independent reports. Never apply
 // the container filename to every tab, even if it happens to match a rule.
-function reportIdentity(workbookName,sheetName,multi,excel){
-  const matches=name=>QualtricsWorkflow.matchingRules(name,state.rules);
+function reportIdentity(workbookName,sheetName,multi,excel,availableRules=state.rules){
+  const matches=name=>QualtricsWorkflow.matchingRules(name,availableRules);
   const fileName=multi?sheetName:workbookName;
   const rules=matches(fileName);
   if(!excel||multi||sheetName===fileName) return {fileName,rules,reviewRules:rules};
@@ -2403,6 +2394,7 @@ function viewReportRows(file){
   page(0);document.body.append(dialog);dialog.showModal();
 }
 function renderDashboardFileList(){
+  populateIndividualScopedOptions();
   els.dashboardFileList.innerHTML = '';
   if(!state.dashboardFiles.length){ els.dashboardFileList.innerHTML='<div class="empty">No dashboard files loaded yet.</div>'; return; }
   for(let fileIndex=0;fileIndex<state.dashboardFiles.length;fileIndex++){
@@ -3181,14 +3173,12 @@ function coreRulePreviewHtml(rule,reportDate){
   const records=filterWeeklyStatsRecords(buildCoachingCorrectiveRecords(rule,reportDate),reportDate), rows=records.slice(0,150); const c=rule.coachingCorrective||{}; const trendLabel=metricLabel(c.buildUp?.metric,c.buildUp?.customHeader); return `<div class="row"><span class="pill blue">${records.length} representative(s) meet Coaching → Corrective rule</span><span class="pill coreRuleBadge">4 key files only</span><span class="pill">Ratio = documented coachings : checklist items</span>${records.excludedImproving?`<span class="pill good">${records.excludedImproving} improving rep(s) not flagged</span>`:''}</div><div class="tableWrap"><table><thead><tr><th>Representative</th><th>Coach / Team</th><th>Documented Coachings</th><th>Checklist / Corrective</th><th>Ratio</th>${c.buildUp?.enabled?'<th>Representative Trend</th><th>Latest Coaching Impact</th>':''}<th>Why Included</th></tr></thead><tbody>${rows.map(r=>`<tr><td><strong>${esc(r.repName)}</strong></td><td>${esc(r.coach)}<div class="mini muted">${esc(r.team)}</div></td><td><span class="pill good">${r.coachings.length}</span></td><td><span class="pill ${r.checklist.length?'warn':'bad'}">${r.checklist.length}</span></td><td><span class="ratioBadge">${esc(r.ratioLabel)}</span></td>${c.buildUp?.enabled?`<td>${trendHtml(r.trend,trendLabel)}</td><td>${trendHtml(r.coachingImpactTrend,trendLabel)}</td>`:''}<td>${esc(r.matchedValues)}</td></tr>`).join('')||`<tr><td colspan="${c.buildUp?.enabled?8:6}">No representatives currently meet this Coaching → Corrective rule.</td></tr>`}</tbody></table></div>${records.length>150?'<div class="sub">Preview capped at 150 representatives for responsiveness.</div>':''}`;
 }
 function previewSourceRowsForRule(rule){
-  if(els.sampleOnly?.checked)return state.sampleRows?.length?[{name:els.sampleHint.textContent,rows:state.sampleRows}]:[];
+  if(els.sampleOnly?.checked)return state.sampleRows?.length?[{name:els.sampleHint.textContent,sample:true,rows:state.sampleRows}]:[];
   const sources=[];
   for(const f of state.dashboardFiles||[]){
-    const matchedById = rule?.id && f.ruleId===rule.id;
-    const matchedByName = rule?.baseName && String(f.fileName||'').toLowerCase().includes(String(rule.baseName).toLowerCase());
-    if((matchedById || matchedByName) && (f.rows||[]).length) sources.push({name:f.fileName, rows:f.rows});
+    if((f.rows||[]).length && individualRulesForFile(f,[rule]).length) sources.push({name:f.fileName,file:f,rows:f.rows});
   }
-  if(!sources.length && state.sampleRows?.length) sources.push({name:'Rule sample file', rows:state.sampleRows});
+  if(!sources.length && state.sampleRows?.length) sources.push({name:'Rule sample file',sample:true,rows:state.sampleRows});
   return sources;
 }
 function criteriaValueSummary(row, rule){
@@ -6666,10 +6656,11 @@ function bindRuleMessagePreview(result,rule,date,exact,sources,people,records,cu
   let resolverPromise,request=0;
   const roster=QualtricsIndividualMessages.buildRosterIndex(state.individualRosterRows||[]);
   async function resolveMessages(){
-    const files=sources.map(source=>({fileName:source.name,ruleId:rule.id,rows:source.rows}));
+    // A sample is explicitly attached to this draft. Preserve real workbook and tab identities for uploaded reports.
+    const files=sources.map(source=>({...source.file,fileName:source.sample?rule.baseName:source.name,ruleId:rule.id,rows:source.rows}));
     let remaining=exact?Infinity:Math.max(0,500-files.reduce((sum,f)=>sum+f.rows.length,0));
     for(const file of individualSelectedReportFiles()){
-      if(!remaining||files.some(f=>f.fileName===file.fileName))continue;
+      if(!remaining||els.sampleOnly?.checked||files.some(f=>f.id===file.id))continue;
       const rows=exact?file.rows:file.rows.slice(0,remaining);files.push({...file,rows});remaining-=rows.length;
     }
     const context=await buildIndividualRunContext({representatives:people},[rule],files,{get aborted(){return !current();}});
@@ -7140,7 +7131,7 @@ async function openBlankRuleForm(){
   els.ruleTitle?.focus();
 }
 function flashBtn(btn){ if(!btn) return; btn.classList.remove('flash'); void btn.offsetWidth; btn.classList.add('flash'); setTimeout(()=>btn.classList.remove('flash'),900); }
-function switchTab(tab){ state.activeTab=tab; document.querySelectorAll('.tabBtn').forEach(b=>b.classList.toggle('active',b.dataset.tab===tab)); document.querySelectorAll('.view').forEach(v=>v.classList.toggle('active',v.id===`view-${tab}`)); impactRenderAllViews(); if(tab==='history')state.renderHistoryBrowser?.(); if(tab==='report'){ renderEmailWorkflowStatus(); renderConcernHistoryStatus(); } if(tab==='individual'){ renderIndividualDataSelection(); renderIndividualScope(); renderIndividualRosterStatus(); renderIndividualSummary(); renderIndividualReview(); } }
+function switchTab(tab){ state.activeTab=tab; if(tab==='rules')renderRules(); document.querySelectorAll('.tabBtn').forEach(b=>b.classList.toggle('active',b.dataset.tab===tab)); document.querySelectorAll('.view').forEach(v=>v.classList.toggle('active',v.id===`view-${tab}`)); impactRenderAllViews(); if(tab==='history')state.renderHistoryBrowser?.(); if(tab==='report'){ renderEmailWorkflowStatus(); renderConcernHistoryStatus(); } if(tab==='individual'){ renderIndividualDataSelection(); renderIndividualScope(); renderIndividualRosterStatus(); renderIndividualSummary(); renderIndividualReview(); } }
 function metricSourceValidation(config,label='Stat'){
   if(config?.metric==='cashAppointmentRate'){
     const mode=config.cashSourceMode==='auto'?'consumerRatio':(config.cashSourceMode||'consumerRatio');

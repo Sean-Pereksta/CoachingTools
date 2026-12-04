@@ -79,7 +79,7 @@
     raw=raw||{};
     return {
       name:cleanText(raw.name).replace(/^\(|\)$/g,''),
-      sourceType:raw.sourceType==='reportField'?'reportField':'stat',
+      sourceType:['reportField','scopedReportField'].includes(raw.sourceType)?raw.sourceType:'stat',
       source:cleanText(raw.source),
       field:cleanText(raw.field),
       format:['raw','number','percent','duration','text'].includes(raw.format)?raw.format:'raw'
@@ -90,7 +90,7 @@
     const variables=(Array.isArray(raw.variables)?raw.variables:[]).map(normalizeVariable).filter(variable=>variable.name);
     return {
       enabled:raw.enabled==null?!!defaults.enabled:!!raw.enabled,
-      sourceType:['legacy','stat','reportField'].includes(raw.sourceType)?raw.sourceType:(defaults.sourceType||'stat'),
+      sourceType:['legacy','stat','reportField','scopedReportField'].includes(raw.sourceType)?raw.sourceType:(defaults.sourceType||'stat'),
       source:cleanText(raw.source||defaults.source),
       field:cleanText(raw.field||defaults.field),
       operator:['legacy','lt','lte','gt','gte','eq','neq','between'].includes(raw.operator)?raw.operator:(defaults.operator||'lt'),
@@ -202,9 +202,15 @@
     if(typeof value==='number') return Number.isFinite(value)?value:NaN;
     const raw=cleanText(value); if(!raw) return NaN;
     const percent=/%/.test(raw)||percentContext;
-    const parsed=Number(raw.replace(/[$,%\s,]/g,'').replace(/[^0-9.\-]/g,''));
+    // Stripping letters turned a person's name into Number('') === 0.
+    // Keep text available for text comparisons without scoring it numerically.
+    if(!isNumericField(raw)) return NaN;
+    const parsed=Number(raw.replace(/[$,%\s,]/g,''));
     if(!Number.isFinite(parsed)) return NaN;
     return percent&&Math.abs(parsed)>1.5?parsed/100:parsed;
+  }
+  function isNumericField(value){
+    return /^[+-]?\$?\s*(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?\s*%?$/i.test(cleanText(value));
   }
   function thresholdValue(raw,observation){
     const pct=!!observation?.isPercent||/%/.test(cleanText(raw));
@@ -220,6 +226,7 @@
     const value=Number.isFinite(observation.value)?observation.value:numeric(observation.raw,observation.isPercent);
     const a=thresholdValue(side.threshold,observation), b=thresholdValue(side.threshold2,observation);
     if((side.operator==='eq'||side.operator==='neq')&&!Number.isFinite(value)){
+      if(Number.isFinite(a)) return {pass:false,missing:true,score:0,reason:'Metric value is not numeric'};
       const actual=cleanText(observation.raw).toLowerCase(), expected=cleanText(side.threshold).toLowerCase();
       if(!actual) return {pass:false,missing:true,score:0,reason:'Metric value is missing'};
       if(!expected) return {pass:false,missing:true,score:0,reason:'Threshold is missing or invalid'};
@@ -530,7 +537,7 @@
   return {
     SCHEMA_VERSION,DEFAULT_TEMPLATE,BUILT_INS,normalizeName,splitName,rosterRows,buildRosterIndex,matchRosterName,
     buildScopeIndex,resolveScope,reviewCategory,compareReviewPriority,sortReviewResults,EXPORT_CATEGORIES,exportSelection,
-    normalizeVariable,normalizeSide,normalizeRuleConfig,normalizeRule,normalizeTemplate,numeric,compareObservation,
+    normalizeVariable,normalizeSide,normalizeRuleConfig,normalizeRule,normalizeTemplate,numeric,isNumericField,compareObservation,
     operatorLabel,conditionLabel,formatValue,replaceVariables,evaluateRepresentative,evaluateAll,evaluateAllAsync,summarize,filterResult
   };
 });
