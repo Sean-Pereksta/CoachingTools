@@ -46,16 +46,18 @@ for(const placement of ['before','after']){
   assert.equal(workflow.EMAIL_BODY_COLUMNS.map(key=>fields[key]).filter(Boolean).join('\n\n'),evaluated.message,'preview/export preserves the fully rendered message and generic placement');
 }
 let written,notices=[];
-const context=vm.createContext({state:{rules,dashboardFiles:[{id:'f',ruleId:'a',status:'matched'}],individualResults:[result,{...result,sendReady:false,email:''}],individualTemplate:{genericPlacement:'before'}},QualtricsWorkflow:workflow,QualtricsIndividualMessages:engine,XLSX:{...XLSX,writeFile(wb){written=wb;}},window:{XLSX},toast:message=>notices.push(message),ymd:()=> '2026-09-08',console});
+const context=vm.createContext({state:{rules,dashboardFiles:[{id:'f',fileName:'Insurance Cash.xlsx',ruleId:'a',status:'matched'}],individualResults:[result,{...result,sendReady:false,email:''}],individualTemplate:{genericPlacement:'before'}},QualtricsWorkflow:workflow,QualtricsIndividualMessages:engine,XLSX:{...XLSX,writeFile(wb){written=wb;}},window:{XLSX},toast:message=>notices.push(message),ymd:()=> '2026-09-08',console});
 vm.runInContext(ui,context);
-vm.runInContext(html.slice(html.indexOf('function autoSelectUploadedRules('),html.indexOf('function currentRule()')),context);
+const section=(start,end)=>html.slice(html.indexOf(start),html.indexOf(end,html.indexOf(start)));
+vm.runInContext(section('function reportIdentity','function selectReportSheet'),context);
+vm.runInContext(section('function autoSelectUploadedRules','function currentRule'),context);
 vm.runInContext(html.slice(html.indexOf('function autoSelectCoreRules('),html.indexOf('function autoSelectUploadedRules(')),context);
 Object.assign(context,{isStatRule:rule=>rule.ruleType==='statRule',isStatCountRule:rule=>rule.ruleType==='statCount',isCoachingCorrectiveRule:rule=>rule.ruleType==='coachingCorrective',isCoreDataRule:rule=>['statRule','statCount','coachingCorrective'].includes(rule.ruleType),headerKey:value=>String(value||'').toLowerCase().replace(/[^a-z0-9]/g,''),saveOtherRuleSelection(){}});
 context.state.masterRows={qa:[{raw:{Score:90}}]};context.state.selectedOtherRuleIds=new Set();
 const coreRule={id:'qa-count',ruleType:'statCount',statCount:{source:'qa'}};context.state.rules.push(coreRule);
 context.autoSelectCoreRules('qa');assert.ok(context.individualRuleSelection().has('qa-count'));assert.ok(context.state.selectedOtherRuleIds.has('qa-count'));assert.ok(!context.individualRuleSelection().has('c'),'QA upload does not select a Weekly Stats rule');
 context.individualRuleSelection().clear();context.state.rules.pop();
-context.autoSelectUploadedRules([{id:'f',ruleId:'a',status:'matched'},{id:'err',status:'error'}]);
+context.autoSelectUploadedRules([...context.state.dashboardFiles,{id:'err',status:'error'}]);
 assert.ok(context.individualRuleSelection().has('a'));assert.ok(!context.individualRuleSelection().has('b'));assert.ok(context.individualReportSelection().has('f'));assert.ok(!context.individualReportSelection().has('err'));
 context.ruleNeedsReportFile=rule=>!context.isCoreDataRule(rule);
 context.state.individualRosterRows=roster;context.state.dashboardFiles[0].headers=['Score'];
@@ -90,13 +92,14 @@ async function checkReportSheets(){
   const state={rules:rules.slice(),dashboardFiles:[],reportSettings:{}};
   const els={ruleAgentHeader:{value:'Agent Name'},ruleBaseName:{value:'',dispatchEvent:noop},
     sampleOnly:{},sampleHint:{},sampleHeaderHint:{classList:{remove:noop}}};
-  const ctx=vm.createContext({state,els,XLSX,window:{XLSX},QualtricsWorkflow:workflow,Event,
+  const ctx=vm.createContext({state,els,XLSX,window:{XLSX},QualtricsWorkflow:workflow,QualtricsIndividualMessages:engine,Event,
     uid:()=>String(++id),reportSettingForFile:noop,saveReportSettings:noop,setProgress:noop,setStatus:noop,
     invalidateIndividualScopeIndex:noop,renderDashboardFileList:noop,renderHeaderOptions:noop,
     individualReportSelection:()=>selected,individualRuleSelection:()=>selectedRules,
     isCoreDataRule:()=>false,currentRule:()=>null,autoSaveRuleEdit:noop,markRulePreviewStale:noop,
     toast:message=>{throw Error(message);}});
-  const section=(start,end)=>html.slice(html.indexOf(start),html.indexOf(end,html.indexOf(start)));
+  vm.runInContext(ui,ctx);
+  Object.assign(ctx,{individualReportSelection:()=>selected,individualRuleSelection:()=>selectedRules});
   vm.runInContext([html.match(/function headerKey.*$/m)[0],
     section('function parseDelimitedText','function findHeader'),
     section('function autoSelectUploadedRules','function currentRule'),
@@ -118,8 +121,45 @@ async function checkReportSheets(){
     return choices.filter(c=>ctx.selectReportSheet(c,'matched'));
   };
   const added=await ctx.addDashboardFiles([file]);
-  assert.deepEqual(Array.from(added,f=>[f.fileName,f.ruleId,f.headerIndex,f.rows.length]),[['insurance cash weekly','a',1,1],['QA 90','b',1,2]]);
-  assert.equal(selected.size,2);assert.equal(selectedRules.size,2);
+  assert.deepEqual(Array.from(added,f=>[f.fileName,f.ruleId,f.headerIndex,f.rows.length]),[['insurance cash weekly','a',1,1],['QA 90','b',1,2],['Insurance Cash QA 90','',1,4]]);
+  assert.equal(selected.size,3);assert.equal(selectedRules.size,2);
+
+  const matchedConfig={concern:{enabled:true,sourceType:'reportField',field:'Value 3',operator:'lt',threshold:'10',message:'Review score'}};
+  const sharedRules=[{...rules[0],individualMessage:matchedConfig},{...rules[1],individualMessage:matchedConfig}];
+  state.rules=[...sharedRules,rules[2],{id:'unrelated',title:'Unrelated',baseName:'Unrelated'},{id:'failed',title:'Failed',baseName:'Failed'}];
+  state.dashboardFiles.push({id:'failed-file',fileName:'Failed.csv',status:'error'});
+  state.individualRosterRows=roster;
+  selectedRules.clear();
+  for(const report of added.slice(0,2)) selected.delete(report.id);
+
+  const registered=new Map(), control={addEventListener:noop};
+  const button={addEventListener:(event,handler)=>registered.set(event,handler)};
+  ctx.els=new Proxy({...els,selectMatchedIndividualRulesBtn:button},{get:(target,key)=>target[key]||control});
+  Object.assign(ctx,{
+    document:{getElementById:()=>null,querySelectorAll:()=>[]},
+    toast:noop,autoSaveRuleEdit:noop,invalidateIndividualRunCache:noop,renderIndividualDataSelection:noop,
+    ruleNeedsReportFile:rule=>rule.ruleType!=='statRule',isStatRule:rule=>rule.ruleType==='statRule',
+    isStatCountRule:()=>false,isCoachingCorrectiveRule:()=>false,isHeaderCountRule:()=>false,
+    getAgentFromRow:row=>row['Agent Name'],resolveIdentityFromRow:(_row,name)=>({key:name,name}),setTimeout
+  });
+  ctx.bindIndividualMessages();
+  registered.get('click')();
+  assert.deepEqual([...selectedRules].sort(),['a','b'],'the button selects every matching saved rule');
+  assert.deepEqual([...selected],[added[2].id],'the button preserves manual report choices');
+  assert.equal(ctx.individualPreflight().filter(check=>check.issues.length===0).length,2,'both rules see the shared sheet during preflight');
+  const run=await ctx.buildIndividualRunContext({},sharedRules,[added[2]]);
+  for(const rule of sharedRules) assert.equal(run.dashboardByRuleRep.get(rule.id).get('Rep 3').length,4);
+  assert.equal(run.dashboardByRep.get('Rep 3').length,4,'the shared sheet only contributes one fallback copy per row');
+  selected.clear();
+  selectedRules.clear();
+  registered.get('click')();
+  assert.deepEqual([...selectedRules].sort(),['a','b'],'uploaded reports count even after Clear Reports');
+  assert.equal(selected.size,0);
+  assert.equal(ctx.individualRulesForFile({fileName:'Other',workbookName:file.name,sheetName:'Other',multi:true,excel:true}).length,0);
+
+  state.rules=rules.slice();
+  ctx.els=els;
+  Object.assign(ctx,{toast:message=>{throw Error(message);}});
   choose=()=>[];assert.equal((await ctx.addDashboardFiles([file])).length,0);
   choose=(choices,sample)=>{assert.equal(sample,true);return [choices[2]];};
   await ctx.loadRuleSample(file);
@@ -133,6 +173,7 @@ async function checkReportSheets(){
   const before=opened;
   const [single,csv]=await ctx.addDashboardFiles([workbook(['QA 90'],'xls'),{name:'QA 90.csv',text:async()=>'Agent Name,Count\nPat,2'}]);
   assert.equal(opened,before);assert.equal(single.ruleId,'a');assert.equal(csv.ruleId,'b');
+  assert.deepEqual(Array.from(ctx.individualRulesForFile(single),rule=>rule.id),['a','b'],'single-sheet workbooks support both the file name and sheet name');
   assert.equal(ctx.reportIdentity('Generic.xlsx','QA 90',false,true).rules[0].id,'b');
 }
 (async()=>{

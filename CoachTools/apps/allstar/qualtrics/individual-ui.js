@@ -125,25 +125,51 @@ function individualReportSelection(){
   for(const id of [...state.individualSelectedReportFileIds]) if(!state.dashboardFiles.some(file=>file.id===id)) state.individualSelectedReportFileIds.delete(id);
   return state.individualSelectedReportFileIds;
 }
-function individualRuleForFile(file){ return state.rules.find(rule=>rule.id===file?.ruleId)||matchRuleForFile(file?.fileName)||null; }
+function individualRulesForFile(file){
+  if(file.status==='error') return [];
+  return reportIdentity(file.workbookName||file.fileName,file.sheetName,file.multi,file.excel).reviewRules;
+}
+function individualReportFilesByRule(files){
+  const byRule=new Map();
+  for(const file of files){
+    for(const {id} of individualRulesForFile(file)){
+      if(!byRule.has(id)) byRule.set(id,[]);
+      byRule.get(id).push(file);
+    }
+  }
+  return byRule;
+}
+function selectIndividualRulesMatchingFiles(){
+  const matching=individualReportFilesByRule(state.dashboardFiles);
+  if(!matching.size){
+    toast('No saved rules match the uploaded reports.');
+    return;
+  }
+  const selected=individualRuleSelection();
+  const previousCount=selected.size;
+  for(const id of matching.keys()) selected.add(id);
+  if(selected.size!==previousCount) invalidateIndividualRunCache('individual rule selection changed');
+  renderIndividualDataSelection();
+  toast(`Selected ${matching.size} saved rule${matching.size===1?'':'s'} matching uploaded reports.`);
+}
 function individualSelectedRules(){ const selected=individualRuleSelection(); return state.rules.filter(rule=>selected.has(rule.id)); }
 function individualSelectedReportFiles(){ const selected=individualReportSelection(); return state.dashboardFiles.filter(file=>selected.has(file.id)&&file.status!=='error'); }
 function renderIndividualReportOptions(){
   if(!els.individualReportOptions) return;
   const selected=individualReportSelection(), files=state.dashboardFiles||[];
   els.individualReportOptions.innerHTML=files.map(file=>{
-    const rule=individualRuleForFile(file), disabled=file.status==='error';
-    return `<label class="individualSelectionOption"><input type="checkbox" data-individual-report-file="${esc(file.id)}"${selected.has(file.id)&&!disabled?' checked':''}${disabled?' disabled':''}><span><strong>${esc(file.fileName)}</strong><small>${file.error?esc(file.error):`${(file.rows||[]).length.toLocaleString()} rows • ${esc(file.sheetName||'report')}`}</small><span class="pill ${rule?'good':disabled?'bad':'warn'}">${rule?`Matched: ${esc(rule.title)}`:disabled?'File error':'No matching saved rule'}</span></span></label>`;
+    const matches=individualRulesForFile(file), disabled=file.status==='error';
+    return `<label class="individualSelectionOption"><input type="checkbox" data-individual-report-file="${esc(file.id)}"${selected.has(file.id)&&!disabled?' checked':''}${disabled?' disabled':''}><span><strong>${esc(file.fileName)}</strong><small>${file.error?esc(file.error):`${(file.rows||[]).length.toLocaleString()} rows • ${esc(file.sheetName||'report')}`}</small><span class="pill ${matches.length?'good':disabled?'bad':'warn'}">${matches.length?`Matched: ${matches.map(rule=>esc(rule.title)).join(', ')}`:disabled?'File error':'No matching saved rule'}</span></span></label>`;
   }).join('')||'<div class="empty compact">No report files uploaded.</div>';
   els.individualReportOptions.querySelectorAll('[data-individual-report-file]').forEach(input=>input.onchange=()=>{ input.checked?selected.add(input.dataset.individualReportFile):selected.delete(input.dataset.individualReportFile); invalidateIndividualRunCache('individual report selection changed'); renderIndividualDataSelectionSummary(); renderIndividualRuleOptions(); });
   if(els.individualReportSelectionCount) els.individualReportSelectionCount.textContent=`${individualSelectedReportFiles().length.toLocaleString()} selected`;
 }
 function renderIndividualRuleOptions(){
   if(!els.individualRuleOptions) return;
-  const selected=individualRuleSelection(), selectedFiles=individualSelectedReportFiles(), query=QualtricsIndividualMessages.normalizeName(els.individualRuleSearch?.value||'');
+  const selected=individualRuleSelection(), filesByRule=individualReportFilesByRule(individualSelectedReportFiles()), query=QualtricsIndividualMessages.normalizeName(els.individualRuleSearch?.value||'');
   const rules=(state.rules||[]).filter(rule=>!query||QualtricsIndividualMessages.normalizeName(`${rule.title} ${ruleTypeLabel(rule)} ${rule.baseName||''}`).includes(query));
   els.individualRuleOptions.innerHTML=rules.map(rule=>{
-    const config=QualtricsIndividualMessages.normalizeRuleConfig(rule), enabledSides=[config.concern.enabled?'Concern':'',config.strength.enabled?'Strength':''].filter(Boolean), reportFiles=selectedFiles.filter(file=>individualRuleForFile(file)?.id===rule.id), needsFile=ruleNeedsReportFile(rule);
+    const config=QualtricsIndividualMessages.normalizeRuleConfig(rule), enabledSides=[config.concern.enabled?'Concern':'',config.strength.enabled?'Strength':''].filter(Boolean), reportFiles=filesByRule.get(rule.id)||[], needsFile=ruleNeedsReportFile(rule);
     const source=needsFile?`${reportFiles.length.toLocaleString()} selected matching report${reportFiles.length===1?'':'s'}`:'Uses the four key files';
     return `<label class="individualSelectionOption"><input type="checkbox" data-individual-rule="${esc(rule.id)}"${selected.has(rule.id)?' checked':''}><span><strong>${esc(rule.title||'Untitled Rule')}</strong><small>${esc(ruleTypeLabel(rule))} • ${esc(enabledSides.join(' + ')||'No individual outcome enabled')} • ${esc(source)}</small><span class="pill ${needsFile?(reportFiles.length?'good':'warn'):'blue'}">${needsFile?'Report file rule':'4 key files'}</span></span></label>`;
   }).join('')||'<div class="empty compact">No saved rules match this search.</div>';
@@ -152,7 +178,9 @@ function renderIndividualRuleOptions(){
 }
 function renderIndividualDataSelectionSummary(){
   if(!els.individualDataSelectionSummary) return;
-  const rules=individualSelectedRules(), files=individualSelectedReportFiles(), missing=rules.filter(rule=>ruleNeedsReportFile(rule)&&!files.some(file=>individualRuleForFile(file)?.id===rule.id));
+  const rules=individualSelectedRules(), files=individualSelectedReportFiles();
+  const filesByRule=individualReportFilesByRule(files);
+  const missing=rules.filter(rule=>ruleNeedsReportFile(rule)&&!filesByRule.has(rule.id));
   const headline=rules.length?`${rules.length.toLocaleString()} rule${rules.length===1?'':'s'} selected`:'No rules selected';
   const detail=`${files.length.toLocaleString()} report file${files.length===1?'':'s'} selected${missing.length?` • ${missing.length.toLocaleString()} selected report-file rule${missing.length===1?' has':'s have'} no matching checked file`:' • Ready to choose an organization and people'}`;
   els.individualDataSelectionSummary.innerHTML=`<strong>${headline}</strong><span>${detail}</span>`;
@@ -193,13 +221,25 @@ function invalidateIndividualScopeIndex(reason='representative membership change
   invalidateIndividualRunCache(reason);
   if(state.activeTab==='individual'&&els.individualScopeSummary) requestAnimationFrame(()=>{ if(state.activeTab==='individual') renderIndividualScope(); });
 }
+function individualReportRepresentative(row,rule){
+  if(!rule) return String(rowVal(row,['Agent Name','Associate Name','Representative','Rep','Name'])||'');
+  return isHeaderCountRule(rule)?getCountNameFromRow(row,rule):getAgentFromRow(row,rule);
+}
 function buildIndividualRepresentativeCatalog(){
   const map=new Map();
   for(const [repK,item] of state.teamMap||[]) individualAddRepresentative(map,item.name||state.fullNameByKey?.get(repK)||repK,repK,item);
   for(const rows of [state.weeklyStatsRows,state.qaRows,state.coachingRows,state.checklistRows]) for(const row of rows||[]) individualAddRepresentative(map,row.name||row.rawName,row.repKey||row.key,{coach:row.coach||row.rawCoach,team:row.team||row.rawTeam,organization:row.organization||row.org||rowVal(row.raw||{},['Organization','Org','Department','Business Unit'])});
   for(const file of state.dashboardFiles||[]){
-    const rule=state.rules.find(item=>item.id===file.ruleId)||matchRuleForFile(file.fileName);
-    for(const row of file.rows||[]){ const rawName=rule?getAgentFromRow(row,rule):String(rowVal(row,['Agent Name','Associate Name','Representative','Rep','Name'])||''); if(!rawName) continue; const ident=resolveIdentityFromRow(row,rawName); individualAddRepresentative(map,ident.name,ident.key,{coach:rowVal(row,['Coach','Manager','Supervisor','Job Coach']),team:rowVal(row,['Team','Sheet','Team Name']),organization:rowVal(row,['Organization','Org','Department','Business Unit'])}); }
+    const rules=individualRulesForFile(file);
+    const targets=rules.length?rules:[null];
+    for(const row of file.rows||[]){
+      for(const rule of targets){
+        const rawName=individualReportRepresentative(row,rule);
+        if(!rawName) continue;
+        const ident=resolveIdentityFromRow(row,rawName);
+        individualAddRepresentative(map,ident.name,ident.key,{coach:rowVal(row,['Coach','Manager','Supervisor','Job Coach']),team:rowVal(row,['Team','Sheet','Team Name']),organization:rowVal(row,['Organization','Org','Department','Business Unit'])});
+      }
+    }
   }
   return [...map.values()].sort((a,b)=>a.fullName.localeCompare(b.fullName));
 }
@@ -326,7 +366,7 @@ function individualLegacyObservation(rep,rule,reportDate,cache,context){
     else if(isStatCountRule(rule)) for(const base of buildStatCountRecords(rule,reportDate)) add(base,individualLegacyRecordValue(rule,base));
     else if(isCoachingCorrectiveRule(rule)) for(const base of buildCoachingCorrectiveRecords(rule,reportDate)) add(base,individualLegacyRecordValue(rule,base));
     else if(isHeaderCountRule(rule)){
-      const sources=(context.reportFiles||[]).filter(file=>individualRuleForFile(file)?.id===rule.id).map(file=>({name:file.fileName,rows:file.rows||[]}));
+      const sources=(context.reportFiles||[]).filter(file=>individualRulesForFile(file).some(match=>match.id===rule.id)).map(file=>({name:file.fileName,rows:file.rows||[]}));
       for(const base of buildHeaderCountRecords(rule,sources).records) add(base,individualLegacyRecordValue(rule,base));
     }else{
       for(const [repKey,items] of context.dashboardByRuleRep.get(rule.id)||[]){
@@ -372,24 +412,37 @@ function setIndividualReviewProgress(percent,phase='',detail=''){
 }
 async function buildIndividualRunContext(scopeIndex,rules,reportFiles,signal,onProgress){
   const rulesById=new Map((rules||[]).map(rule=>[rule.id,rule])), dashboardByRuleRep=new Map(), dashboardByRep=new Map();
-  const files=(reportFiles||[]).map(file=>{ const matched=rulesById.get(file.ruleId)||matchRuleForFile(file.fileName); return {file,rule:matched&&rulesById.has(matched.id)?matched:null}; });
-  const totalRows=Math.max(1,files.reduce((sum,item)=>sum+(item.file.rows?.length||0),0)); let processed=0;
-  for(const {file,rule} of files){
+  const files=reportFiles||[];
+  const totalRows=Math.max(1,files.reduce((sum,file)=>sum+(file.rows?.length||0),0));
+  let processed=0;
+  for(const file of files){
     individualThrowIfCancelled(signal);
-    if(rule&&!dashboardByRuleRep.has(rule.id)) dashboardByRuleRep.set(rule.id,new Map());
+    const matched=individualRulesForFile(file).filter(rule=>rulesById.has(rule.id));
+    const targets=matched.length?matched:[null];
+    for(const {id} of matched) if(!dashboardByRuleRep.has(id)) dashboardByRuleRep.set(id,new Map());
     for(const raw of file.rows||[]){
-      const rawName=rule?getAgentFromRow(raw,rule):String(rowVal(raw,['Agent Name','Associate Name','Representative','Rep','Name'])||'');
-      if(rawName){
+      const seen=matched.length>1?new Set():null;
+      for(const rule of targets){
+        const rawName=individualReportRepresentative(raw,rule);
+        if(!rawName) continue;
         const ident=resolveIdentityFromRow(raw,rawName), item={raw,file,fileRule:rule};
-        if(!dashboardByRep.has(ident.key)) dashboardByRep.set(ident.key,[]); dashboardByRep.get(ident.key).push(item);
-        if(rule){ const byRep=dashboardByRuleRep.get(rule.id); if(!byRep.has(ident.key)) byRep.set(ident.key,[]); byRep.get(ident.key).push(item); }
+        if(!seen?.has(ident.key)){
+          if(!dashboardByRep.has(ident.key)) dashboardByRep.set(ident.key,[]);
+          dashboardByRep.get(ident.key).push(item);
+          seen?.add(ident.key);
+        }
+        if(rule){
+          const byRep=dashboardByRuleRep.get(rule.id);
+          if(!byRep.has(ident.key)) byRep.set(ident.key,[]);
+          byRep.get(ident.key).push(item);
+        }
       }
       processed++;
       if(processed%400===0){ onProgress?.(processed/totalRows); await individualYieldToBrowser(); individualThrowIfCancelled(signal); }
     }
     onProgress?.(processed/totalRows); await individualYieldToBrowser();
   }
-  return {scopeIndex,rulesById,reportFiles:reportFiles||[],dashboardByRuleRep,dashboardByRep};
+  return {scopeIndex,rulesById,reportFiles:files,dashboardByRuleRep,dashboardByRep};
 }
 function individualReviewSignature(representatives,rules,reportFiles,template,reportDate){
   const selection=individualScopeSelection();
@@ -580,10 +633,10 @@ function exportFinalIndividualEmails(){
   toast(`Exported ${rows.length} send-ready messages. Nothing was sent.`);
 }
 function individualPreflight(){
-  const files=individualSelectedReportFiles(), rows=state.masterRows||{};
+  const filesByRule=individualReportFilesByRule(individualSelectedReportFiles()), rows=state.masterRows||{};
   return individualSelectedRules().map(rule=>{
     const issues=[], config=QualtricsIndividualMessages.normalizeRuleConfig(rule);
-    const matched=files.filter(file=>individualRuleForFile(file)?.id===rule.id);
+    const matched=filesByRule.get(rule.id)||[];
     const headers=new Set(matched.flatMap(file=>file.headers||[]).map(headerKey));
     const requireMaster=(key,label)=>{ if(!rows[key]?.length) issues.push(`${label} is not loaded`); };
     if(ruleNeedsReportFile(rule)&&!matched.length) issues.push('No matching checked report file');
@@ -763,7 +816,7 @@ function bindIndividualMessages(){
   els.clearIndividualOrganizationsBtn?.addEventListener('click',clearIndividualOrganizations);
   els.selectAllIndividualReportsBtn?.addEventListener('click',()=>{ state.individualSelectedReportFileIds=new Set(state.dashboardFiles.filter(file=>file.status!=='error').map(file=>file.id)); invalidateIndividualRunCache('individual report selection changed'); renderIndividualDataSelection(); });
   els.clearIndividualReportsBtn?.addEventListener('click',()=>{ individualReportSelection().clear(); invalidateIndividualRunCache('individual report selection changed'); renderIndividualDataSelection(); });
-  els.selectMatchedIndividualRulesBtn?.addEventListener('click',()=>{ const selected=individualRuleSelection(); for(const file of individualSelectedReportFiles()){ const rule=individualRuleForFile(file); if(rule) selected.add(rule.id); } invalidateIndividualRunCache('individual rule selection changed'); renderIndividualDataSelection(); });
+  els.selectMatchedIndividualRulesBtn?.addEventListener('click',selectIndividualRulesMatchingFiles);
   els.clearIndividualRulesBtn?.addEventListener('click',()=>{ individualRuleSelection().clear(); invalidateIndividualRunCache('individual rule selection changed'); renderIndividualDataSelection(); });
   els.clearIndividualDataSelectionBtn?.addEventListener('click',()=>{ individualReportSelection().clear(); individualRuleSelection().clear(); invalidateIndividualRunCache('individual data selections cleared'); renderIndividualDataSelection(); });
   els.individualRuleSearch?.addEventListener('input',renderIndividualRuleOptions);

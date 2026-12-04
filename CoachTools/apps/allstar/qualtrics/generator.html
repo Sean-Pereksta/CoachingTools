@@ -1619,7 +1619,7 @@ function autoSelectCoreRules(source){
 function autoSelectUploadedRules(files){
   for(const file of files) if(file.status!=='error'){
     individualReportSelection().add(file.id);
-    if(file.ruleId) individualRuleSelection().add(file.ruleId);
+    for(const rule of individualRulesForFile(file)) individualRuleSelection().add(rule.id);
   }
 }
 function currentRule(){
@@ -2239,15 +2239,19 @@ function renderOtherRulePicker(){
 // the container filename to every tab, even if it happens to match a rule.
 function reportIdentity(workbookName,sheetName,multi,excel){
   const matches=name=>QualtricsWorkflow.matchingRules(name,state.rules);
-  let fileName=multi?sheetName:workbookName, rules=matches(fileName);
-  if(excel&&!multi&&!rules.length){
-    const bySheet=matches(sheetName);
-    if(bySheet.length){fileName=sheetName;rules=bySheet;}
-  }
-  return {fileName,rules};
+  const fileName=multi?sheetName:workbookName;
+  const rules=matches(fileName);
+  if(!excel||multi||sheetName===fileName) return {fileName,rules,reviewRules:rules};
+
+  const sheetRules=matches(sheetName);
+  if(!rules.length&&sheetRules.length) return {fileName:sheetName,rules:sheetRules,reviewRules:sheetRules};
+  return {fileName,rules,reviewRules:[...new Set([...rules,...sheetRules])]};
+}
+function reportMatchSignature(rules){
+  return JSON.stringify(rules.map(rule=>[rule.id,rule.title,rule.agentHeader]));
 }
 function selectReportSheet(choice,mode){
-  return !choice.empty&&(mode==='all'||(mode==='matched'&&choice.rules.length===1));
+  return !choice.empty&&(mode==='all'||(mode==='matched'&&choice.reviewRules.length>0));
 }
 function chooseReportSheets(name,choices,sample){
   const dialog=document.createElement('dialog');
@@ -2256,7 +2260,7 @@ function chooseReportSheets(name,choices,sample){
   dialog.innerHTML=`
     <h2>${sample?'Choose one sample sheet':'Choose report sheets'}</h2>
     <strong>${esc(name)}</strong>
-    <p>${sample?'Only the selected sheet supplies headers and sample rows.':'Each checked sheet becomes a separate report. A sheet needs exactly one matching rule to run automatically.'}</p>
+    <p>${sample?'Only the selected sheet supplies headers and sample rows.':'Each checked sheet becomes a separate report. Individual Reviews can use every matching rule. Automatic Action Reports require one matching rule per sheet.'}</p>
     ${sample?'':'<div class="row"><button class="btn blue" data-mode="matched">Select sheets with saved rules</button><button class="btn" data-mode="all">Select all</button><button class="btn" data-mode="none">Clear all</button></div>'}
     <div class="sheetChoices">${choices.map(c=>{
       const status=c.empty?'Empty sheet':c.rules.length===1?'Matched · '+c.rules[0].title:c.rules.length?'Multiple matches · '+c.rules.map(r=>r.title).join(', '):'No matching rule';
@@ -2330,9 +2334,9 @@ function refreshReportMatches(){
   let changed=false;
   for(const f of state.dashboardFiles||[]){
     if(f.status==='error')continue;
-    const {fileName,rules}=reportIdentity(f.workbookName||f.fileName,f.sheetName,f.multi,f.excel);
+    const {fileName,rules,reviewRules}=reportIdentity(f.workbookName||f.fileName,f.sheetName,f.multi,f.excel);
     const id=rules.length===1?rules[0].id:'';
-    const signature=JSON.stringify(rules.map(r=>[r.id,r.title]));
+    const signature=reportMatchSignature(reviewRules);
     if(f.ruleId===id&&f.fileName===fileName&&f.matchSignature===signature)continue;
     if(id&&id!==f.ruleId&&individualReportSelection().has(f.id))individualRuleSelection().add(id);
     Object.assign(f,{fileName,ruleId:id,status:id?'matched':'unmatched',matchSignature:signature});
@@ -2357,14 +2361,14 @@ async function addDashboardFiles(files){
       try{
         const sources=await reportSources(file);
         for(const source of sources){
-          const {fileName,workbookName,sheetName,multi,excel,rules}=source;
+          const {fileName,workbookName,sheetName,multi,excel,rules,reviewRules}=source;
           try{
             const rule=rules.length===1?rules[0]:null;
-            const {headers,rows,headerIndex}=source.read(rule?.agentHeader||'Agent Name');
+            const {headers,rows,headerIndex}=source.read((rule||reviewRules[0])?.agentHeader||'Agent Name');
             if(!headers.length)throw Error('No headers found.');
             add({fileName,workbookName,sheetName,multi,excel,headers,rows,headerIndex,
               ruleId:rule?.id||'',status:rule?'matched':'unmatched',
-              matchSignature:JSON.stringify(rules.map(r=>[r.id,r.title]))});
+              matchSignature:reportMatchSignature(reviewRules)});
           }catch(error){add({fileName,workbookName,sheetName,error:String(error.message||error),rows:[],headers:[],status:'error'});}
         }
       }catch(error){add({fileName:file.name,error:String(error.message||error),rows:[],headers:[],status:'error'});}
