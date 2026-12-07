@@ -20,7 +20,7 @@
   <script src="../vendor/lz-string.min.js"></script>
   <script src="../vendor/xlsx.full.min.js"></script>
   <script src="../shared/coachtools-storage.js"></script>
-  <!-- CoachToolsAppData provides the scoped datasets used by Coaching Gaps. -->
+  <!-- CoachToolsAppData provides scoped weekly KPIs and call quality. -->
   <script src="../shared/coachtools-app-data.js"></script>
   <script src="../shared/coachtools-monthly.js"></script>
   <script src="../shared/coachtools-monthly-review.js"></script>
@@ -96,8 +96,14 @@
           <ul id="ratio-list" class="ratio-list" aria-label="Included custom KPIs" role="list" hidden></ul>
         </details>
         <div class="data-status">
-          <p class="hint" id="data-status" role="status">Loading Coaching Gaps data…</p>
+          <p class="hint" id="data-status" role="status">Preparing KPI data…</p>
           <button type="button" class="secondary compact" id="reload">Reload data</button>
+          <button type="button" class="secondary compact" id="cancel-load" hidden>Cancel load</button>
+        </div>
+        <div id="data-progress" class="data-progress" hidden>
+          <progress id="data-progress-bar" max="1" aria-label="KPI data loading progress"></progress>
+          <p id="data-progress-count" class="hint"></p>
+          <p id="data-progress-wait" class="hint" role="status"></p>
         </div>
       </section>
     </div>

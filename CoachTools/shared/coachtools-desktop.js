@@ -333,6 +333,8 @@
   }
 
   function prefetchAppData(app) {
+    // KPI Match streams the selected department inside its own window.
+    if (app.id === 'kpi-match') return;
     const adapter = root.CoachToolsAppData;
     if (!adapter || typeof adapter.prefetch !== 'function') return;
     const controller = typeof root.AbortController === 'function' ? new root.AbortController() : null;

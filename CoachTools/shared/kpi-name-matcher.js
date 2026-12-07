@@ -226,7 +226,7 @@
     return candidates.slice(0, MAX_CANDIDATES);
   }
 
-  function createMatcher(people) {
+  function createMatcher(people, { suggestSpelling = true } = {}) {
     const byName = new Map();
     const byId = new Map();
     const roster = people.map((person, index) => {
@@ -267,7 +267,7 @@
 
       if (!keys.length) return resultFor([]);
       const candidates = rank(direct, name, id, false);
-      if (candidates[0]?.score >= AUTO_MATCH_SCORE) return resultFor(candidates);
+      if (!suggestSpelling || candidates[0]?.score >= AUTO_MATCH_SCORE) return resultFor(candidates);
       return resultFor(rank(roster, name, id, true));
     }
 

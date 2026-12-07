@@ -1,7 +1,8 @@
 (function (root) {
   'use strict';
 
-  const sourceTypes = ['weeklyRetail', 'weeklyReferral', 'qa'];
+  const weeklySources = { retail: 'weeklyRetail', referral: 'weeklyReferral' };
+  const sourceTypes = [...Object.values(weeklySources), 'qa'];
   const labels = { matched: 'Matched', review: 'Needs review', unmatched: 'Unmatched' };
   const percent = new Intl.NumberFormat(undefined, { style: 'percent', minimumFractionDigits: 1, maximumFractionDigits: 1 });
   const pageSize = 75;
@@ -9,12 +10,14 @@
   const sheetAdapter = root.KpiMatchSpreadsheet;
   const appData = root.CoachToolsAppData;
   const state = {
-    dataset: null, view: null, inputMode: 'paste', book: null, upload: null, table: null,
+    view: null, inputMode: 'paste', book: null, upload: null, table: null,
     rows: [], metrics: new Map(), values: new Map(), page: 0, review: null,
-    revision: 0, dataRevision: 0, uploadRevision: 0, loading: false, matching: false
+    revision: 0, uploadRevision: 0, loading: false, matching: false
   };
   let pasteTimer;
-  let reloadTimer;
+  let activeLoad;
+  let sourceSnapshot;
+  let unsubscribe;
   let ratioPicker;
 
   function element(tag, text, className) {
@@ -140,9 +143,8 @@
     else setBook(state.upload);
   }
 
-  function setMode(resetDates) {
+  function paintMode(resetDates) {
     const mode = el('department').value;
-    state.view = state.dataset?.forMode(mode) || null;
     const view = state.view;
     const definitions = view?.metrics || [];
     if (!state.metrics.has(mode) && definitions.length) state.metrics.set(mode, new Set(definitions.map(metric => metric.key)));
@@ -172,43 +174,131 @@
     setRunAvailability();
   }
 
-  async function loadData() {
-    clearTimeout(reloadTimer);
-    const revision = ++state.dataRevision;
-    state.loading = true;
-    state.view = null;
-    state.dataset = null;
-    clearResults();
-    ratioPicker?.setFields([]);
-    el('reload').disabled = true;
-    status('data-status', 'Loading Coaching Gaps data…');
-    try {
-      const dataset = await root.CoachToolsKpiMatchData.load();
-      if (revision !== state.dataRevision) return;
-      state.dataset = dataset;
-      setMode(false);
-    } catch (error) {
-      if (revision !== state.dataRevision) return;
-      console.error('[KPI Match] Could not load Coaching Gaps data.', error);
-      status('data-status', 'Coaching Gaps data could not load. Select Reload data to retry.', true);
-    } finally {
-      if (revision === state.dataRevision) {
-        state.loading = false;
-        el('reload').disabled = false;
-        setRunAvailability();
+  function readSourceSnapshot(mode) {
+    const scope = appData?.getScopeKey?.() || 'all';
+    let membership = null;
+    if (scope !== 'all') {
+      try {
+        const identity = root.parent?.CoachToolsIdentity || root.CoachToolsIdentity;
+        membership = identity?.getMembershipVersion?.(appData?.getScope?.()) ?? null;
+      } catch {
+        // An embedded app can lack access to its parent's identity registry.
       }
+    }
+    const sources = [weeklySources[mode], 'qa'];
+    const versions = sources.map(source => {
+      const version = appData?.getVersion?.(source);
+      return version ? [version.datasetId, version.version, version.fingerprint] : null;
+    });
+    return { scope, sources, membership, key: JSON.stringify([mode, scope, membership, versions]) };
+  }
+
+  function setLoading(loading) {
+    state.loading = loading;
+    el('data-progress').hidden = !loading;
+    el('cancel-load').hidden = !loading;
+    el('reload').hidden = loading;
+    setRunAvailability();
+  }
+
+  function invalidateView() {
+    state.view = null;
+    clearResults();
+    el('kpis').replaceChildren();
+    ratioPicker?.setFields([]);
+  }
+
+  function paintProgress(load, detail = {}) {
+    if (activeLoad !== load) return;
+    if (detail.label && detail.label !== el('data-status').textContent) status('data-status', detail.label);
+    const progress = el('data-progress-bar');
+    if (Number.isFinite(detail.fraction)) {
+      progress.value = Math.max(0, Math.min(1, detail.fraction));
+    } else {
+      progress.removeAttribute('value');
+    }
+    let count = '';
+    if (Number.isFinite(detail.processed) && detail.processed >= 0) {
+      const processed = detail.processed.toLocaleString();
+      count = detail.total > 0 ? `${processed} of ${detail.total.toLocaleString()} rows` : `${processed} rows processed`;
+    }
+    el('data-progress-count').textContent = count;
+    if (count) progress.setAttribute('aria-valuetext', count);
+    else progress.removeAttribute('aria-valuetext');
+    status('data-progress-wait', '');
+    clearTimeout(load.stallTimer);
+    load.stallTimer = setTimeout(() => {
+      if (activeLoad === load) status('data-progress-wait', 'Waiting for the next KPI batch. You can cancel and retry.');
+    }, 12000);
+  }
+
+  function endLoad(abort = false) {
+    const previous = activeLoad;
+    activeLoad = null;
+    clearTimeout(previous?.stallTimer);
+    if (abort) previous?.controller.abort();
+    setLoading(false);
+  }
+
+  function cancelLoad() {
+    if (!activeLoad) return;
+    endLoad(true);
+    status('data-status', 'KPI load canceled. Select Reload data to try again.');
+  }
+
+  async function loadData({ resetDates = false } = {}) {
+    if (activeLoad) endLoad(true);
+    const mode = el('department').value;
+    const snapshot = readSourceSnapshot(mode);
+    sourceSnapshot = snapshot;
+    const load = { controller: new AbortController(), stallTimer: null };
+    activeLoad = load;
+    setLoading(true);
+    invalidateView();
+    if (resetDates) {
+      el('start').value = '';
+      el('end').value = '';
+    }
+    const department = mode === 'referral' ? 'Referral' : 'Retail';
+    paintProgress(load, { label: `Loading ${department} weekly KPIs and call quality…` });
+    try {
+      const view = await root.CoachToolsKpiMatchData.load(mode, {
+        signal: load.controller.signal,
+        onProgress: detail => paintProgress(load, detail)
+      });
+      if (activeLoad !== load) return;
+      const current = readSourceSnapshot(mode);
+      if (current.scope !== snapshot.scope) {
+        void loadData({ resetDates: true });
+        return;
+      }
+      sourceSnapshot = current;
+      state.view = view;
+      paintMode(resetDates);
+      if (root.parent !== root) {
+        root.parent.postMessage({ type: 'coachtools:first-useful-render', appId: 'kpi-match' }, '*');
+      }
+    } catch (error) {
+      if (activeLoad !== load) return;
+      console.error('[KPI Match] Could not load weekly KPI and call quality data.', error);
+      const reason = typeof error?.message === 'string' ? error.message.trim() : '';
+      status('data-status', ['KPI data could not load.', reason, 'Select Reload data to retry.'].filter(Boolean).join(' '), true);
+    } finally {
+      if (activeLoad === load) endLoad();
     }
   }
 
   function onDataChanged(detail) {
-    clearTimeout(reloadTimer);
-    if (detail?.reason === 'scope') {
-      el('start').value = '';
-      el('end').value = '';
-      void loadData();
-    } else {
-      reloadTimer = setTimeout(loadData, 160);
+    const mode = el('department').value;
+    const current = readSourceSnapshot(mode);
+    if (sourceSnapshot?.scope !== current.scope) {
+      void loadData({ resetDates: true });
+      return;
     }
+    if (sourceSnapshot.key === current.key) return;
+    if (detail?.reason === 'identity' && current.membership === sourceSnapshot.membership) return;
+    if (detail?.changedTypes?.length && !detail.changedTypes.some(type => current.sources.includes(type))) return;
+    void loadData();
   }
 
   function rowValues(row) {
@@ -470,10 +560,7 @@
   el('header-row').addEventListener('input', () => setTable(true));
   el('name-column').addEventListener('change', clearResults);
   el('id-column').addEventListener('change', clearResults);
-  el('department').addEventListener('change', () => {
-    clearResults();
-    setMode(true);
-  });
+  el('department').addEventListener('change', () => { void loadData({ resetDates: true }); });
   el('kpis').addEventListener('change', event => {
     const wanted = state.metrics.get(el('department').value);
     if (event.target.checked) wanted.add(event.target.value);
@@ -492,7 +579,8 @@
   el('previous').addEventListener('click', () => { state.page--; renderResults(); });
   el('next').addEventListener('click', () => { state.page++; renderResults(); });
   el('run').addEventListener('click', run);
-  el('reload').addEventListener('click', loadData);
+  el('reload').addEventListener('click', () => { void loadData(); });
+  el('cancel-load').addEventListener('click', cancelLoad);
   el('export').addEventListener('click', exportResults);
   el('result-body').addEventListener('click', event => {
     const button = event.target.closest('[data-review-index]');
@@ -513,12 +601,23 @@
       renderResults();
     }
   });
-  const unsubscribe = appData?.subscribe?.(sourceTypes, onDataChanged);
+  function subscribe() {
+    unsubscribe = appData?.subscribe?.(sourceTypes, onDataChanged);
+  }
+  subscribe();
+  root.addEventListener('message', event => {
+    if (root.parent !== root && event.source === root.parent && event.data?.type === 'coachtools:cancel-data-loads') cancelLoad();
+  });
   root.addEventListener('pagehide', event => {
     if (event.persisted) return;
     unsubscribe?.();
     clearTimeout(pasteTimer);
-    clearTimeout(reloadTimer);
+    if (activeLoad) endLoad(true);
+  });
+  root.addEventListener('pageshow', event => {
+    if (!event.persisted) return;
+    subscribe();
+    void loadData();
   });
   void loadData();
 })(window);
