@@ -212,7 +212,7 @@
     return b.score - a.score || a.index - b.index;
   }
 
-  function rank(entries, name, id, allowReview) {
+  function rank(entries, name, id, allowReview, limit) {
     const candidates = [];
     for (const entry of entries) {
       const hint = bestNameHint(name, entry, allowReview);
@@ -223,10 +223,10 @@
         : candidateFor(entry, hint.score, hint.reason));
     }
     candidates.sort(sortCandidates);
-    return candidates.slice(0, MAX_CANDIDATES);
+    return candidates.slice(0, limit);
   }
 
-  function createMatcher(people, { suggestSpelling = true } = {}) {
+  function createMatcher(people, { suggestSpelling = true, candidateLimit = MAX_CANDIDATES } = {}) {
     const byName = new Map();
     const byId = new Map();
     const roster = people.map((person, index) => {
@@ -252,7 +252,7 @@
           return candidateFor(entry, hint?.score ?? 65, 'Employee ID appears more than once');
         });
         duplicates.sort(sortCandidates);
-        return resultFor(duplicates.slice(0, MAX_CANDIDATES), true);
+        return resultFor(duplicates.slice(0, candidateLimit), true);
       }
       if (idMatches) {
         const [entry] = idMatches;
@@ -260,15 +260,15 @@
         if (!nameConflicts) return resultFor([candidateFor(entry, 100, 'Employee ID')]);
 
         direct.delete(entry);
-        const namedAlternatives = rank(direct, name, id, false);
+        const namedAlternatives = rank(direct, name, id, false, candidateLimit);
         const idCandidate = candidateFor(entry, ID_CONFLICT_SCORE, 'Employee ID matches, name differs');
-        return resultFor([idCandidate, ...namedAlternatives].slice(0, MAX_CANDIDATES), true);
+        return resultFor([idCandidate, ...namedAlternatives].slice(0, candidateLimit), true);
       }
 
       if (!keys.length) return resultFor([]);
-      const candidates = rank(direct, name, id, false);
+      const candidates = rank(direct, name, id, false, candidateLimit);
       if (!suggestSpelling || candidates[0]?.score >= AUTO_MATCH_SCORE) return resultFor(candidates);
-      return resultFor(rank(roster, name, id, true));
+      return resultFor(rank(roster, name, id, true, candidateLimit));
     }
 
     return { match };

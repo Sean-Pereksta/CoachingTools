@@ -29,8 +29,9 @@
   <script src="../shared/coachtools-kpis.js" defer></script>
   <script src="../shared/kpi-match-data.js" defer></script>
   <script src="../shared/kpi-name-matcher.js" defer></script>
+  <script src="../shared/kpi-match-roster.js" defer></script>
   <script src="../shared/kpi-match-spreadsheet.js" defer></script>
-  <script src="../shared/kpi-match-ratios.js" defer></script>
+  <script src="../shared/kpi-match-columns.js" defer></script>
   <script src="../shared/kpi-match.js" defer></script>
 </head>
 <body>
@@ -73,28 +74,22 @@
       </section>
 
       <section class="panel" aria-labelledby="kpi-title">
-        <h2 id="kpi-title">KPI settings</h2>
-        <label>Department<select id="department"><option value="retail">Retail</option><option value="referral">Referral</option></select></label>
+        <h2 id="kpi-title">Roster and KPI dates</h2>
         <div class="date-picker">
-          <label>Start date<input id="start" type="date"></label>
-          <label>End date<input id="end" type="date"></label>
+          <label>Roster date<input id="roster-date" type="date" aria-describedby="roster-date-help"></label>
+          <label>Roster lookup
+            <select id="roster-date-mode" aria-describedby="roster-date-help">
+              <option value="exact">On the date</option>
+              <option value="as-of">On or before the date</option>
+            </select>
+          </label>
         </div>
-        <fieldset class="kpi-picker">
-          <legend>Include KPIs</legend>
-          <div id="kpis" class="choices"></div>
-        </fieldset>
-        <details class="ratios" id="ratio-builder">
-          <summary>Custom KPI ratios</summary>
-          <form id="ratio-form" class="stack">
-            <div class="ratio-fields">
-              <label>Numerator<select id="ratio-numerator" disabled></select></label>
-              <label>Denominator<select id="ratio-denominator" disabled></select></label>
-            </div>
-            <button type="submit" class="secondary compact" id="ratio-add" disabled>Add ratio</button>
-            <p class="hint" id="ratio-status" role="status"></p>
-          </form>
-          <ul id="ratio-list" class="ratio-list" aria-label="Included custom KPIs" role="list" hidden></ul>
-        </details>
+        <p class="hint" id="roster-date-help">Roster date controls which team assignments can match a name. Leave it blank for the latest reporting week in each source.</p>
+        <p class="hint" id="roster-status" role="status"></p>
+        <div class="date-picker">
+          <label>KPI start date<input id="start" type="date"></label>
+          <label>KPI end date<input id="end" type="date"></label>
+        </div>
         <div class="data-status">
           <p class="hint" id="data-status" role="status">Preparing KPI data…</p>
           <button type="button" class="secondary compact" id="reload">Reload data</button>
@@ -107,6 +102,53 @@
         </div>
       </section>
     </div>
+
+    <section class="panel column-section" aria-labelledby="columns-title">
+      <div class="result-top">
+        <h2 id="columns-title">Output columns</h2>
+        <button type="button" class="secondary compact" id="column-clear">Clear columns</button>
+      </div>
+      <div class="column-workspace">
+        <div class="stack">
+          <ol id="output-columns" class="output-columns" aria-label="Included KPI columns"></ol>
+          <p class="hint" id="columns-empty" hidden>Add a KPI column to include it in the results.</p>
+        </div>
+        <form id="column-editor" class="stack" aria-labelledby="column-editor-title">
+          <h3 id="column-editor-title">Add a column</h3>
+          <div class="column-editor-fields">
+            <label>Data source
+              <select id="column-source" aria-describedby="column-source-help">
+                <option value="retail">Retail</option>
+                <option value="referral">Referral</option>
+                <option value="separate">Both (separate columns)</option>
+                <option value="both">Both (use roster department)</option>
+              </select>
+            </label>
+            <label>KPI<select id="column-kpi"></select></label>
+            <p class="hint column-source-help" id="column-source-help" hidden></p>
+            <div class="column-editor-fields ratio-fields" id="column-ratio-fields" hidden>
+              <label>Numerator<select id="column-numerator"></select></label>
+              <label>Denominator<select id="column-denominator"></select></label>
+            </div>
+            <label>Apply to
+              <select id="column-eligibility" aria-describedby="column-eligibility-help">
+                <option value="all">All matched reps</option>
+                <option value="retail">Reps on the Retail roster</option>
+                <option value="referral">Reps on the Referral roster</option>
+                <option value="both">Reps on both rosters</option>
+              </select>
+            </label>
+            <label>Column header <span class="optional">(optional)</span><input id="column-label" type="text" maxlength="120"></label>
+            <p class="hint column-source-help" id="column-eligibility-help">If roster reporting dates differ, the filter uses the most recent assignment.</p>
+          </div>
+          <div class="column-actions">
+            <button type="submit" class="primary compact" id="column-save">Add column</button>
+            <button type="button" class="secondary compact" id="column-cancel" hidden>Cancel edit</button>
+          </div>
+          <p class="hint" id="column-status" role="status"></p>
+        </form>
+      </div>
+    </section>
 
     <div class="actions">
       <button id="run" class="primary" type="button" disabled>Match names</button>
@@ -124,6 +166,8 @@
       <div class="result-tools">
         <label>Show<select id="filter"><option value="all">All rows</option><option value="matched">Matched</option><option value="review">Needs review</option><option value="unmatched">Unmatched</option></select></label>
         <label>Search names<input id="search" type="search"></label>
+        <button type="button" class="secondary" id="approve-recent" disabled>Approve most recent matches</button>
+        <p class="hint" id="approve-status" role="status"></p>
       </div>
       <div class="table-scroll" tabindex="0" role="region" aria-label="KPI matches">
         <table>
@@ -131,7 +175,7 @@
           <tbody id="result-body"></tbody>
         </table>
       </div>
-      <p class="hint result-note">A dash in a KPI column means the value is unavailable for the selected dates.</p>
+      <p class="hint result-note">A dash in a KPI column means the value is unavailable for the selected dates or the representative is outside the column’s roster filter.</p>
       <div class="pagination" id="pagination" hidden>
         <button id="previous" type="button" class="secondary compact">Previous</button>
         <span id="page-status" class="hint" role="status"></span>

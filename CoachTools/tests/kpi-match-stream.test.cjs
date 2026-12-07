@@ -18,7 +18,7 @@ const qaRows = [
   ...Array.from({ length: 600 }, () => ['Unlinked Agent', '', '12/1/2026', 1, ''])
 ];
 
-function runtime({ scope = 'all' } = {}) {
+function runtime({ scope = 'all', mixed = false } = {}) {
   const opened = [];
   const matches = [];
   const events = [];
@@ -41,16 +41,29 @@ function runtime({ scope = 'all' } = {}) {
         opened.push(type);
         assert.equal(includeHeaders, false);
         signal?.throwIfAborted();
-        if (type === 'weeklyReferral') {
+        if (type === 'weeklyRetail' && mixed) {
+          const rows = [
+            weeklyHeader,
+            ['12/1/2026', 'North', 'Jordan Rivera', '7', 2, 5, 10],
+            ['12/2/2026', 'Central', 'Jordan Rivera', '7', 1, 5, 10],
+            ['12/1/2026', 'East', 'Drew Adams', '', 1, 5, 10],
+            ['12/2/2026', 'West', 'Drew Adams', '', 2, 5, 10],
+            ['12/2/2026', 'North', 'Pat Rowan', '41', 1, 5, 10]
+          ];
+          yield { header: weeklyHeader, sheetName: 'weekly', rowStart: 0, headerRow: 0, index: 0,
+            rows, metadata: { rowCount: rows.length - 1, chunkCount: 1 } };
+        } else if (type === 'weeklyReferral') {
           const data = [
             ['12/1/2026', 'North', 'Jordan Rivera', '7', 3, 5, 10],
             ['12/2/2026', 'North', 'Jordan Rivera', '7', 1, 5, 30],
           ];
+          if (mixed) data.push(['12/2/2026', 'West', 'Pat Rowan', '42', 1, 5, 10]);
           const rows = scope === 'all' ? [['December export'], weeklyHeader, ...data] : data;
           yield { header: weeklyHeader, sheetName: 'weekly', rowStart: 0, headerRow: 1, index: 0,
             rows, metadata: { rowCount: data.length, chunkCount: 1 } };
         } else if (type === 'qa') {
           const rows = scope === 'all' ? [qaHeader, ...qaRows] : qaRows;
+          if (mixed) rows.push(['Pat Rowan', '', '12/2/2026', 0.73, '']);
           yield { header: qaHeader, sheetName: 'evaluations', rowStart: 0, headerRow: 0, index: 0,
             rows: rows.slice(0, 400), metadata: { rowCount: qaRows.length, chunkCount: 2 } };
           yield { header: qaHeader, sheetName: 'evaluations', rowStart: 400, headerRow: 0, index: 1,
@@ -62,10 +75,13 @@ function runtime({ scope = 'all' } = {}) {
   vm.runInContext(source, context);
   return {
     opened, matches, events, turns: () => turns,
-    load(signal, inspect = () => {}) {
-      return context.CoachToolsKpiMatchData.load('referral', {
+    load(signal, inspect = () => {}, modes) {
+      const options = {
         signal, onProgress(event) { events.push(event); inspect(event); }
-      });
+      };
+      return modes
+        ? context.CoachToolsKpiMatchData.loadMany(modes, options)
+        : context.CoachToolsKpiMatchData.load('referral', options);
     }
   };
 }
@@ -103,4 +119,21 @@ test('cancels before opening QA when the weekly read is superseded', async () =>
     if (event.phase === 'weekly' && event.processed) controller.abort();
   }), { name: 'AbortError' });
   assert.deepEqual(testApp.opened, ['weeklyReferral']);
+});
+
+test('streams QA once for both departments and retains each dated team observation', async () => {
+  const testApp = runtime({ mixed: true });
+  const views = await testApp.load(undefined, undefined, ['retail', 'referral']);
+  assert.deepEqual(testApp.opened, ['weeklyRetail', 'weeklyReferral', 'qa']);
+  const retail = views.retail;
+  const referral = views.referral;
+  const retailRivera = retail.people.find(person => person.id === '7');
+  const referralRivera = referral.people.find(person => person.id === '7');
+  assert.equal(retail.values(retailRivera, '', '').callQuality, 0.1);
+  assert.equal(referral.values(referralRivera, '', '').callQuality, 0.9);
+  assert.equal(retail.rosterRows.find(row => row.id === '7' && row.day === '2026-12-02').team, 'Central');
+  assert.equal(retail.rosterRows.find(row => row.name === 'Drew Adams' && row.day === '2026-12-01').team, 'East');
+  assert.equal(retail.rosterRows.find(row => row.name === 'Drew Adams' && row.day === '2026-12-02').team, 'West');
+  assert.ok(Number.isNaN(retail.values(retail.people.find(person => person.id === '41'), '', '').callQuality));
+  assert.ok(Number.isNaN(referral.values(referral.people.find(person => person.id === '42'), '', '').callQuality));
 });

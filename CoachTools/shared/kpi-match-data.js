@@ -206,7 +206,7 @@
       if (!records.has(recordKey)) records.set(recordKey, newPerson(name, id, team));
       const person = records.get(recordKey);
       recordAlias(person, name);
-      person.weekly.push({ day, values });
+      person.weekly.push({ day, team, name, id, values });
       if (idKey) {
         if (!byNameAndTeam.has(group)) byNameAndTeam.set(group, new Set());
         byNameAndTeam.get(group).add(person);
@@ -266,14 +266,51 @@
       return person;
     }
 
-    function accept(item) {
-      if (item.department && item.department !== mode) return;
+    function find(item) {
+      if (item.department && item.department !== mode) return null;
       const group = JSON.stringify([key(item.name), key(item.id), key(item.team), item.department]);
       if (!knownTargets.has(group)) knownTargets.set(group, target(item));
-      knownTargets.get(group)?.quality.push({ day: item.day, score: item.score });
+      return knownTargets.get(group);
     }
 
-    return { accept, people: () => [...people, ...qualityOnly.values()] };
+    return { find, people: () => [...people, ...Array.from(qualityOnly.values()).filter(person => person.quality.length)] };
+  }
+
+  function teamOnDate(person, day) {
+    let latest = '';
+    let team = '';
+    for (const row of person.weekly) {
+      if (row.day > day || row.day < latest) continue;
+      if (row.day > latest) {
+        latest = row.day;
+        team = key(row.team);
+      } else if (team !== key(row.team)) {
+        team = '';
+      }
+    }
+    return team;
+  }
+
+  function distributeQuality(collectors, item) {
+    const matches = collectors.map(collector => collector.find(item)).filter(Boolean);
+    let targets = matches.filter(person => person.weekly.length);
+    if (!targets.length) targets = matches;
+    if (targets.length > 1 && targets.some(person => person.weekly.length)) {
+      const id = key(item.id);
+      const verified = id ? targets.filter(person => key(person.id) === id) : [];
+      if (verified.length) targets = verified;
+      const ids = new Set(targets.map(person => key(person.id)).filter(Boolean));
+      const teams = new Set(targets.map(person => teamOnDate(person, item.day)));
+      const sameId = ids.size === 1 && targets.every(person => person.id);
+      const sameTeam = teams.size === 1 && !teams.has('') && ids.size < 2;
+      if (targets.length > 1 && !sameId && !sameTeam) {
+        const qaTeam = key(item.team);
+        const byTeam = qaTeam ? targets.filter(person => teamOnDate(person, item.day) === qaTeam) : [];
+        targets = byTeam.length === 1 ? byTeam : [];
+      }
+    }
+    const quality = { day: item.day, score: item.score };
+    for (const person of targets) person.quality.push(quality);
   }
 
   function legacyWeekly(dock) {
@@ -304,9 +341,13 @@
     let start = '';
     let end = '';
     let processed = 0;
+    const rosterRows = [];
     for (const person of people) {
       for (const rows of [person.weekly, person.quality]) {
         for (const row of rows) {
+          if (rows === person.weekly) rosterRows.push({
+            day: row.day, team: row.team, name: row.name, id: row.id || person.id, person
+          });
           if (!start || row.day < start) start = row.day;
           if (!end || row.day > end) end = row.day;
           if (++processed % (batchSize * 4) === 0) await yieldWork(signal);
@@ -360,12 +401,14 @@
       return totalDenominator > 0 ? totalNumerator / totalDenominator : NaN;
     }
 
-    return { metrics: kpis.KPI_DEFS[mode], people, start, end, values, ratioFields, ratio };
+    return { metrics: kpis.KPI_DEFS[mode], people, rosterRows, start, end, values, ratioFields, ratio };
   }
 
-  async function load(mode, { signal, onProgress: report = () => {} } = {}) {
-    const selected = modes[mode];
-    if (!selected) throw new Error('Choose Retail or Referral for the KPI load.');
+  async function loadMany(requested, { signal, onProgress: report = () => {} } = {}) {
+    const selected = [...new Set(requested)];
+    if (!selected.length || selected.some(mode => !Object.hasOwn(modes, mode))) {
+      throw new Error('Choose Retail or Referral for the KPI load.');
+    }
     const adapter = root.CoachToolsAppData;
     if (!adapter?.streamRows) throw new Error('The shared KPI data reader did not initialize.');
     report({ phase: 'opening', label: 'Opening shared KPI data', fraction: 0.02 });
@@ -374,27 +417,51 @@
     signal?.throwIfAborted();
     const scope = adapter.getScopeKey?.() || 'all';
     const scoped = scope !== 'all';
-    const weekly = weeklyCollector();
-    await readSource(adapter, selected.source, {
-      reader: createWeeklyReader, legacyRows: legacyWeekly, accept: weekly.accept, phase: 'weekly',
-      label: selected.label, start: 0.06, end: 0.47, signal, scoped, report
-    });
-    report({ phase: 'prepare', label: 'Indexing representatives', fraction: 0.5 });
-    await yieldWork(signal);
-    const dock = await weekly.finish(signal);
-    const qa = qualityCollector(dock.people, mode);
+    const versions = new Map([...selected.map(mode => modes[mode].source), 'qa']
+      .map(source => [source, datasetVersion(adapter, source)]));
+    const latestWeeklyProgress = selected.length === 1 ? 0.47 : 0.63;
+    const unit = (latestWeeklyProgress - 0.06) / selected.length;
+    const docks = [];
+    for (const [index, mode] of selected.entries()) {
+      const { source, label } = modes[mode];
+      const start = 0.06 + index * unit;
+      const end = start + unit;
+      const weekly = weeklyCollector();
+      await readSource(adapter, source, {
+        reader: createWeeklyReader, legacyRows: legacyWeekly, accept: weekly.accept, phase: 'weekly',
+        label, start, end: end - 0.02, signal, scoped, report
+      });
+      report({ phase: 'prepare', label: 'Indexing representatives', fraction: end });
+      await yieldWork(signal);
+      const dock = await weekly.finish(signal);
+      docks.push({ ...dock, mode, quality: qualityCollector(dock.people, mode) });
+    }
+    const collectors = docks.map(dock => dock.quality);
     await readSource(adapter, 'qa', {
-      reader: createQaReader, legacyRows: legacyQa, accept: qa.accept, phase: 'qa',
-      label: 'Reading Call Quality evaluations', start: 0.53, end: 0.94, signal, scoped, report
+      reader: createQaReader, legacyRows: legacyQa, phase: 'qa',
+      accept: collectors.length === 1
+        ? item => collectors[0].find(item)?.quality.push({ day: item.day, score: item.score })
+        : item => distributeQuality(collectors, item),
+      label: 'Reading Call Quality evaluations', start: latestWeeklyProgress + 0.03, end: 0.94, signal, scoped, report
     });
     report({ phase: 'prepare', label: 'Preparing KPI coverage and columns', fraction: 0.97 });
     await yieldWork(signal);
-    const view = await section(qa.people(), mode, dock.fieldMap, dock.ratioColumns, signal);
+    const views = {};
+    for (const dock of docks) {
+      views[dock.mode] = await section(dock.quality.people(), dock.mode, dock.fieldMap, dock.ratioColumns, signal);
+    }
     signal?.throwIfAborted();
     if ((adapter.getScopeKey?.() || 'all') !== scope) throw new DOMException('KPI data scope changed.', 'AbortError');
+    if ([...versions].some(([source, version]) => version && version !== datasetVersion(adapter, source))) {
+      throw new Error('A KPI source was updated during loading. Retry to load its current data.');
+    }
     report({ phase: 'ready', label: 'KPI data ready', fraction: 1 });
-    return view;
+    return views;
   }
 
-  root.CoachToolsKpiMatchData = { load };
+  async function load(mode, options) {
+    return (await loadMany([mode], options))[mode];
+  }
+
+  root.CoachToolsKpiMatchData = { load, loadMany };
 })(globalThis);
