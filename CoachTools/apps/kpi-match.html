@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>KPI Match · CoachTools</title>
+  <meta name="coachtools-app" content="true">
+  <meta name="coachtools-id" content="kpi-match">
+  <meta name="coachtools-name" content="KPI Match">
+  <meta name="coachtools-description" content="Match a list of names to Coaching Gaps KPIs and export the results.">
+  <meta name="coachtools-category" content="Performance">
+  <meta name="coachtools-icon" content="icons/horizon/kpi-match.png">
+  <meta name="coachtools-initials" content="KM">
+  <meta name="coachtools-keywords" content="kpi, name matching, roster, spreadsheet, export">
+  <meta name="coachtools-data" content="weeklyRetail, weeklyReferral, qa">
+  <meta name="coachtools-order" content="52">
+  <meta name="coachtools-version" content="1.0">
+  <link rel="icon" href="../icons/horizon/kpi-match.png" type="image/png">
+  <link rel="stylesheet" href="../shared/kpi-match.css">
+  <script src="../vendor/lz-string.min.js"></script>
+  <script src="../vendor/xlsx.full.min.js"></script>
+  <script src="../shared/coachtools-storage.js"></script>
+  <!-- CoachToolsAppData provides the scoped datasets used by Coaching Gaps. -->
+  <script src="../shared/coachtools-app-data.js"></script>
+  <script src="../shared/coachtools-monthly.js"></script>
+  <script src="../shared/coachtools-monthly-review.js"></script>
+  <script src="../shared/coachtools-import.js"></script>
+  <script src="../shared/coachtools-shell.js"></script>
+  <script src="../shared/coachtools-kpis.js" defer></script>
+  <script src="../shared/kpi-match-data.js" defer></script>
+  <script src="../shared/kpi-name-matcher.js" defer></script>
+  <script src="../shared/kpi-match-spreadsheet.js" defer></script>
+  <script src="../shared/kpi-match-ratios.js" defer></script>
+  <script src="../shared/kpi-match.js" defer></script>
+</head>
+<body>
+  <main class="workspace">
+    <header class="masthead">
+      <img src="../icons/horizon/kpi-match.png" width="64" height="64" alt="">
+      <div>
+        <h1>KPI Match</h1>
+        <p>Match a list of names to Coaching Gaps KPIs and export the results.</p>
+      </div>
+    </header>
+
+    <div class="setup">
+      <section class="panel" aria-labelledby="names-title">
+        <h2 id="names-title">Names to match</h2>
+        <fieldset class="segmented">
+          <legend class="sr-only">Input method</legend>
+          <label><input type="radio" name="input-mode" value="paste" checked><span>Paste names</span></label>
+          <label><input type="radio" name="input-mode" value="file"><span>Upload Excel or CSV</span></label>
+        </fieldset>
+
+        <div id="paste-input" class="stack">
+          <label for="paste">Names or spreadsheet cells</label>
+          <textarea id="paste" rows="5" placeholder="Alex Rivera&#10;Patel, Sam&#10;Jordan M. Lee" aria-describedby="paste-help"></textarea>
+          <p class="hint" id="paste-help">Use one name per line, or paste a selection copied from Excel.</p>
+        </div>
+        <div id="file-input" class="stack" hidden>
+          <label for="file">Workbook or CSV file</label>
+          <input id="file" type="file" accept=".xlsx,.xls,.xlsm,.csv">
+        </div>
+
+        <p class="hint" id="input-status" role="status"></p>
+        <div id="column-picker" class="column-picker" hidden>
+          <label id="sheet-label">Sheet<select id="sheet"></select></label>
+          <label>Header row<input id="header-row" type="number" min="0" step="1" inputmode="numeric" aria-describedby="header-help"></label>
+          <label>Name column<select id="name-column"></select></label>
+          <label>Employee ID column<select id="id-column"></select></label>
+          <p class="hint" id="header-help">Enter 0 if the first row contains names or other data.</p>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="kpi-title">
+        <h2 id="kpi-title">KPI settings</h2>
+        <label>Department<select id="department"><option value="retail">Retail</option><option value="referral">Referral</option></select></label>
+        <div class="date-picker">
+          <label>Start date<input id="start" type="date"></label>
+          <label>End date<input id="end" type="date"></label>
+        </div>
+        <fieldset class="kpi-picker">
+          <legend>Include KPIs</legend>
+          <div id="kpis" class="choices"></div>
+        </fieldset>
+        <details class="ratios" id="ratio-builder">
+          <summary>Custom KPI ratios</summary>
+          <form id="ratio-form" class="stack">
+            <div class="ratio-fields">
+              <label>Numerator<select id="ratio-numerator" disabled></select></label>
+              <label>Denominator<select id="ratio-denominator" disabled></select></label>
+            </div>
+            <button type="submit" class="secondary compact" id="ratio-add" disabled>Add ratio</button>
+            <p class="hint" id="ratio-status" role="status"></p>
+          </form>
+          <ul id="ratio-list" class="ratio-list" aria-label="Included custom KPIs" role="list" hidden></ul>
+        </details>
+        <div class="data-status">
+          <p class="hint" id="data-status" role="status">Loading Coaching Gaps data…</p>
+          <button type="button" class="secondary compact" id="reload">Reload data</button>
+        </div>
+      </section>
+    </div>
+
+    <div class="actions">
+      <button id="run" class="primary" type="button" disabled>Match names</button>
+      <p id="run-status" class="hint" role="status"></p>
+    </div>
+
+    <section id="results" class="panel results" aria-labelledby="results-title" hidden>
+      <div class="result-top">
+        <div>
+          <h2 id="results-title">Match results</h2>
+          <p id="summary" class="hint" role="status"></p>
+        </div>
+        <button type="button" class="secondary" id="export">Export Excel</button>
+      </div>
+      <div class="result-tools">
+        <label>Show<select id="filter"><option value="all">All rows</option><option value="matched">Matched</option><option value="review">Needs review</option><option value="unmatched">Unmatched</option></select></label>
+        <label>Search names<input id="search" type="search"></label>
+      </div>
+      <div class="table-scroll" tabindex="0" role="region" aria-label="KPI matches">
+        <table>
+          <thead id="result-head"></thead>
+          <tbody id="result-body"></tbody>
+        </table>
+      </div>
+      <p class="hint result-note">A dash in a KPI column means the value is unavailable for the selected dates.</p>
+      <div class="pagination" id="pagination" hidden>
+        <button id="previous" type="button" class="secondary compact">Previous</button>
+        <span id="page-status" class="hint" role="status"></span>
+        <button id="next" type="button" class="secondary compact">Next</button>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="review" aria-labelledby="review-title">
+    <div class="result-top">
+      <h2 id="review-title">Choose a match</h2>
+      <button id="close-review" class="secondary compact" type="button">Close</button>
+    </div>
+    <p id="review-name"></p>
+    <label>Find a representative<input id="review-search" type="search" autocomplete="off"></label>
+    <div id="review-options" class="review-options"></div>
+    <button id="clear-match" class="secondary" type="button">Mark as unmatched</button>
+  </dialog>
+</body>
+</html>

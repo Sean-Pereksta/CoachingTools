@@ -231,14 +231,40 @@ window.COACHTOOLS_MANIFEST = {
         "weeklyRetail",
         "weeklyReferral",
         "documentedCoaching",
-        "checklist",
-        "qa"
+        "checklist"
       ],
       "favorite": false,
       "featured": false,
       "preload": false,
       "order": 50,
       "version": "1.3",
+      "enabled": true
+    },
+    {
+      "id": "kpi-match",
+      "name": "KPI Match",
+      "description": "Match a list of names to Coaching Gaps KPIs and export the results.",
+      "file": "apps/kpi-match.html",
+      "icon": "icons/horizon/kpi-match.png",
+      "initials": "KM",
+      "category": "Performance",
+      "keywords": [
+        "kpi",
+        "name matching",
+        "roster",
+        "spreadsheet",
+        "export"
+      ],
+      "data": [
+        "weeklyRetail",
+        "weeklyReferral",
+        "qa"
+      ],
+      "favorite": false,
+      "featured": false,
+      "preload": false,
+      "order": 52,
+      "version": "1.0",
       "enabled": true
     },
     {
