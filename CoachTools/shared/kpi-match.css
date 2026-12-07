@@ -79,6 +79,9 @@ fieldset { min-width: 0; padding: 0; margin: 0; border: 0; }
 }
 .actions { margin: 16px 0; }
 .data-status, .result-top { justify-content: space-between; }
+.data-progress { display: grid; gap: 5px; }
+.data-progress progress { width: 100%; height: 12px; accent-color: var(--teal); }
+#data-progress-count { font-variant-numeric: tabular-nums; }
 button { cursor: pointer; border-radius: 7px; padding: 7px 12px; font-weight: 650; }
 button:disabled { opacity: .52; cursor: default; }
 .primary { color: #fff; background: var(--teal); border: 1px solid var(--teal); }
