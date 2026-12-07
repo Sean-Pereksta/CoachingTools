@@ -2,7 +2,9 @@
   'use strict';
 
   const weeklySources = { retail: 'weeklyRetail', referral: 'weeklyReferral' };
+  const modes = Object.keys(weeklySources);
   const sourceTypes = [...Object.values(weeklySources), 'qa'];
+  const departmentLabels = { retail: 'Retail', referral: 'Referral' };
   const labels = { matched: 'Matched', review: 'Needs review', unmatched: 'Unmatched' };
   const percent = new Intl.NumberFormat(undefined, { style: 'percent', minimumFractionDigits: 1, maximumFractionDigits: 1 });
   const pageSize = 75;
@@ -10,15 +12,16 @@
   const sheetAdapter = root.KpiMatchSpreadsheet;
   const appData = root.CoachToolsAppData;
   const state = {
-    view: null, inputMode: 'paste', book: null, upload: null, table: null,
-    rows: [], metrics: new Map(), values: new Map(), page: 0, review: null,
+    views: {}, viewKeys: {}, roster: null, rosterKey: '', inputMode: 'paste', book: null, upload: null, table: null,
+    rows: [], values: new Map(), page: 0, review: null, datesEdited: false,
     revision: 0, uploadRevision: 0, loading: false, matching: false
   };
   let pasteTimer;
   let activeLoad;
   let sourceSnapshot;
   let unsubscribe;
-  let ratioPicker;
+  let columnEditor;
+  let updatingEditor = false;
 
   function element(tag, text, className) {
     const node = document.createElement(tag);
@@ -36,10 +39,27 @@
     return String(value ?? '').normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase();
   }
 
-  function selectedMetrics() {
-    const wanted = state.metrics.get(el('department').value);
-    if (!state.view) return [];
-    return [...state.view.metrics.filter(metric => wanted?.has(metric.key)), ...(ratioPicker?.metrics() || [])];
+  function selectedColumns() {
+    return columnEditor?.columns() || [];
+  }
+
+  function matchingModes() {
+    const required = new Set();
+    for (const { source, eligibility } of selectedColumns()) {
+      if (source === 'both' || eligibility === 'both') modes.forEach(mode => required.add(mode));
+      if (modes.includes(source)) required.add(source);
+      if (modes.includes(eligibility)) required.add(eligibility);
+    }
+    return modes.filter(mode => required.has(mode));
+  }
+
+  function neededModes() {
+    const required = new Set([...matchingModes(), ...(columnEditor?.sources() || [])]);
+    return modes.filter(mode => required.has(mode));
+  }
+
+  function hasColumnData() {
+    return matchingModes().every(mode => Boolean(state.views[mode]));
   }
 
   function dateRangeValid() {
@@ -50,7 +70,7 @@
 
   function setRunAvailability() {
     el('run').disabled = state.loading || state.matching || !state.table?.rows.length ||
-      !state.view?.people.length || !selectedMetrics().length;
+      !state.roster?.people.length || !hasColumnData() || !selectedColumns().length;
   }
 
   function clearResults() {
@@ -64,6 +84,7 @@
     el('result-body').replaceChildren();
     el('review-options').replaceChildren();
     status('run-status', '');
+    status('approve-status', '');
     setRunAvailability();
   }
 
@@ -143,38 +164,7 @@
     else setBook(state.upload);
   }
 
-  function paintMode(resetDates) {
-    const mode = el('department').value;
-    const view = state.view;
-    const definitions = view?.metrics || [];
-    if (!state.metrics.has(mode) && definitions.length) state.metrics.set(mode, new Set(definitions.map(metric => metric.key)));
-    const wanted = state.metrics.get(mode);
-    const choices = definitions.map(metric => {
-      const label = element('label');
-      const checkbox = element('input');
-      checkbox.type = 'checkbox';
-      checkbox.value = metric.key;
-      checkbox.checked = wanted.has(metric.key);
-      label.append(checkbox, document.createTextNode(metric.label));
-      return label;
-    });
-    el('kpis').replaceChildren(...choices);
-    ratioPicker?.setFields(view?.ratioFields || []);
-    if (resetDates || (!el('start').value && !el('end').value)) {
-      el('start').value = view?.start || '';
-      el('end').value = view?.end || '';
-    }
-    if (view?.people.length) {
-      const count = view.people.length.toLocaleString();
-      const coverage = view.start && view.end ? ` Available dates ${view.start} through ${view.end}.` : '';
-      status('data-status', `${count} representative records available in the current scope.${coverage}`);
-    } else if (view) {
-      status('data-status', 'No representatives in the current scope. Load weekly or QA data through Data Manager.');
-    }
-    setRunAvailability();
-  }
-
-  function readSourceSnapshot(mode) {
+  function readSourceSnapshot() {
     const scope = appData?.getScopeKey?.() || 'all';
     let membership = null;
     if (scope !== 'all') {
@@ -185,12 +175,89 @@
         // An embedded app can lack access to its parent's identity registry.
       }
     }
-    const sources = [weeklySources[mode], 'qa'];
-    const versions = sources.map(source => {
+    const versions = Object.fromEntries(sourceTypes.map(source => {
       const version = appData?.getVersion?.(source);
-      return version ? [version.datasetId, version.version, version.fingerprint] : null;
-    });
-    return { scope, sources, membership, key: JSON.stringify([mode, scope, membership, versions]) };
+      return [source, version ? [version.datasetId, version.version, version.fingerprint] : null];
+    }));
+    return { scope, membership, versions };
+  }
+
+  function viewKey(snapshot, mode) {
+    const { scope, membership, versions } = snapshot;
+    return JSON.stringify([scope, membership, versions[weeklySources[mode]], versions.qa]);
+  }
+
+  function changedDuringLoad(before, after, requested) {
+    if (before.scope !== after.scope || (before.membership != null && before.membership !== after.membership)) return true;
+    // The shared reader initializes dataset metadata before opening its streams.
+    // Initial null versions can therefore become available during a valid load.
+    return [...requested.map(mode => weeklySources[mode]), 'qa'].some(source => before.versions[source] &&
+      JSON.stringify(before.versions[source]) !== JSON.stringify(after.versions[source]));
+  }
+
+  function updateColumnCatalog() {
+    updatingEditor = true;
+    try {
+      columnEditor.setViews(state.views);
+    } finally {
+      updatingEditor = false;
+    }
+  }
+
+  function paintRosterStatus() {
+    const input = el('roster-date');
+    const date = input.value;
+    const exactDate = el('roster-date-mode').value === 'exact';
+    const snapshots = state.roster?.snapshotDates || {};
+    const coverage = matchingModes().filter(mode => snapshots[mode])
+      .map(mode => `${departmentLabels[mode]} ${snapshots[mode]}`).join(' · ');
+    if (!input.validity.valid) {
+      status('roster-status', 'Enter a valid roster date.', true);
+    } else if (!state.roster) {
+      status('roster-status', '');
+    } else if (!state.roster.people.length) {
+      const when = date ? ` ${exactDate ? 'on' : 'on or before'} ${date}` : '';
+      status('roster-status', `No representatives are available${when}. Choose another roster date or clear the date for the latest lists.`);
+    } else {
+      const count = state.roster.people.length.toLocaleString();
+      status('roster-status', coverage ? `${count} representatives · ${coverage}` : `${count} representatives available.`);
+    }
+  }
+
+  function applyKpiDates() {
+    if (state.datesEdited) return;
+    const views = matchingModes().map(mode => state.views[mode]).filter(Boolean);
+    const starts = views.map(view => view.start).filter(Boolean).sort();
+    const ends = views.map(view => view.end).filter(Boolean).sort();
+    el('start').value = starts[0] || '';
+    el('end').value = ends.at(-1) || '';
+  }
+
+  function syncRoster({ preserveReviews = true } = {}) {
+    const dataModes = matchingModes();
+    const input = el('roster-date');
+    const date = input.value;
+    const exactDate = Boolean(date && el('roster-date-mode').value === 'exact');
+    const ready = input.validity.valid && dataModes.length && hasColumnData();
+    const key = ready ? JSON.stringify([dataModes.map(mode => [mode, state.viewKeys[mode]]), date, exactDate]) : '';
+    applyKpiDates();
+    if (key !== state.rosterKey) {
+      const previous = state.rows;
+      const wasMatching = state.matching;
+      state.rosterKey = key;
+      state.roster = key
+        ? root.KpiMatchRoster.create(Object.fromEntries(dataModes.map(mode => [mode, state.views[mode]])), date, { exactDate })
+        : null;
+      if (key && state.roster.people.length && dateRangeValid() && (previous.length || wasMatching)) {
+        void run({ previousRows: preserveReviews ? previous : null, keepFilter: true });
+      } else {
+        clearResults();
+      }
+    }
+    state.values.clear();
+    paintRosterStatus();
+    setRunAvailability();
+    renderResults();
   }
 
   function setLoading(loading) {
@@ -199,13 +266,7 @@
     el('cancel-load').hidden = !loading;
     el('reload').hidden = loading;
     setRunAvailability();
-  }
-
-  function invalidateView() {
-    state.view = null;
-    clearResults();
-    el('kpis').replaceChildren();
-    ratioPicker?.setFields([]);
+    if (loading) el('export').disabled = true;
   }
 
   function paintProgress(load, detail = {}) {
@@ -244,37 +305,93 @@
     if (!activeLoad) return;
     endLoad(true);
     status('data-status', 'KPI load canceled. Select Reload data to try again.');
+    renderResults();
   }
 
-  async function loadData({ resetDates = false } = {}) {
+  function clearStaleViews(snapshot, force) {
+    const invalid = modes.filter(mode => state.views[mode] && (force || state.viewKeys[mode] !== viewKey(snapshot, mode)));
+    if (!invalid.length) return;
+    const relevant = matchingModes().some(mode => invalid.includes(mode));
+    for (const mode of invalid) {
+      delete state.views[mode];
+      delete state.viewKeys[mode];
+    }
+    if (relevant) {
+      state.roster = null;
+      state.rosterKey = '';
+      clearResults();
+      paintRosterStatus();
+    }
+    updateColumnCatalog();
+  }
+
+  function paintSourceStatus() {
+    const loaded = neededModes().filter(mode => state.views[mode]);
+    if (!loaded.length) {
+      status('data-status', selectedColumns().length ? 'Select Reload data to load the KPI sources.' : 'Add an output column to load its KPI source.');
+      return;
+    }
+    const departments = loaded.map(mode => departmentLabels[mode]).join(' and ');
+    status('data-status', `${departments} KPI data loaded.`);
+  }
+
+  async function loadData({ force = false } = {}) {
+    const snapshot = readSourceSnapshot();
+    const scopeChanged = sourceSnapshot && snapshot.scope !== sourceSnapshot.scope;
+    const required = neededModes();
+    const requestKey = JSON.stringify(required.map(mode => viewKey(snapshot, mode)).concat(required));
+    if (!force && activeLoad?.key === requestKey) return;
     if (activeLoad) endLoad(true);
-    const mode = el('department').value;
-    const snapshot = readSourceSnapshot(mode);
     sourceSnapshot = snapshot;
-    const load = { controller: new AbortController(), stallTimer: null };
-    activeLoad = load;
-    setLoading(true);
-    invalidateView();
-    if (resetDates) {
+    if (scopeChanged) {
+      state.datesEdited = false;
       el('start').value = '';
       el('end').value = '';
+      state.roster = null;
+      state.rosterKey = '';
+      clearResults();
     }
-    const department = mode === 'referral' ? 'Referral' : 'Retail';
-    paintProgress(load, { label: `Loading ${department} weekly KPIs and call quality…` });
+    clearStaleViews(snapshot, force);
+    const missing = required.filter(mode => !state.views[mode]);
+    if (!missing.length) {
+      syncRoster();
+      paintSourceStatus();
+      return;
+    }
+
+    const load = { controller: new AbortController(), stallTimer: null, key: requestKey };
+    activeLoad = load;
+    setLoading(true);
+    const departments = required.map(mode => departmentLabels[mode]).join(' and ');
+    paintProgress(load, { label: `Loading ${departments} weekly KPIs and call quality…` });
     try {
-      const view = await root.CoachToolsKpiMatchData.load(mode, {
+      const loaded = await root.CoachToolsKpiMatchData.loadMany(required, {
         signal: load.controller.signal,
         onProgress: detail => paintProgress(load, detail)
       });
       if (activeLoad !== load) return;
-      const current = readSourceSnapshot(mode);
-      if (current.scope !== snapshot.scope) {
-        void loadData({ resetDates: true });
+      const current = readSourceSnapshot();
+      if (changedDuringLoad(snapshot, current, required)) {
+        endLoad();
+        void loadData();
         return;
       }
+      const absent = required.find(mode => !loaded[mode]);
+      if (absent) throw new Error(departmentLabels[absent] + ' KPI data was not returned.');
+      if (required.some(mode => state.views[mode])) state.rosterKey = '';
+      for (const mode of required) {
+        state.views[mode] = loaded[mode];
+        state.viewKeys[mode] = viewKey(current, mode);
+      }
       sourceSnapshot = current;
-      state.view = view;
-      paintMode(resetDates);
+      updateColumnCatalog();
+      syncRoster();
+      paintSourceStatus();
+      if (neededModes().some(mode => !state.views[mode])) {
+        endLoad();
+        void loadData();
+        return;
+      }
       if (root.parent !== root) {
         root.parent.postMessage({ type: 'coachtools:first-useful-render', appId: 'kpi-match' }, '*');
       }
@@ -284,40 +401,135 @@
       const reason = typeof error?.message === 'string' ? error.message.trim() : '';
       status('data-status', ['KPI data could not load.', reason, 'Select Reload data to retry.'].filter(Boolean).join(' '), true);
     } finally {
-      if (activeLoad === load) endLoad();
+      if (activeLoad === load) {
+        endLoad();
+        renderResults();
+      }
     }
   }
 
   function onDataChanged(detail) {
-    const mode = el('department').value;
-    const current = readSourceSnapshot(mode);
-    if (sourceSnapshot?.scope !== current.scope) {
-      void loadData({ resetDates: true });
+    const current = readSourceSnapshot();
+    if (!sourceSnapshot || current.scope !== sourceSnapshot.scope || current.membership !== sourceSnapshot.membership) {
+      void loadData();
       return;
     }
-    if (sourceSnapshot.key === current.key) return;
-    if (detail?.reason === 'identity' && current.membership === sourceSnapshot.membership) return;
-    if (detail?.changedTypes?.length && !detail.changedTypes.some(type => current.sources.includes(type))) return;
-    void loadData();
+    const observed = modes.filter(mode => state.views[mode] || neededModes().includes(mode));
+    if (detail?.changedTypes?.length && !detail.changedTypes.some(type => type === 'qa' || observed.some(mode => weeklySources[mode] === type))) return;
+    if (observed.some(mode => viewKey(current, mode) !== viewKey(sourceSnapshot, mode))) void loadData();
   }
 
-  function rowValues(row) {
+  function rosterDepartments(person) {
+    return person?.latestDepartments || person?.departments || [];
+  }
+
+  function visibleDepartments(person) {
+    return rosterDepartments(person).map(mode => departmentLabels[mode]).filter(Boolean).join(' / ');
+  }
+
+  function permitsColumn(person, eligibility) {
+    if (!eligibility || eligibility === 'all') return true;
+    const departments = rosterDepartments(person);
+    return eligibility === 'both' ? modes.every(mode => departments.includes(mode)) : departments.includes(eligibility);
+  }
+
+  function rowValues(row, columns) {
     if (!row.match) return {};
     const person = row.match.person;
-    if (!state.values.has(person)) {
-      const start = el('start').value;
-      const end = el('end').value;
-      const values = { ...state.view.values(person, start, end) };
-      for (const metric of ratioPicker?.metrics() || []) {
-        values[metric.key] = state.view.ratio(person, start, end, metric.numerator, metric.denominator);
+    if (state.values.has(person)) return state.values.get(person);
+    const start = el('start').value;
+    const end = el('end').value;
+    const sourceValues = new Map();
+    function valueAt(column, mode) {
+      if (!sourceValues.has(mode)) {
+        const view = state.views[mode];
+        const linked = view && state.roster.forSource(person, mode);
+        sourceValues.set(mode, linked ? { view, linked, values: null } : null);
       }
-      state.values.set(person, values);
+      const source = sourceValues.get(mode);
+      if (!source) return NaN;
+      const { view, linked } = source;
+      if (column.metricKey === 'ratio') return view.ratio(linked, start, end, column.numerator, column.denominator);
+      source.values ??= view.values(linked, start, end);
+      return source.values[column.metricKey];
     }
-    return state.values.get(person);
+    function valueFor(column) {
+      if (column.source !== 'both') return valueAt(column, column.source);
+      const departments = rosterDepartments(person);
+      if (departments.length === 1) return valueAt(column, departments[0]);
+      const available = modes.map(mode => valueAt(column, mode)).filter(Number.isFinite);
+      return available.length === 1 ? available[0] : NaN;
+    }
+    const values = Object.fromEntries(columns.filter(column => permitsColumn(person, column.eligibility))
+      .map(column => [column.key, valueFor(column)]));
+    state.values.set(person, values);
+    return values;
   }
 
   function matchedLabel(row) {
+    if (row.match && row.autoRecent) return 'Approved by roster date';
     return row.manual && row.match ? 'Confirmed' : labels[row.status];
+  }
+
+  function employeeKey(value) {
+    return String(value ?? '').trim().toLowerCase();
+  }
+
+  function identityKey(person) {
+    if (!person) return '';
+    return person.id ? `id:${employeeKey(person.id)}`
+      : JSON.stringify([searchKey(person.name), searchKey(person.team)]);
+  }
+
+  function restoreReview(previous, result, peopleByIdentity) {
+    if (!previous?.manual || previous.name !== result.name || previous.sourceId !== result.sourceId) return;
+    if (!previous.match) {
+      Object.assign(result, { status: 'unmatched', match: null, candidates: [], manual: true });
+      return;
+    }
+    const selected = peopleByIdentity.get(identityKey(previous.match.person));
+    if (selected?.length === 1) {
+      Object.assign(result, { status: 'matched', match: selected[0], manual: true });
+    }
+  }
+
+  function latestCandidate(row) {
+    if (row.status !== 'review' || !row.candidates.length) return null;
+    const sourceId = employeeKey(row.sourceId);
+    // Recency cannot resolve contradictory or duplicate employee IDs.
+    if (row.candidates.some(candidate => /employee ID/i.test(candidate.reason || ''))) return null;
+    const strongest = row.candidates.reduce((max, candidate) => Math.max(max, candidate.score), 0);
+    const minimum = Math.max(86, strongest - 4);
+    const plausible = row.candidates.filter(candidate => candidate.score >= minimum);
+    if (plausible.some(({ person }) => !person.lastSeen || (sourceId && employeeKey(person.id) !== sourceId))) return null;
+    let latest;
+    let tied = false;
+    for (const candidate of plausible) {
+      if (!latest || candidate.person.lastSeen > latest.person.lastSeen) {
+        latest = candidate;
+        tied = false;
+      } else if (candidate.person.lastSeen === latest.person.lastSeen) {
+        tied = true;
+      }
+    }
+    return tied ? null : latest;
+  }
+
+  function approveRecent() {
+    let approved = 0;
+    let remaining = 0;
+    for (const row of state.rows) {
+      if (row.status !== 'review') continue;
+      const candidate = latestCandidate(row);
+      if (candidate) {
+        Object.assign(row, { status: 'matched', match: candidate, autoRecent: true });
+        approved++;
+      } else {
+        remaining++;
+      }
+    }
+    renderResults();
+    status('approve-status', `Approved ${approved.toLocaleString()} by most recent roster date. ${remaining.toLocaleString()} still ${remaining === 1 ? 'needs' : 'need'} review.`);
   }
 
   function appendResultRow(body, row, index, metrics) {
@@ -330,10 +542,13 @@
     matchStatus.append(badge);
     const person = row.match?.person;
     const matched = element('td', person?.name || '—');
-    const detail = [person?.team, person?.id ? `ID ${person.id}` : ''].filter(Boolean).join(' · ');
+    const detail = [person?.team, visibleDepartments(person), person?.lastSeen, person?.id ? `ID ${person.id}` : ''].filter(Boolean).join(' · ');
     if (detail) matched.append(element('span', detail, 'detail'));
-    if (!person && row.candidates[0]) matched.append(element('span', `Suggested ${row.candidates[0].person.name}`, 'detail'));
-    const stats = rowValues(row);
+    if (!person && row.candidates[0]) {
+      const choice = (latestCandidate(row) || row.candidates[0]).person;
+      matched.append(element('span', [`Suggested ${choice.name}`, choice.team, choice.lastSeen].filter(Boolean).join(' · '), 'detail'));
+    }
+    const stats = metrics.length ? rowValues(row, metrics) : {};
     const cells = metrics.map(metric => element('td', Number.isFinite(stats[metric.key]) ? percent.format(stats[metric.key]) : '—', 'number'));
     const review = element('button', person ? 'Change' : 'Choose', 'secondary compact');
     review.type = 'button';
@@ -347,7 +562,7 @@
 
   function renderResults() {
     if (!state.rows.length) return;
-    const metrics = selectedMetrics();
+    const metrics = selectedColumns();
     const validDates = dateRangeValid();
     const counts = { matched: 0, review: 0, unmatched: 0 };
     const query = searchKey(el('search').value.trim());
@@ -360,7 +575,8 @@
       if (!query || searchKey(text).includes(query)) filtered.push({ row, index });
     });
     el('results').hidden = false;
-    el('export').disabled = !metrics.length || !validDates;
+    el('export').disabled = !metrics.length || !validDates || state.loading || !hasColumnData();
+    el('approve-recent').disabled = !counts.review || state.loading || state.matching;
     el('summary').textContent = `${counts.matched.toLocaleString()} matched · ${counts.review.toLocaleString()} need review · ${counts.unmatched.toLocaleString()} unmatched`;
     status('run-status', validDates ? '' : 'Choose an end date on or after the start date.', !validDates);
 
@@ -393,7 +609,7 @@
     el('page-status').textContent = `${(begin + 1).toLocaleString()}–${Math.min(filtered.length, begin + pageSize).toLocaleString()} of ${filtered.length.toLocaleString()}`;
   }
 
-  async function run() {
+  async function run({ previousRows = null, keepFilter = false } = {}) {
     const nameColumn = Number(el('name-column').value);
     const idColumn = Number(el('id-column').value);
     if (!dateRangeValid()) {
@@ -405,8 +621,8 @@
       return;
     }
     const table = state.table;
-    const view = state.view;
-    if (!table?.headers[nameColumn] || !view?.people.length) return;
+    const roster = state.roster;
+    if (!table?.headers[nameColumn] || !roster?.people.length) return;
     clearResults();
     const revision = state.revision;
     state.matching = true;
@@ -415,7 +631,15 @@
     try {
       await new Promise(resolve => setTimeout(resolve, 0));
       if (revision !== state.revision) return;
-      const matcher = root.KpiNameMatcher.createMatcher(view.people);
+      const matcher = root.KpiNameMatcher.createMatcher(roster.people, { candidateLimit: Infinity });
+      const peopleByIdentity = new Map();
+      if (previousRows?.some(row => row.manual)) {
+        roster.people.forEach((person, index) => {
+          const key = identityKey(person);
+          if (!peopleByIdentity.has(key)) peopleByIdentity.set(key, []);
+          peopleByIdentity.get(key).push({ person, index });
+        });
+      }
       const cache = new Map();
       const results = [];
       for (let i = 0; i < table.rows.length; i++) {
@@ -424,7 +648,9 @@
         const sourceId = String(display[idColumn] ?? '').trim();
         const key = JSON.stringify([name, sourceId]);
         if (!cache.has(key)) cache.set(key, matcher.match({ name, id: sourceId }));
-        results.push({ ...cache.get(key), name, sourceId, sourceRow: table.sourceRows[i], index: i });
+        const row = { ...cache.get(key), name, sourceId, sourceRow: table.sourceRows[i], index: i };
+        restoreReview(previousRows?.[i], row, peopleByIdentity);
+        results.push(row);
         if ((i + 1) % 150 === 0) {
           status('run-status', `Matched against the roster for ${(i + 1).toLocaleString()} of ${table.rows.length.toLocaleString()} rows…`);
           await new Promise(resolve => setTimeout(resolve, 0));
@@ -432,16 +658,19 @@
         }
       }
       state.rows = results;
-      el('filter').value = 'all';
-      el('search').value = '';
-      renderResults();
+      if (!keepFilter) {
+        el('filter').value = 'all';
+        el('search').value = '';
+      }
     } catch (error) {
+      if (revision !== state.revision) return;
       console.error('[KPI Match] Could not match source names.', error);
       status('run-status', 'Could not match these rows. Check your input and try again.', true);
     } finally {
       if (revision === state.revision) {
         state.matching = false;
         setRunAvailability();
+        renderResults();
       }
     }
   }
@@ -452,14 +681,21 @@
     const query = searchKey(el('review-search').value.trim());
     const selections = [];
     if (query) {
-      for (const [index, person] of state.view.people.entries()) {
-        if (searchKey([person.name, person.team, person.id].join(' ')).includes(query)) selections.push({ person, index });
+      for (const [index, person] of state.roster.people.entries()) {
+        if (searchKey([person.name, person.team, person.id, visibleDepartments(person), person.lastSeen].join(' ')).includes(query)) selections.push({ person, index });
         if (selections.length >= 30) break;
       }
-    } else selections.push(...row.candidates);
+    } else {
+      const recent = latestCandidate(row);
+      if (recent) selections.push(recent);
+      for (const candidate of row.candidates) {
+        if (candidate !== recent) selections.push(candidate);
+        if (selections.length === 30) break;
+      }
+    }
     el('review-options').replaceChildren(...selections.map(candidate => {
       const { person, index, reason } = candidate;
-      const details = [person.team, person.id ? `ID ${person.id}` : '', reason].filter(Boolean);
+      const details = [person.team, visibleDepartments(person), person.lastSeen, person.id ? `ID ${person.id}` : '', reason].filter(Boolean);
       const button = element('button', person.name, 'secondary');
       button.type = 'button';
       button.dataset.personIndex = String(index);
@@ -484,10 +720,12 @@
   function resolveReview(index) {
     const row = state.review;
     if (!row) return;
-    const person = state.view.people[index];
+    const person = state.roster.people[index];
     row.match = person ? { person, index } : null;
     row.status = person ? 'matched' : 'unmatched';
     row.manual = true;
+    row.autoRecent = false;
+    status('approve-status', '');
     if (!person) row.candidates = [];
     el('review').close();
     renderResults();
@@ -507,19 +745,23 @@
   }
 
   function exportResults() {
-    const metrics = selectedMetrics();
+    const metrics = selectedColumns();
     if (el('export').disabled || !state.rows.length) return;
     const table = state.table;
-    const metadata = ['KPI Match Status', 'Matched Representative', 'Matched Employee ID', 'Matched Team', 'Suggested Representative', 'KPI Department', 'KPI Start Date', 'KPI End Date'];
+    const metadata = ['KPI Match Status', 'Matched Representative', 'Matched Employee ID', 'Matched Team',
+      'Matched Roster Department', 'Matched Roster Date', 'Suggested Representative', 'KPI Sources',
+      'Roster Date Selection', 'KPI Start Date', 'KPI End Date'];
     const headers = appendUniqueHeaders(table.headers, [...metadata, ...metrics.map(metric => metric.label)]);
-    const mode = el('department').selectedOptions[0].textContent;
-    const dates = [el('start').value, el('end').value];
+    const sources = modes.filter(mode => metrics.some(metric => metric.source === mode || metric.source === 'both'))
+      .map(mode => departmentLabels[mode]).join(' / ');
+    const dates = [el('roster-date').value, el('start').value, el('end').value];
     const rows = state.rows.map(row => {
       const original = table.headers.map((_, index) => table.rows[row.index][index] ?? null);
-      const stats = rowValues(row);
+      const stats = rowValues(row, metrics);
       const person = row.match?.person;
       const data = metrics.map(metric => Number.isFinite(stats[metric.key]) ? stats[metric.key] : null);
-      return [...original, matchedLabel(row), person?.name, person?.id, person?.team, !person ? row.candidates[0]?.person.name : null, mode, ...dates, ...data];
+      return [...original, matchedLabel(row), person?.name, person?.id, person?.team, visibleDepartments(person),
+        person?.lastSeen, !person ? row.candidates[0]?.person.name : null, sources, ...dates, ...data];
     });
     try {
       sheetAdapter.write(headers, rows, table.headers.length + metadata.length, 'kpi-match.xlsx', table.formats);
@@ -532,8 +774,8 @@
   document.querySelectorAll('[name="input-mode"]').forEach(input => input.addEventListener('change', () => showInputMode(input.value)));
   el('paste').addEventListener('input', () => {
     clearTimeout(pasteTimer);
+    state.table = null;
     clearResults();
-    el('run').disabled = true;
     pasteTimer = setTimeout(() => updatePaste(true), 120);
   });
   el('file').addEventListener('change', async () => {
@@ -560,15 +802,9 @@
   el('header-row').addEventListener('input', () => setTable(true));
   el('name-column').addEventListener('change', clearResults);
   el('id-column').addEventListener('change', clearResults);
-  el('department').addEventListener('change', () => { void loadData({ resetDates: true }); });
-  el('kpis').addEventListener('change', event => {
-    const wanted = state.metrics.get(el('department').value);
-    if (event.target.checked) wanted.add(event.target.value);
-    else wanted.delete(event.target.value);
-    setRunAvailability();
-    renderResults();
-  });
+  for (const id of ['roster-date', 'roster-date-mode']) el(id).addEventListener('change', () => syncRoster({ preserveReviews: false }));
   for (const id of ['start', 'end']) el(id).addEventListener('input', () => {
+    state.datesEdited = true;
     state.values.clear();
     renderResults();
   });
@@ -579,9 +815,10 @@
   el('previous').addEventListener('click', () => { state.page--; renderResults(); });
   el('next').addEventListener('click', () => { state.page++; renderResults(); });
   el('run').addEventListener('click', run);
-  el('reload').addEventListener('click', () => { void loadData(); });
+  el('reload').addEventListener('click', () => { void loadData({ force: true }); });
   el('cancel-load').addEventListener('click', cancelLoad);
   el('export').addEventListener('click', exportResults);
+  el('approve-recent').addEventListener('click', approveRecent);
   el('result-body').addEventListener('click', event => {
     const button = event.target.closest('[data-review-index]');
     if (button) openReview(Number(button.dataset.reviewIndex));
@@ -594,14 +831,17 @@
   el('review').addEventListener('close', () => { state.review = null; });
   el('close-review').addEventListener('click', () => el('review').close());
   el('clear-match').addEventListener('click', () => resolveReview(-1));
-  ratioPicker = root.KpiMatchRatios?.init({
+  columnEditor = root.KpiMatchColumns.init({
     onChange() {
+      if (!columnEditor || updatingEditor) return;
       state.values.clear();
       setRunAvailability();
       renderResults();
+      void loadData();
     }
   });
   function subscribe() {
+    unsubscribe?.();
     unsubscribe = appData?.subscribe?.(sourceTypes, onDataChanged);
   }
   subscribe();
