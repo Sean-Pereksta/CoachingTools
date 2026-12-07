@@ -13,6 +13,10 @@
   const qaScoreHeaders = ['score%', 'scorepct', 'score', 'qascore', 'qa%'];
   const countHeader = /appoint|opportunit|\bopps?\b|wiper|accepted|asked|offered|count|jobs|sales|calls|conversions|bookings|volume|attempts|eligible/i;
   const rateHeader = /%|percent|pct|rate|ratio|score|average|\bavg\b/i;
+  const percentHeader = /%|\b(?:pct|percent|percentage|ratio)\b|\b(?:appointments?|wipers?|conversion|acceptance|compliance|abandonment|resolution|coverage)\b.*\brate\b/i;
+  const rawNumberPattern = /^[+-]?(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i;
+  const unavailableCell = /^(?:n\/?a|none|null|not available|#n\/a|#div\/0!|#value!|#ref!|[-—–])$/i;
+  const rawSampleLimit = 48;
 
   function text(value) {
     return String(value ?? '').trim();
@@ -58,6 +62,91 @@
     };
   }
 
+  function columnLayout(headings) {
+    const kpis = root.CoachToolsKpis;
+    const occurrences = new Map();
+    const layout = new Map();
+    for (const [index, title] of headings.entries()) {
+      if (!title) continue;
+      const base = kpis.normHdr(title) || key(title);
+      const count = (occurrences.get(base) || 0) + 1;
+      occurrences.set(base, count);
+      const field = count === 1 ? base : base + '#' + count;
+      const words = title.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ');
+      const isText = idHeaders.includes(base) ||
+        /^(?:(?:employee|associate|agent|rep|team|person|user|store|site|location|job|postal|zip)(?:id|code|number)|(?:report|reporting|work)?date|week|weekof|weekending|weekstarting|reportingweek|periodstart|periodend|id|zip|zipcode|postalcode)$/.test(base);
+      layout.set(field, {
+        index, key: field, label: count === 1 ? title : title + ' (' + count + ')',
+        isText, percentHint: percentHeader.test(words)
+      });
+    }
+    return layout;
+  }
+
+  function parseSourceNumber(value) {
+    if (typeof value === 'number') return Number.isFinite(value) ? { value, percent: false } : null;
+    if (typeof value !== 'string') return null;
+    let cell = value.trim();
+    const negative = cell.startsWith('(') && cell.endsWith(')');
+    if (negative) cell = cell.slice(1, -1).trim();
+    const percent = cell.endsWith('%');
+    if (percent) cell = cell.slice(0, -1).trim();
+    cell = cell.replace(/^([+-]?)\$/u, '$1').trim();
+    if (!rawNumberPattern.test(cell)) return null;
+    const number = Number(cell.replace(/,/g, ''));
+    return Number.isFinite(number) ? { value: negative ? -Math.abs(number) : number, percent } : null;
+  }
+
+  function sourceColumnCatalog() {
+    const fields = new Map();
+    const pendingByLayout = new WeakMap();
+
+    function observe(layout, row) {
+      if (!pendingByLayout.has(layout)) {
+        const pending = [];
+        for (const descriptor of layout.values()) {
+          if (!fields.has(descriptor.key)) fields.set(descriptor.key, {
+            key: descriptor.key, label: descriptor.label, isText: false, percentHint: false, samples: 0
+          });
+          const profile = fields.get(descriptor.key);
+          profile.isText ||= descriptor.isText;
+          profile.percentHint ||= descriptor.percentHint;
+          pending.push({ profile, index: descriptor.index, samples: 0 });
+        }
+        pendingByLayout.set(layout, pending);
+      }
+
+      const pending = pendingByLayout.get(layout);
+      for (let i = pending.length - 1; i >= 0; i--) {
+        const sample = pending[i];
+        const { profile, index } = sample;
+        if (!profile.isText && sample.samples < rawSampleLimit) {
+          const value = row[index];
+          const cleaned = typeof value === 'string' ? value.trim() : value;
+          if (cleaned == null || cleaned === '' || (typeof cleaned === 'string' && unavailableCell.test(cleaned))) continue;
+          const parsed = parseSourceNumber(cleaned);
+          if (!parsed || (typeof cleaned === 'string' && /^[+-]?0\d+$/.test(cleaned))) profile.isText = true;
+          else {
+            profile.samples++;
+            sample.samples++;
+            profile.percentHint ||= parsed.percent;
+            if (sample.samples < rawSampleLimit) continue;
+          }
+        }
+        pending[i] = pending.at(-1);
+        pending.pop();
+      }
+    }
+
+    function list() {
+      return [...fields.values()].map(({ key, label, isText, samples, percentHint }) => ({
+        key, label, type: isText ? 'text' : percentHint ? 'percent' : samples ? 'number' : 'text'
+      })).sort((left, right) => left.label.localeCompare(right.label, undefined, { numeric: true }));
+    }
+
+    return { observe, list };
+  }
+
   function identifyDepartment(value) {
     const retail = /\bretail\b/i.test(text(value));
     const referral = /\breferral\b/i.test(text(value));
@@ -73,6 +162,7 @@
     const teamIndex = column(['sheet', 'team', 'coach']);
     const idIndex = column(idHeaders);
     if (nameIndex < 0 || dateIndex < 0 || teamIndex < 0) return () => null;
+    const layout = columnLayout(headings);
     const numeric = [...new Map(headings.map((title, index) => [title, index]))]
       .filter(([title]) => countHeader.test(title));
     return row => {
@@ -86,7 +176,7 @@
         const value = kpis.toNumRaw(row[index]);
         if (Number.isFinite(value)) values[title] = value;
       }
-      return { name, team, day, id: text(row[idIndex]), values, headings };
+      return { name, team, day, id: text(row[idIndex]), values, headings, layout, cells: row };
     };
   }
 
@@ -186,9 +276,10 @@
     const sourceHeadings = Object.create(null);
     const seenHeadings = new WeakSet();
     const ratioColumns = new Map();
+    const rawCatalog = sourceColumnCatalog();
 
     function accept(item) {
-      const { name, team, id, day, values, headings } = item;
+      const { name, team, id, day, values, headings, layout, cells } = item;
       if (!seenHeadings.has(headings)) {
         seenHeadings.add(headings);
         for (const title of headings) sourceHeadings[title] = null;
@@ -199,6 +290,7 @@
         if (!ratioColumns.has(columnKey)) ratioColumns.set(columnKey, { key: columnKey, label: title, columns: new Set() });
         ratioColumns.get(columnKey).columns.add(title);
       }
+      rawCatalog.observe(layout, cells);
       const group = identityGroup(name, team);
       const idKey = key(id);
       const records = idKey ? identified : anonymous;
@@ -206,7 +298,7 @@
       if (!records.has(recordKey)) records.set(recordKey, newPerson(name, id, team));
       const person = records.get(recordKey);
       recordAlias(person, name);
-      person.weekly.push({ day, team, name, id, values });
+      person.weekly.push({ day, team, name, id, values, layout, cells });
       if (idKey) {
         if (!byNameAndTeam.has(group)) byNameAndTeam.set(group, new Set());
         byNameAndTeam.get(group).add(person);
@@ -228,7 +320,7 @@
         }
         if (++merged % batchSize === 0) await yieldWork(signal);
       }
-      return { people, fieldMap: kpis.buildFieldMap([sourceHeadings]), ratioColumns };
+      return { people, fieldMap: kpis.buildFieldMap([sourceHeadings]), ratioColumns, rawFields: rawCatalog.list() };
     }
 
     return { accept, finish };
@@ -315,9 +407,12 @@
 
   function legacyWeekly(dock) {
     const kpis = root.CoachToolsKpis;
+    const readers = new Map();
     return kpis.canonicalizeStatRows(dock).map(row => {
-      const headings = Object.keys(row);
-      return createWeeklyReader(headings, row.Sheet)(headings.map(key => row[key]));
+      const headings = Object.keys(row).filter(heading => heading !== '_d');
+      const signature = JSON.stringify([row.Sheet, headings]);
+      if (!readers.has(signature)) readers.set(signature, createWeeklyReader(headings, row.Sheet));
+      return readers.get(signature)(headings.map(key => row[key]));
     }).filter(Boolean);
   }
 
@@ -333,11 +428,12 @@
     }));
   }
 
-  async function section(people, mode, fieldMap, ratioColumns, signal) {
+  async function section({ people, mode, fieldMap, ratioColumns, rawFields }, signal) {
     const kpis = root.CoachToolsKpis;
     people.sort((a, b) => a.name.localeCompare(b.name) || a.team.localeCompare(b.team) || a.id.localeCompare(b.id));
     const ratioFields = [...ratioColumns.values()].map(({ key, label }) => ({ key, label }))
       .sort((a, b) => a.label.localeCompare(b.label));
+    const fieldTypes = new Map(rawFields.map(field => [field.key, field.type]));
     let start = '';
     let end = '';
     let processed = 0;
@@ -401,7 +497,46 @@
       return totalDenominator > 0 ? totalNumerator / totalDenominator : NaN;
     }
 
-    return { metrics: kpis.KPI_DEFS[mode], people, rosterRows, start, end, values, ratioFields, ratio };
+    function raw(person, from, through, field, aggregation = 'auto') {
+      const type = fieldTypes.get(field);
+      if (!type) return undefined;
+      const latestOnly = type === 'text' || aggregation === 'latest';
+      const average = aggregation === 'average' || (aggregation === 'auto' && type === 'percent');
+      let latestDay = '';
+      let latest;
+      let total = 0;
+      let count = 0;
+      for (const row of person.weekly) {
+        if (!inRange(row.day, from, through) || (latestOnly && row.day < latestDay)) continue;
+        const index = row.layout?.get(field)?.index;
+        if (index === undefined) continue;
+        const cell = row.cells[index];
+        let value;
+        if (type === 'text') {
+          if (cell == null) continue;
+          value = Object.prototype.toString.call(cell) === '[object Date]' ? kpis.ymd(cell) : text(cell);
+          if (!value) continue;
+        } else {
+          const parsed = parseSourceNumber(cell);
+          if (!parsed || (parsed.percent && type !== 'percent')) continue;
+          value = type === 'percent' && (parsed.percent || Math.abs(parsed.value) > 1)
+            ? parsed.value / 100
+            : parsed.value;
+        }
+        if (latestOnly) {
+          latest = value;
+          latestDay = row.day;
+        } else {
+          total += value;
+          count++;
+        }
+      }
+      if (latestOnly) return latest;
+      if (!count || !Number.isFinite(total)) return undefined;
+      return average ? total / count : total;
+    }
+
+    return { metrics: kpis.KPI_DEFS[mode], people, rosterRows, start, end, values, ratioFields, ratio, rawFields, raw };
   }
 
   async function loadMany(requested, { signal, onProgress: report = () => {} } = {}) {
@@ -448,7 +583,7 @@
     await yieldWork(signal);
     const views = {};
     for (const dock of docks) {
-      views[dock.mode] = await section(dock.quality.people(), dock.mode, dock.fieldMap, dock.ratioColumns, signal);
+      views[dock.mode] = await section({ ...dock, people: dock.quality.people() }, signal);
     }
     signal?.throwIfAborted();
     if ((adapter.getScopeKey?.() || 'all') !== scope) throw new DOMException('KPI data scope changed.', 'AbortError');

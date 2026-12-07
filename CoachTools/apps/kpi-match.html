@@ -111,7 +111,7 @@
       <div class="column-workspace">
         <div class="stack">
           <ol id="output-columns" class="output-columns" aria-label="Included KPI columns"></ol>
-          <p class="hint" id="columns-empty" hidden>Add a KPI column to include it in the results.</p>
+          <p class="hint" id="columns-empty" hidden>Add a column to include it in the results.</p>
         </div>
         <form id="column-editor" class="stack" aria-labelledby="column-editor-title">
           <h3 id="column-editor-title">Add a column</h3>
@@ -124,8 +124,15 @@
                 <option value="both">Both (use roster department)</option>
               </select>
             </label>
-            <label>KPI<select id="column-kpi"></select></label>
+            <label>Column value<select id="column-kpi"></select></label>
             <p class="hint column-source-help" id="column-source-help" hidden></p>
+            <div class="column-editor-fields column-source-help" id="column-raw-fields" hidden>
+              <label>Report column<select id="column-field"></select></label>
+              <label>Aggregate over KPI dates
+                <select id="column-aggregation" aria-describedby="column-aggregation-help"></select>
+              </label>
+              <p class="hint column-source-help" id="column-aggregation-help"></p>
+            </div>
             <div class="column-editor-fields ratio-fields" id="column-ratio-fields" hidden>
               <label>Numerator<select id="column-numerator"></select></label>
               <label>Denominator<select id="column-denominator"></select></label>
@@ -175,7 +182,7 @@
           <tbody id="result-body"></tbody>
         </table>
       </div>
-      <p class="hint result-note">A dash in a KPI column means the value is unavailable for the selected dates or the representative is outside the column’s roster filter.</p>
+      <p class="hint result-note">A dash in an output column means the value is unavailable for the selected source or dates, or the representative is outside the column's roster filter.</p>
       <div class="pagination" id="pagination" hidden>
         <button id="previous" type="button" class="secondary compact">Previous</button>
         <span id="page-status" class="hint" role="status"></span>

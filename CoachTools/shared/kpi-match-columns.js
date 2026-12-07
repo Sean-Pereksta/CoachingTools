@@ -10,6 +10,8 @@
     both: 'Reps on both rosters'
   };
   const ratioKey = 'ratio';
+  const rawKey = 'raw';
+  const aggregationLabels = { auto: 'Automatic', sum: 'Sum', average: 'Average', latest: 'Latest' };
 
   function departmentsFor(source) {
     return departments.includes(source) ? [source] : departments;
@@ -25,6 +27,8 @@
     const controls = {
       source: el('column-source'),
       metric: el('column-kpi'),
+      field: el('column-field'),
+      aggregation: el('column-aggregation'),
       numerator: el('column-numerator'),
       denominator: el('column-denominator'),
       eligibility: el('column-eligibility'),
@@ -48,7 +52,7 @@
 
     function catalog(source, property) {
       if (property === 'metrics') return views[source]?.metrics || defaults[source] || [];
-      return views[source]?.ratioFields || [];
+      return views[source]?.[property] || [];
     }
 
     function sharedOptions(source, property) {
@@ -59,7 +63,28 @@
       return primary.filter(item => otherKeys.has(item.key));
     }
 
+    function rawOptions(source) {
+      const fields = new Map();
+      for (const department of departmentsFor(source)) {
+        for (const field of catalog(department, 'rawFields')) {
+          const existing = fields.get(field.key);
+          if (!existing) fields.set(field.key, field);
+          else if (existing.type !== field.type) fields.set(field.key, { ...existing, type: 'text', mixed: true });
+        }
+      }
+      return Array.from(fields.values()).sort((left, right) => left.label.localeCompare(right.label));
+    }
+
+    function rawFieldForDraft(source, field) {
+      const current = rawOptions(source).find(item => item.key === field);
+      if (current) return current;
+      const original = saved.find(column => column.key === editKey && column.source === source &&
+        column.metricKey === rawKey && column.field === field);
+      return original && { key: field, label: original.fieldLabel, type: original.format };
+    }
+
     function metricName(column) {
+      if (column.metricKey === rawKey) return column.fieldLabel || column.field;
       if (column.metricKey !== ratioKey) {
         return sharedOptions(column.source, 'metrics').find(item => item.key === column.metricKey)?.label || column.metricKey;
       }
@@ -75,7 +100,8 @@
     function columns() {
       return saved.map(({ key, source, eligibility, metricKey, numerator, denominator, ...labels }) => ({
         key, label: displayLabel({ source, metricKey, numerator, denominator, ...labels }),
-        source, eligibility, metricKey, numerator, denominator
+        source, eligibility, metricKey, numerator, denominator,
+        ...(metricKey === rawKey ? { field: labels.field, format: labels.format, aggregation: labels.aggregation } : {})
       }));
     }
 
@@ -87,7 +113,7 @@
           for (const department of departmentsFor(eligibility)) needed.add(department);
         }
       }
-      if (controls.metric.value === ratioKey) {
+      if (controls.metric.value === ratioKey || controls.metric.value === rawKey) {
         for (const department of departmentsFor(controls.source.value)) needed.add(department);
       }
       return departments.filter(department => needed.has(department));
@@ -117,22 +143,54 @@
         source: controls.source.value,
         eligibility: controls.eligibility.value,
         metricKey: controls.metric.value,
+        field: controls.field.value,
+        aggregation: controls.aggregation.value,
         numerator: controls.numerator.value,
         denominator: controls.denominator.value,
         namedHeader: controls.label.value.trim()
       };
     }
 
+    function refreshAggregation(preferred) {
+      const field = rawFieldForDraft(controls.source.value, controls.field.value);
+      const choices = [{ key: 'auto', label: 'Automatic' }];
+      if (field?.type === 'number' || field?.type === 'percent') {
+        choices.push({ key: 'sum', label: 'Sum' }, { key: 'average', label: 'Average' });
+      }
+      choices.push({ key: 'latest', label: 'Latest' });
+      fill(controls.aggregation, choices, preferred);
+      const hint = el('column-aggregation-help');
+      hint.textContent = field?.mixed ? 'Automatic uses the field type in each report.'
+        : field?.type === 'number' ? 'Automatic totals this column.'
+        : field?.type === 'percent' ? 'Automatic averages this column.'
+        : field ? 'Automatic uses the most recent value.'
+        : 'Automatic totals numbers, averages percentages, and uses the most recent text.';
+    }
+
     function refreshForm(preferred = {}) {
       const source = controls.source.value;
       const metrics = sharedOptions(source, 'metrics').map(metric => metric.key === 'consumerRate'
         ? { ...metric, label: 'Cash Appointment Rate (Consumer)' } : metric);
+      metrics.unshift({ key: rawKey, label: 'Source column' });
       metrics.push({ key: ratioKey, label: 'Custom ratio' });
       fill(controls.metric, metrics, preferred.metricKey);
       const help = el('column-source-help');
       help.textContent = source === 'separate' ? 'Adds a Retail column and a Referral column.'
         : source === 'both' ? 'Uses the KPI source from the most recent roster assignment for each rep.' : '';
       help.hidden = !help.textContent;
+
+      const raw = controls.metric.value === rawKey;
+      el('column-raw-fields').hidden = !raw;
+      if (raw) {
+        const options = [{ key: '', label: 'Choose a source column' }, ...rawOptions(source)];
+        const selected = preferred.field ?? controls.field.value;
+        if (selected && !options.some(item => item.key === selected)) {
+          const fallback = rawFieldForDraft(source, selected);
+          if (fallback) options.push(fallback);
+        }
+        fill(controls.field, options, selected);
+        refreshAggregation(preferred.aggregation);
+      }
 
       const fields = sharedOptions(source, 'ratioFields');
       const fieldOptions = [{ key: '', label: 'Choose a field' }, ...fields];
@@ -147,12 +205,18 @@
     }
 
     function checkDraft() {
-      const { source, metricKey, numerator, denominator } = currentDraft();
+      const { source, metricKey, field, numerator, denominator } = currentDraft();
       const ratio = metricKey === ratioKey;
-      const valid = Boolean(metricKey) && (!ratio || Boolean(numerator && denominator && numerator !== denominator));
+      const raw = metricKey === rawKey;
+      const valid = Boolean(metricKey) && (!raw || Boolean(field && rawFieldForDraft(source, field))) &&
+        (!ratio || Boolean(numerator && denominator && numerator !== denominator));
       el('column-save').disabled = !valid;
       const status = el('column-status');
-      if (ratio && !sharedOptions(source, 'ratioFields').length) {
+      if (raw && !field && !rawOptions(source).length) {
+        status.textContent = departmentsFor(source).every(department => Boolean(views[department]))
+          ? 'No source columns are available for this selection.'
+          : 'Waiting for columns from the selected sources.';
+      } else if (ratio && !sharedOptions(source, 'ratioFields').length) {
         status.textContent = departmentsFor(source).every(department => Boolean(views[department]))
           ? 'No count fields are available for this source selection.'
           : 'Waiting for count fields from the selected sources.';
@@ -182,6 +246,7 @@
         row.dataset.editing = String(column.key === editKey);
         const content = create('div');
         const description = [sourceLabels[column.source], eligibilityLabels[column.eligibility]];
+        if (column.metricKey === rawKey) description.push(aggregationLabels[column.aggregation]);
         if (column.namedHeader) description.unshift(metricName(column));
         const details = create('span', description.join(' · '));
         details.className = 'detail';
@@ -226,10 +291,13 @@
     }
 
     function makeColumn(draft, source, columnKey) {
-      const { metricKey, eligibility, numerator, denominator, namedHeader } = draft;
+      const { metricKey, eligibility, field, aggregation, numerator, denominator, namedHeader } = draft;
       const header = draft.source === 'separate' && namedHeader ? namedHeader + ' (' + sourceLabels[source] + ')' : namedHeader;
       const column = { key: columnKey, source, eligibility, namedHeader: header, metricKey };
-      if (metricKey === ratioKey) {
+      if (metricKey === rawKey) {
+        const selected = rawFieldForDraft(source, field) || rawFieldForDraft(draft.source, field);
+        Object.assign(column, { field, fieldLabel: selected.label, format: selected.type, aggregation });
+      } else if (metricKey === ratioKey) {
         const fields = new Map(sharedOptions(source, 'ratioFields').map(item => [item.key, item.label]));
         Object.assign(column, { numerator, denominator, numeratorLabel: fields.get(numerator), denominatorLabel: fields.get(denominator) });
       }
@@ -288,6 +356,7 @@
 
     controls.source.addEventListener('change', () => { refreshForm(); notify(); });
     controls.metric.addEventListener('change', () => { refreshForm(); notify(); });
+    controls.field.addEventListener('change', () => { refreshAggregation(); checkDraft(); });
     controls.numerator.addEventListener('change', checkDraft);
     controls.denominator.addEventListener('change', checkDraft);
     el('column-editor').addEventListener('submit', saveDraft);
