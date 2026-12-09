@@ -64,6 +64,31 @@ window.COACHTOOLS_MANIFEST = {
       "enabled": true
     },
     {
+      "id": "retail-back-office-allstar",
+      "name": "Retail Back Office Allstar Report",
+      "description": "Build and run reusable team rosters, scorecards, and All Star rankings.",
+      "file": "apps/retail-back-office-allstar.html",
+      "icon": "icons/horizon/retail-back-office-allstar.png",
+      "initials": "RB",
+      "category": "All Star Tools",
+      "keywords": [
+        "retail",
+        "back office",
+        "all star",
+        "roster",
+        "scorecard",
+        "rankings",
+        "winners"
+      ],
+      "data": [],
+      "favorite": false,
+      "featured": false,
+      "preload": false,
+      "order": 16,
+      "version": "1.0",
+      "enabled": true
+    },
+    {
       "id": "weekly-data",
       "name": "Data Manager",
       "description": "Import current and historical CoachTools data, review status, correct coach names, and manage weekly scope.",

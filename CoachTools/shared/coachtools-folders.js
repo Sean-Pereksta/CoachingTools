@@ -1,7 +1,7 @@
 (function(root){
 'use strict';
 const F=[
-{id:'all-star-tools',name:'All Star Tools',icon:'icons/horizon/all-star-tools.png',members:['allstar','verification-all-star'],description:'All-Star Report and Verification All Star'},
+{id:'all-star-tools',name:'All Star Tools',icon:'icons/horizon/all-star-tools.png',members:['allstar','verification-all-star','retail-back-office-allstar'],description:'All-Star Report, Verification All Star, and Retail Back Office Allstar Report'},
 {id:'coach-analytics-tools',name:'Coach Analytics Tools',icon:'icons/horizon/coach-analytics-tools.png',members:['coaching-gaps','kpi-impact','qa-scores'],description:'Coaching Gaps, KPI Impact, and QA Scores'},
 {id:'general-apps',name:'General Apps',icon:'icons/horizon/general-apps.png',members:['coach-timeline','audit-checklist'],description:'Coach Timeline and Audit / Checklist'},
 {id:'data-building',name:'Data Building',icon:'icons/horizon/data-building.png',members:['weekly-data-builder','qa-eval-builder'],description:'Weekly Data Builder and 90 Day Eval Builder'},
