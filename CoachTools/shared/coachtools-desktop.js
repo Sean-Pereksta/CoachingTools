@@ -1827,6 +1827,10 @@
     root.addEventListener('message', event => {
       const type = event.data && event.data.type;
       const windowState = Array.from(openWindows.values()).find(item => item.iframe && item.iframe.contentWindow === event.source) || null;
+      if (type === 'coachtools:open-excel-forge' && windowState?.app.id === 'weekly-data') {
+        openApp(apps.find(app => app.id === 'excel-forge'));
+        return;
+      }
       if (type === 'coachtools:app-ready' && windowState) {
         windowState.loading.hidden = true;
         windowState.unavailable.hidden = true;

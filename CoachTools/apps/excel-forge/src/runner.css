@@ -1,0 +1,41 @@
+.run-stage { max-width: 920px; margin: 0 auto; padding: 30px clamp(12px, 4vw, 48px) 60px; }
+.forge-run-header, .forge-run-status { display: flex; gap: 18px; align-items: center; justify-content: space-between; }
+.forge-run-header { margin-bottom: 20px; }
+.forge-run-header h1 { margin: 3px 0 0; font-size: clamp(25px, 4vw, 36px); line-height: 1.15; }
+.forge-run-kicker { font-size: .75rem; font-weight: 800; color: var(--accent, #178776); }
+.forge-run-status { align-items: flex-end; font-size: .88rem; flex-wrap: wrap; }
+.run-progress { display: block; width: 100%; height: 9px; appearance: none; margin: 11px 0 18px; border: 0; border-radius: 6px; overflow: hidden; accent-color: #18917d; background: var(--border, #dce7e7); }
+.run-progress::-webkit-progress-bar { background: var(--border, #dce7e7); }
+.run-progress::-webkit-progress-value { background: linear-gradient(90deg, #187b77, #3fbb8e); transition: width 180ms ease; }
+.run-progress::-moz-progress-bar { background: #229c86; }
+.run-panel, .run-log { border: 1px solid var(--border, #cbd9db); border-radius: 13px; padding: 22px; background: var(--panel, #fff); }
+.run-panel h2 { margin: 0 0 6px; font-size: 1.28rem; }
+.run-panel h3 { margin: 16px 0 6px; }
+.run-log { margin-top: 13px; padding: 12px 18px; }
+.run-log summary { cursor: pointer; font-weight: 700; }
+.forge-run-description { white-space: pre-wrap; margin: 6px 0 14px; }
+.forge-run-form { display: grid; gap: 11px; }
+.forge-run-field, .forge-run-file, .forge-run-choices { display: grid; gap: 6px; max-width: 570px; }
+.forge-run-field-label, .forge-run-file > span { font-weight: 700; font-size: .9rem; }
+.forge-run-field input, .forge-run-field select, .forge-run-field textarea { padding: .68rem; border: 1px solid var(--border, #b9cbce); background: var(--surface, #fff); border-radius: 7px; color: inherit; font: inherit; }
+.forge-run-choice { display: flex; align-items: center; gap: 7px; }
+.forge-run-file { padding: 16px; border: 1px dashed var(--border, #9fbcbc); border-radius: 8px; }
+.forge-run-file input { max-width: 100%; }
+.forge-run-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.forge-run-error { color: var(--danger, #b42332); margin: 0; white-space: pre-wrap; }
+.forge-run-error:empty { display: none; }
+.forge-run-instruction-image { max-width: min(100%, 440px); max-height: 300px; object-fit: contain; margin: 5px 0 15px; border-radius: 9px; }
+.forge-run-table { max-height: 450px; overflow: auto; border: 1px solid var(--border, #cbd9db); border-radius: 7px; margin: 12px 0; }
+.forge-run-table table { border-collapse: collapse; width: 100%; font-size: .84rem; }
+.forge-run-table th, .forge-run-table td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--border, #cbd9db); min-width: 105px; white-space: nowrap; }
+.forge-run-table th { position: sticky; top: 0; background: var(--surface, #eef6f5); }
+.forge-run-sample { padding: 0 10px; }
+.forge-run-review { margin: 0 0 14px; }
+.forge-run-pagination { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: .84rem; }
+.forge-run-review .forge-run-table td { max-width: 325px; white-space: normal; overflow-wrap: anywhere; }
+.forge-run-outputs { display: grid; gap: 7px; padding: 0; list-style: none; }
+.forge-run-outputs > li { display: flex; justify-content: space-between; align-items: center; gap: 11px; border: 1px solid var(--border, #cbd9db); border-radius: 8px; padding: 9px 13px; overflow-wrap: anywhere; }
+.forge-run-outputs small { display: block; padding-top: 3px; }
+.forge-run-log-list { font-size: .82rem; max-height: 290px; overflow: auto; padding-left: 22px; display: grid; gap: 5px; }
+.forge-run-log-warning { color: var(--warning, #986017); }
+.forge-run-log-error { color: var(--danger, #b42332); }

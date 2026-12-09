@@ -114,6 +114,31 @@ window.COACHTOOLS_MANIFEST = {
       "enabled": true
     },
     {
+      "id": "excel-forge",
+      "name": "Excel Forge",
+      "description": "Build reusable Excel reports from uploaded workbooks and saved CoachTools data.",
+      "file": "apps/excel-forge.html",
+      "icon": "icons/horizon/excel-forge.svg",
+      "initials": "EF",
+      "category": "Data",
+      "keywords": [
+        "excel",
+        "workbook",
+        "flow",
+        "report",
+        "saved data",
+        "lookup",
+        "spill"
+      ],
+      "data": [],
+      "favorite": false,
+      "featured": false,
+      "preload": false,
+      "order": 21,
+      "version": "1.2.0",
+      "enabled": true
+    },
+    {
       "id": "people-profiles",
       "name": "People Profiles",
       "description": "Find a coach or representative and review department-relative performance, rankings, coaching, checklist, QA, and timeline details.",
