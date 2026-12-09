@@ -2,6 +2,7 @@
   'use strict';
 
   const VERSION = '2.4.0';
+  const deferLegacyMigration = root.document?.currentScript?.hasAttribute?.('data-defer-legacy-migration') === true;
   const EVENT_NAME = 'coachtools:data-updated';
   const SCOPE_EVENT_NAME = 'coachtools:scope-updated';
   const CHANNEL_NAME = 'coachtools-data-v2';
@@ -428,7 +429,8 @@
       supersededBy: record.supersededBy || '',
       chunked: Boolean(record.chunked),
       chunkCount: Number(record.chunkCount) || 0,
-      storageFormat: record.storageFormat || (record.chunked ? 'rows-v1' : 'record-v1')
+      storageFormat: record.storageFormat || (record.chunked ? 'rows-v1' : 'record-v1'),
+      workbookSheets: Array.isArray(record.workbookSheets) ? clone(record.workbookSheets) : null
     };
   }
   function compareCurrent(candidate, current) {
@@ -497,6 +499,10 @@
       const request = stopped ? null : source.openCursor(options && options.range || null, options && options.direction || 'next');
       if (request) {
         request.onsuccess = () => {
+          if (options?.signal?.aborted) {
+            transaction.abort();
+            return;
+          }
           const cursor = request.result;
           if (!cursor || stopped) return;
           if (!predicate || predicate(cursor.value)) values.push(cursor.value);
@@ -646,6 +652,7 @@
         chunked: storedData.chunked,
         chunkCount: storedData.chunks.length,
         storageFormat: storedData.chunked ? 'rows-v1' : 'record-v1',
+        workbookSheets: describeWorkbook(data, datasetType),
         dataShape: storedData.dataShape,
         data: storedData.data
       };
@@ -789,9 +796,11 @@
       await refreshPointers();
       persistMetadataSnapshot();
       notifyDataUpdated('all', { reason: 'indexeddb-ready' });
-      const migrate = () => migrateLegacyDocks().catch(error => console.warn('[CoachToolsData] Background legacy migration failed.', error));
-      if (typeof root.requestIdleCallback === 'function') root.requestIdleCallback(migrate, { timeout: 1800 });
-      else root.setTimeout(migrate, 0);
+      if (!deferLegacyMigration) {
+        const migrate = () => migrateLegacyDocks().catch(error => console.warn('[CoachToolsData] Background legacy migration failed.', error));
+        if (typeof root.requestIdleCallback === 'function') root.requestIdleCallback(migrate, { timeout: 1800 });
+        else root.setTimeout(migrate, 0);
+      }
       return true;
     } catch (error) {
       databaseUnavailable = true;
@@ -1212,6 +1221,163 @@
     }
     return best && best.score ? best : { score: 0, headerRow: rowStart - 1, header: [], coachColumns: [], personColumns: [] };
   }
+  function describeStoredSheet(sheetName, rows, datasetType) {
+    const preview = rows.slice(0, 60);
+    const detected = streamHeaderContext(preview, 0, datasetType);
+    let headerRow = detected.headerRow;
+    if (headerRow < 0) {
+      headerRow = preview.findIndex(row => Array.isArray(row) &&
+        row.filter(value => typeof value === 'string' && value.trim()).length >= 2);
+    }
+    if (headerRow < 0) {
+      headerRow = preview.findIndex(row => Array.isArray(row) && row.some(value => String(value ?? '').trim()));
+    }
+    const header = Array.isArray(preview[headerRow]) ? preview[headerRow].map(value => String(value ?? '').trim()) : [];
+    const columnCount = preview.reduce((width, row) => Math.max(width, Array.isArray(row) ? row.length : 0), header.length);
+    return { sheetName, headerRow, header, columnCount };
+  }
+
+  function describeWorkbook(data, datasetType) {
+    let firstChunk = 0;
+    return Object.entries(data?.workbook?.data || {}).map(([sheetName, sheet]) => {
+      const rows = Array.isArray(sheet?.aoa) ? sheet.aoa : [];
+      const chunkCount = Math.ceil(rows.length / CHUNK_ROWS);
+      const result = { ...describeStoredSheet(sheetName, rows, datasetType), rowCount: rows.length, firstChunk, chunkCount };
+      firstChunk += chunkCount;
+      return result;
+    });
+  }
+
+  async function getSavedWorkbookSources({ signal } = {}) {
+    await readyPromise;
+    signal?.throwIfAborted();
+    const sources = new Map();
+    if (!databaseUnavailable) {
+      const db = await openDatabase();
+      try {
+        // Archive IDs and import audit records are metadata. In particular,
+        // don't open a value cursor against the workbook record store here.
+        const tx = db.transaction([DATASET_STORE, CURRENT_STORE, IMPORT_STORE], 'readonly');
+        const keysRequest = tx.objectStore(DATASET_STORE).getAllKeys();
+        const pointersRequest = tx.objectStore(CURRENT_STORE).getAll();
+        const imports = readCursor(tx, tx.objectStore(IMPORT_STORE).index('importedAt'), {
+          direction: 'prev',
+          signal,
+          predicate: record => Boolean(record.datasetId && record.version)
+        });
+        const [keys, pointers, audit] = await Promise.all([idbRequest(keysRequest), idbRequest(pointersRequest), imports]);
+        const historicalIds = new Set(keys);
+        for (const pointer of pointers) {
+          sources.set(pointer.datasetType, { ...compactMetadata(pointer), id: pointer.datasetType, current: true });
+          historicalIds.delete(pointer.datasetId);
+        }
+        for (const record of audit) {
+          if (!historicalIds.delete(record.datasetId)) continue;
+          sources.set(record.datasetId, { ...compactMetadata(record), id: record.datasetId, current: false });
+        }
+      } catch (error) {
+        signal?.throwIfAborted();
+        throw error;
+      } finally { db.close(); }
+    }
+    if (databaseUnavailable || deferLegacyMigration) {
+      // Check keys only for deferred docks. They can be migrated or decoded
+      // when the user explicitly opens headers or runs the saved data action.
+      try {
+        const storage = root.localStorage;
+        const keys = new Set(Array.from({ length: storage.length }, (_, index) => storage.key(index)));
+        for (const [legacy, datasetType] of Object.entries(LEGACY_TO_DATASET)) {
+          if (!sources.has(datasetType) && keys.has(DOCK_KEYS[legacy])) {
+            sources.set(datasetType, { id: datasetType, datasetType, datasetId: '', current: true, workbookSheets: null });
+          }
+        }
+      } catch (_) {}
+    }
+    signal?.throwIfAborted();
+    return [...sources.values()];
+  }
+
+  async function readStoredSheetManifest(db, datasetId) {
+    const store = db.transaction(DATASET_CHUNK_STORE).objectStore(DATASET_CHUNK_STORE);
+    const [preferred, alternate] = await Promise.all([
+      idbRequest(store.get(scopeIndexKey(datasetId))),
+      idbRequest(store.get(`scope-index-v1:${root.CoachToolsIdentity?.normalizeName ? 'basic' : 'identity'}:${datasetId}`))
+    ]);
+    return preferred || alternate;
+  }
+
+  function readStoredChunk(db, datasetId, index) {
+    const id = `${datasetId}:${String(index).padStart(6, '0')}`;
+    return idbRequest(db.transaction(DATASET_CHUNK_STORE).objectStore(DATASET_CHUNK_STORE).get(id));
+  }
+
+  async function getSavedWorkbookSheets(type, datasetId, { signal } = {}) {
+    await readyPromise;
+    signal?.throwIfAborted();
+    const datasetType = canonicalType(type);
+    if (!datasetType) return null;
+    if (databaseUnavailable) return datasetId ? null : describeWorkbook(await getCurrent(datasetType), datasetType);
+
+    let pointer = datasetId ? null : currentPointers.get(datasetType) || await getCurrent(datasetType, { metadataOnly: true });
+    if (!datasetId && !pointer && deferLegacyMigration) {
+      // A suite window may have migrated the dock during the explicit request.
+      await refreshPointers();
+      pointer = currentPointers.get(datasetType);
+    }
+    signal?.throwIfAborted();
+    const id = datasetId || pointer?.datasetId;
+    if (!id) return null;
+    if (Array.isArray(pointer?.workbookSheets)) return clone(pointer.workbookSheets);
+    const db = await openDatabase();
+    try {
+      // Older imports already saved their detected headers in the scope index.
+      // Read that manifest directly without starting a full scope index build.
+      const manifest = await readStoredSheetManifest(db, id);
+      signal?.throwIfAborted();
+      if (manifest?.descriptors?.length && manifest.descriptors.every(item => item.header?.headerRow >= 0)) {
+        return manifest.descriptors.map((item, index) => ({
+          sheetName: item.sheetName,
+          headerRow: item.header.headerRow,
+          header: item.header.header.map(value => String(value ?? '').trim()),
+          columnCount: item.header.header.length,
+          rowCount: null,
+          firstChunk: item.firstChunk,
+          chunkCount: manifest.descriptors[index + 1] ? manifest.descriptors[index + 1].firstChunk - item.firstChunk : null
+        }));
+      }
+      const record = await idbRequest(db.transaction(DATASET_STORE).objectStore(DATASET_STORE).get(id));
+      signal?.throwIfAborted();
+      if (!record || record.datasetType !== datasetType) return null;
+      if (Array.isArray(record.workbookSheets)) return clone(record.workbookSheets);
+      if (!record.chunked) return describeWorkbook(record.data, datasetType);
+
+      // Older chunked books with no manifest can still find each sheet's first
+      // chunk with a bounded search. Never assemble the workbook to get a header.
+      const names = Object.keys(record.dataShape?.workbook?.data || {});
+      const sheetOrder = new Map(names.map((name, index) => [name, index]));
+      const starts = [];
+      for (const [index, name] of names.entries()) {
+        let low = 0;
+        let high = record.chunkCount;
+        while (low < high) {
+          const middle = Math.floor((low + high) / 2);
+          const chunk = await readStoredChunk(db, id, middle);
+          signal?.throwIfAborted();
+          if (!chunk) throw new Error(`Saved workbook is missing chunk ${middle + 1}.`);
+          if (sheetOrder.get(chunk.sheetName) < index) low = middle + 1;
+          else high = middle;
+        }
+        const first = low < record.chunkCount ? await readStoredChunk(db, id, low) : null;
+        signal?.throwIfAborted();
+        const rows = first?.sheetName === name ? first.rows : [];
+        starts.push({ ...describeStoredSheet(name, rows, datasetType), firstChunk: low, rowCount: null });
+      }
+      return starts.map((sheet, index) => ({
+        ...sheet,
+        chunkCount: (starts[index + 1]?.firstChunk ?? record.chunkCount) - sheet.firstChunk
+      }));
+    } finally { db.close(); }
+  }
   function rowMatchesScope(row, header, sheetName, context) {
     if (!context || !context.active) return true;
     if (!Array.isArray(row)) return false;
@@ -1259,17 +1425,24 @@
   }
   function filterStreamChunk(chunk, context, sheetContexts, options) {
     const rows = Array.isArray(chunk && chunk.rows) ? chunk.rows : [];
+    const rowStart = Number(chunk.rowStart) || 0;
+    const skip = Math.min(rows.length, Math.max(0, (Number(options?.startRow) || 0) - rowStart));
+    const end = Math.max(skip, Math.min(rows.length, (options?.endRow ?? Infinity) - rowStart));
+    const scannedRowCount = end - skip;
     let header = sheetContexts.get(chunk.sheetName);
     if (!header || Number(chunk.rowStart) === 0) {
       header = streamHeaderContext(rows, Number(chunk.rowStart) || 0, context.datasetType);
       sheetContexts.set(chunk.sheetName, header);
     }
-    if (!context.active) return { ...chunk, rows, header: header.header, headerRow: header.headerRow, sourceRowCount: rows.length, matchedRowCount: rows.length };
+    if (!context.active) return {
+      ...chunk, rows: skip || end < rows.length ? rows.slice(skip, end) : rows, header: header.header, headerRow: header.headerRow,
+      sourceRowCount: scannedRowCount, matchedRowCount: scannedRowCount, scannedRowCount
+    };
     const selected = [];
     let sourceRowCount = 0, matchedRowCount = 0;
-    for (let offset = 0; offset < rows.length; offset += 1) {
+    for (let offset = skip; offset < end; offset += 1) {
       const row = rows[offset];
-      const absoluteRow = (Number(chunk.rowStart) || 0) + offset;
+      const absoluteRow = rowStart + offset;
       if (absoluteRow <= header.headerRow) {
         if (absoluteRow === header.headerRow && (!options || options.includeHeaders !== false)) selected.push(row);
         continue;
@@ -1279,7 +1452,7 @@
       const customMatch = !context.rowFilter || context.rowFilter(row, { datasetType: context.datasetType, sheetName: chunk.sheetName, header: header.header, headerRow: header.headerRow, absoluteRow });
       if (rowMatchesScope(row, header, chunk.sheetName, context) && customMatch) { selected.push(row); matchedRowCount += 1; }
     }
-    return { ...chunk, rows: selected, header: header.header, headerRow: header.headerRow, sourceRowCount, matchedRowCount };
+    return { ...chunk, rows: selected, header: header.header, headerRow: header.headerRow, sourceRowCount, matchedRowCount, scannedRowCount };
   }
   async function* streamRows(type, options) {
     await readyPromise;
@@ -1304,11 +1477,18 @@
         const pointer = options && options.datasetId
           ? { datasetId: options.datasetId }
           : currentPointers.get(datasetType);
-        if (!pointer || !pointer.datasetId) return;
+        if (!pointer || !pointer.datasetId) {
+          if (options?.requireDataset) throw new Error('The selected CoachTools saved file is unavailable.');
+          return;
+        }
         db = await openDatabase();
         record = await idbRequest(db.transaction(DATASET_STORE, 'readonly').objectStore(DATASET_STORE).get(pointer.datasetId));
       }
-      if (!record) return;
+      if (!record) {
+        if (options?.requireDataset) throw new Error('The selected CoachTools saved file changed. Run the flow again or choose another file.');
+        return;
+      }
+      if (record.datasetType !== datasetType) throw new Error('Saved workbook does not belong to the selected CoachTools source.');
       const context = await streamFilterContext(datasetType, options || {});
       context.constraints = await Promise.all((options && options.scopeConstraints || []).map(scope => resolveReadScope(scope,datasetType)));
       const sheetContexts = new Map();
@@ -1328,12 +1508,40 @@
             }
           }
         }
-        for (let index = 0; index < Number(record.chunkCount || 0); index += 1) {
+        let first = 0;
+        let last = Number(record.chunkCount || 0);
+        if (options?.sheetName) {
+          const sheets = record.workbookSheets || (await readStoredSheetManifest(db, record.id))?.descriptors;
+          const position = sheets?.findIndex(item => item.sheetName === options.sheetName) ?? -1;
+          if (position >= 0) {
+            const selected = sheets[position];
+            first = selected.firstChunk;
+            last = selected.chunkCount == null ? sheets[position + 1]?.firstChunk ?? last : first + selected.chunkCount;
+            if (options.endRow != null) {
+              last = Math.min(last, first + Math.ceil(options.endRow / CHUNK_ROWS));
+              const from = first + Math.floor((options.startRow || 0) / CHUNK_ROWS);
+              if (from > first && from < last) {
+                // Establish the scope columns from the opening chunk, then
+                // jump directly to the chunk containing the selected row.
+                if (context.active) {
+                  const header = await readStoredChunk(db, record.id, first);
+                  if (!header) throw new Error(`Dataset ${datasetType} is incomplete (missing chunk ${first + 1}).`);
+                  sheetContexts.set(selected.sheetName, streamHeaderContext(header.rows, 0, datasetType));
+                }
+                first = from;
+              } else if (from >= last) {
+                return;
+              }
+            }
+          }
+        }
+        for (let index = first; index < last; index += 1) {
           if (needed && !needed.has(index)) continue;
           throwIfAborted();
-          const chunkId = `${record.id}:${String(index).padStart(6, '0')}`;
-          const chunk = await idbRequest(db.transaction(DATASET_CHUNK_STORE, 'readonly').objectStore(DATASET_CHUNK_STORE).get(chunkId));
+          const chunk = await readStoredChunk(db, record.id, index);
           if (!chunk) throw new Error(`Dataset ${datasetType} is incomplete (missing chunk ${index + 1} of ${record.chunkCount}).`);
+          if (options?.sheetName && chunk.sheetName !== options.sheetName) continue;
+          if (options?.endRow != null && chunk.rowStart >= options.endRow) continue;
           const filtered = emitChunk(chunk);
           if (filtered.rows.length || options && options.includeEmpty) yield filtered;
         }
@@ -1342,8 +1550,10 @@
         const order = record.data && record.data.workbook && record.data.workbook.sheets || Object.keys(sheets);
         let index = 0;
         for (const sheetName of order) {
+          if (options?.sheetName && sheetName !== options.sheetName) continue;
           const rows = Array.isArray(sheets[sheetName] && sheets[sheetName].aoa) ? sheets[sheetName].aoa : [];
-          for (let rowStart = 0; rowStart < rows.length; rowStart += CHUNK_ROWS) {
+          const last = Math.min(rows.length, options?.endRow ?? Infinity);
+          for (let rowStart = 0; rowStart < last; rowStart += CHUNK_ROWS) {
             throwIfAborted();
             const filtered = emitChunk({ id: `${record.id}:memory:${index++}`, index: index - 1, sheetName, rowStart, rows: rows.slice(rowStart, rowStart + CHUNK_ROWS) });
             if (filtered.rows.length || options && options.includeEmpty) yield filtered;
@@ -1798,6 +2008,7 @@
     importDataset: async (type, data, metadata) => { await readyPromise; if (databaseUnavailable) throw new Error('IndexedDB is unavailable.'); const datasetType = canonicalType(type); const result = await putDataset(datasetType, data, metadata); queueIdentityIngestion(datasetType, result, data, metadata); return result; },
     replaceDataset: async (type, data, metadata) => { await readyPromise; const datasetType = canonicalType(type); const result = await putDataset(datasetType, data, { ...(metadata || {}), replace: true }); queueIdentityIngestion(datasetType, result, data, metadata); return result; },
     getCurrent, getScopedCurrent, streamRows, getHistory, getDatasetVersion, getImportHistory, inspectDataset, removeDataset, resolveUpdateScope,
+    getSavedWorkbookSources, getSavedWorkbookSheets,
     filterDataset, resolveReadScope, rowMatchesScope, filterPeople, getScopeKey,
     getStatus: async () => { await readyPromise; return centralStatus(); },
     getStatusSync: centralStatus,
@@ -1817,3 +2028,4 @@
   root.CoachToolsStorage = CoachToolsStorage;
   root.CoachToolsDataStatus = Object.freeze({ mount: mountStatus, installStyles: installStatusStyles });
 })(window);
+
