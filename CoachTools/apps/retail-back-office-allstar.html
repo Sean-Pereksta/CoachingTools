@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="coachtools-id" content="retail-back-office-allstar">
+<meta name="coachtools-name" content="Retail Back Office Allstar Report">
+<meta name="coachtools-description" content="Build and run reusable team rosters, scorecards, and All Star rankings.">
+<meta name="coachtools-icon" content="icons/horizon/retail-back-office-allstar.png">
+<meta name="coachtools-initials" content="RB">
+<meta name="coachtools-category" content="All Star Tools">
+<meta name="coachtools-keywords" content="retail, back office, all star, roster, scorecard, rankings, winners">
+<meta name="coachtools-order" content="16">
+<meta name="coachtools-version" content="1.0">
+<title>Retail Back Office Allstar Report</title>
+<link rel="stylesheet" href="../shared/retail-back-office-allstar.css">
+<script src="../vendor/lz-string.min.js" defer></script>
+<script src="../vendor/xlsx.full.min.js" defer></script>
+<script src="../shared/coachtools-storage.js" defer></script>
+<script src="../shared/coachtools-app-data.js" defer></script>
+<script src="../shared/coachtools-shell.js" defer></script>
+<script src="../shared/retail-back-office-core.js" defer></script>
+<script src="../shared/retail-back-office-sources.js" defer></script>
+<script src="../shared/retail-back-office-editor.js" defer></script>
+<script src="../shared/retail-back-office-allstar.js" defer></script>
+</head>
+<body>
+<header class="rbo-top">
+  <a class="rbo-brand" href="../index.html" aria-label="CoachTools home">
+    <img src="../icons/horizon/retail-back-office-allstar.png" alt="" width="38" height="38">
+    <span><strong>CoachTools</strong><small>All Star Tools</small></span>
+  </a>
+  <span class="rbo-local">Workbooks processed on this device</span>
+</header>
+<main class="rbo-main">
+  <section class="rbo-intro">
+    <h1>Retail Back Office Allstar Report</h1>
+    <p>Build a scorecard from team rosters, uploaded workbooks, and saved CoachTools data.</p>
+  </section>
+
+  <section class="rbo-card" aria-labelledby="rbo-library-heading">
+    <div class="rbo-heading">
+      <div>
+        <h2 id="rbo-library-heading">Report library</h2>
+        <p class="rbo-muted">Save team mappings and scoring rules to reuse each reporting period.</p>
+      </div>
+      <div class="rbo-actions rbo-library-actions">
+        <button type="button" id="rbo-new">New report</button>
+        <button type="button" id="rbo-import-button">Import JSON</button>
+        <input type="file" id="rbo-import" accept=".json,application/json" hidden>
+        <button type="button" id="rbo-export-config">Export JSON</button>
+        <button type="button" id="rbo-save" class="rbo-primary">Save report</button>
+      </div>
+    </div>
+    <div class="rbo-grid rbo-library-grid">
+      <label class="rbo-field">Saved reports<select id="rbo-library"></select></label>
+      <label class="rbo-field">Report name<input id="rbo-name" type="text" placeholder="Monthly Back Office All Stars" maxlength="120"></label>
+    </div>
+    <div id="rbo-library-status" class="rbo-muted rbo-note" role="status"></div>
+  </section>
+
+  <section class="rbo-card" id="rbo-files-panel" aria-labelledby="rbo-files-heading">
+    <div class="rbo-heading">
+      <div>
+        <h2 id="rbo-files-heading">Workbooks for this run</h2>
+        <p class="rbo-muted">Add all Excel files together or add them one at a time. Saved rules find the files by name.</p>
+      </div>
+      <button type="button" id="rbo-add-files">Add workbooks</button>
+      <input type="file" id="rbo-files" accept=".xlsx,.xls,.xlsm,.xlsb,.csv" multiple hidden>
+    </div>
+    <ul class="rbo-file-list" id="rbo-file-list" aria-label="Uploaded workbooks"></ul>
+  </section>
+
+  <details class="rbo-card rbo-setup" id="rbo-setup" open>
+    <summary><span>Report setup</span><small id="rbo-setup-summary"></small></summary>
+    <div id="rbo-editor"></div>
+  </details>
+
+  <section class="rbo-card rbo-run" aria-labelledby="rbo-run-heading">
+    <div class="rbo-heading">
+      <div>
+        <h2 id="rbo-run-heading">Run report</h2>
+        <p class="rbo-muted">Rank and penalty points add to the total. Bonuses lower it. The lowest score wins.</p>
+      </div>
+      <button type="button" id="rbo-run" class="rbo-primary">Run report</button>
+    </div>
+    <div id="rbo-run-dates" class="rbo-grid rbo-date-grid" hidden>
+      <label class="rbo-field">Run start date<input id="rbo-start" type="date"></label>
+      <label class="rbo-field">Run end date<input id="rbo-end" type="date"></label>
+    </div>
+    <progress id="rbo-storage-progress" aria-label="Reading stored CoachTools data" hidden></progress>
+    <div id="rbo-run-status" class="rbo-note" role="status" aria-live="polite"></div>
+  </section>
+
+  <section id="rbo-review" class="rbo-card" aria-labelledby="rbo-review-heading" hidden>
+    <div class="rbo-heading">
+      <div>
+        <h2 id="rbo-review-heading" tabindex="-1">Review name matches</h2>
+        <p class="rbo-muted" id="rbo-review-status"></p>
+      </div>
+      <div class="rbo-actions">
+        <button type="button" id="rbo-approve-all">Approve all suggestions</button>
+        <button type="button" id="rbo-skip-remaining">Skip unresolved</button>
+        <button type="button" id="rbo-finish" class="rbo-primary">Finish report</button>
+      </div>
+    </div>
+    <p class="rbo-note rbo-muted">Choose a roster name for each unmatched record, or skip it. You can change any choice before finishing.</p>
+    <div class="rbo-table-wrap">
+      <table class="rbo-table">
+        <thead><tr><th scope="col">Source</th><th scope="col">Name in source</th><th scope="col">Suggested match</th><th scope="col">Use roster name</th><th scope="col">Decision</th></tr></thead>
+        <tbody id="rbo-review-rows"></tbody>
+      </table>
+    </div>
+    <datalist id="rbo-roster-names"></datalist>
+    <div class="rbo-pagination" id="rbo-review-nav">
+      <button type="button" id="rbo-review-prev">Previous</button>
+      <span id="rbo-review-page"></span>
+      <button type="button" id="rbo-review-next">Next</button>
+    </div>
+  </section>
+
+  <section class="rbo-card" id="rbo-results" aria-labelledby="rbo-results-heading" hidden>
+    <div class="rbo-heading">
+      <div>
+        <h2 id="rbo-results-heading" tabindex="-1">Team winners</h2>
+        <p class="rbo-muted" id="rbo-result-summary"></p>
+      </div>
+      <button type="button" id="rbo-export-results" class="rbo-primary">Export Excel</button>
+    </div>
+    <div id="rbo-winners" class="rbo-winners"></div>
+    <details id="rbo-diagnostics" class="rbo-panel" hidden>
+      <summary>Run details</summary>
+      <ul id="rbo-issues"></ul>
+    </details>
+    <div id="rbo-rankings"></div>
+  </section>
+</main>
+</body>
+</html>
