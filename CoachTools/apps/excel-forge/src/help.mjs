@@ -110,6 +110,34 @@ export const helpTopics = [
     ],
   },
   {
+    id: 'visual-formatting',
+    title: 'Format an Excel sheet',
+    intro: 'Add a step from Formatting before saving the Excel file. Use XLSX to keep the formatting editable in Excel.',
+    sections: [
+      {
+        title: 'Compare values to targets',
+        paragraphs: [
+          'In Apply data bars, set a fixed percentage scale so 60% fills 60% of the cell. Choose custom bounds for a measure such as 0 to 200 calls.',
+          'In Apply color scale, choose fixed goal values to compare the same thresholds across different sheets. Use a gradient for gradual changes or three bands for distinct colors.',
+          'Use Highlight full rows to shade a row when a column meets a text or number rule. For example, test whether Status equals Overdue.',
+        ],
+      },
+      {
+        title: 'Reuse styles and target changing columns',
+        paragraphs: [
+          'For supported actions, choose Choose a column by heading in Range selection, enter a heading such as Completion %, and specify the row that contains it. The step finds the column even if it moves.',
+          'Use Style a Sheet to set headers, font, banded rows, column widths, and frozen rows in one step. Open Saved sheet styles to save your settings or reuse a style on another range.',
+        ],
+      },
+      {
+        title: 'Show a trend in one cell',
+        paragraphs: [
+          'Use Add mini trend charts (sparklines) to select a block such as B2:I20 with one period per column. Choose where to place the charts. Forge puts one chart beside each row of values.',
+        ],
+      },
+    ],
+  },
+  {
     id: 'destinations',
     title: 'Choose where results go',
     intro: 'Use Place output at to select an address, find a location in the worksheet, or create a new sheet.',
@@ -340,6 +368,7 @@ const reportActions = new Set([
 
 export function helpTopicFor(actionId) {
   if (actionId === 'storage.lookup') return 'saved-data';
+  if (['conditional-color-scale', 'conditional-data-bar', 'conditional-row-highlight', 'sheet-style', 'add-sparklines'].includes(actionId)) return 'visual-formatting';
   if (['choose-option', 'confirm', 'if', 'else-if', 'else'].includes(actionId)) return 'building-paths';
   if (['extract-unique', 'match-bring-columns', 'rank', 'build-scorecard'].includes(actionId)) return 'worksheet-scores';
   if (actionId === 'formula.apply') return 'formulas';

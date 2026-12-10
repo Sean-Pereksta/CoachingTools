@@ -14,11 +14,14 @@ import { withTableDestination } from './destination.mjs';
 import { pivotAction } from './pivot-action.mjs';
 import { scorecardAction, configureWorksheetScoring } from './worksheet-scores.mjs';
 import { savedDataAction } from './saved-data-action.mjs';
+import { sheetStyleAction } from './sheet-style-action.mjs';
+import { sparklineAction } from './sparkline-action.mjs';
 
 export { formulaCatalog };
 export const actions = [
   ...coreActions, ...reportPreparationActions, ...reportAnalyticsActions, scorecardAction, ...reportOutputActions,
   ...workbookActions, findCellRangeAction, ...relationalActions, pivotAction, ...formulaActions, ...structuredActions, savedDataAction,
+  sheetStyleAction, sparklineAction,
 ].map(configureWorkflowFields).map(withTableDestination).map(configureWorksheetScoring).map(withInlineRange);
 const registry = new Map(actions.map(action => [action.id, action]));
 if (registry.size !== actions.length) throw new Error('Workflow action IDs must be unique.');

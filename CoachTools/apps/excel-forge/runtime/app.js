@@ -822,6 +822,98 @@ function exportConditionalFormats(sheet, styles) {
 
 return {"importConditionalFormats":importConditionalFormats,"exportConditionalFormats":exportConditionalFormats};
 })();
+__modules["xlsx-sparklines.mjs"] = (() => {
+const { addressOf, coord } = __modules["xlsx-address.mjs"];
+
+const { attrs, firstTag, innerText, tag, tags, xml } = __modules["xlsx-xml.mjs"];
+
+
+const sparklineExtension = '{05C60535-1F16-4FD2-B633-F4F36F0B64E0}';
+const sparklineNamespace = 'http://schemas.microsoft.com/office/spreadsheetml/2009/9/main';
+const formulaNamespace = 'http://schemas.microsoft.com/office/excel/2006/main';
+const groupKeys = [
+  'manualMax', 'manualMin', 'lineWeight', 'type', 'dateAxis', 'displayEmptyCellsAs',
+  'markers', 'high', 'low', 'first', 'last', 'negative', 'displayXAxis', 'displayHidden',
+  'minAxisType', 'maxAxisType', 'rightToLeft',
+];
+const colorKeys = ['colorSeries', 'colorNegative', 'colorAxis', 'colorMarkers', 'colorFirst', 'colorLast', 'colorHigh', 'colorLow'];
+const colorAttributes = ['rgb', 'theme', 'indexed', 'auto', 'tint'];
+
+function pick(values, keys) {
+  return Object.fromEntries(keys.filter(key => values?.[key] != null).map(key => [key, values[key]]));
+}
+
+function sheetReference(formula, sheet) {
+  if (!formula) return {};
+  const separator = formula.lastIndexOf('!');
+  if (separator < 0) return { formula };
+  const prefix = formula.slice(0, separator);
+  const name = prefix.startsWith("'") ? prefix.slice(1, -1).replaceAll("''", "'") : prefix;
+  const range = formula.slice(separator + 1);
+  if (name.toLowerCase() !== sheet.name.toLowerCase()) return { formula };
+  return /^\$?[A-Z]{1,3}\$?[1-9]\d{0,6}(?::\$?[A-Z]{1,3}\$?[1-9]\d{0,6})?$/i.test(range)
+    ? { range } : { formula };
+}
+
+function readSparklineGroup(sheet, match) {
+  const body = match[2] || '';
+  const list = tags(body, 'sparklines').next().value;
+  if (!list) return;
+  const sparklines = [];
+  const destinations = new Set();
+  for (const item of tags(list[2] || '', 'sparkline')) {
+    const content = item[2] || '';
+    const location = innerText(content, 'sqref')?.trim();
+    if (!location) continue;
+    let target;
+    try { target = coord(location); } catch { continue; }
+    const destination = addressOf(target.row, target.col);
+    if (destinations.has(destination)) continue;
+    destinations.add(destination);
+    sparklines.push({ destination, ...sheetReference(innerText(content, 'f'), sheet) });
+  }
+  if (!sparklines.length) return;
+  const colors = {};
+  for (const key of colorKeys) {
+    const value = firstTag(body, key);
+    if (value) colors[key] = pick(value.attrs, colorAttributes);
+  }
+  const dateReference = body.slice(0, list.index);
+  sheet.sparklineGroups.push({
+    options: pick(attrs(match[1]), groupKeys), colors, dateSource: sheetReference(innerText(dateReference, 'f'), sheet), sparklines,
+  });
+}
+
+function importSparklines(sheet, source) {
+  for (const extension of tags(source, 'ext')) {
+    if (attrs(extension[1]).uri?.toUpperCase() !== sparklineExtension) continue;
+    const list = firstTag(extension[2] || '', 'sparklineGroups');
+    for (const group of tags(list?.body || '', 'sparklineGroup')) readSparklineGroup(sheet, group);
+  }
+}
+
+function serializeReference(sheet, source) {
+  return source?.range ? `'${sheet.name.replaceAll("'", "''")}'!${source.range}` : source?.formula;
+}
+
+function exportSparklines(sheet) {
+  const groups = sheet.sparklineGroups.map(group => {
+    const points = group.sparklines.map(item => {
+      const formula = serializeReference(sheet, item);
+      return tag('x14:sparkline', {}, (formula ? tag('xm:f', {}, xml(formula)) : '') + tag('xm:sqref', {}, xml(item.destination)));
+    }).join('');
+    if (!points) return '';
+    const colors = colorKeys.filter(key => group.colors?.[key]).map(key => tag(`x14:${key}`, group.colors[key])).join('');
+    const dateSource = serializeReference(sheet, group.dateSource);
+    const date = dateSource ? tag('xm:f', {}, xml(dateSource)) : '';
+    return tag('x14:sparklineGroup', group.options, colors + date + tag('x14:sparklines', {}, points));
+  }).join('');
+  return groups ? tag('extLst', {}, tag('ext', { uri: sparklineExtension, 'xmlns:x14': sparklineNamespace },
+    tag('x14:sparklineGroups', { 'xmlns:xm': formulaNamespace }, groups))) : '';
+}
+
+return {"importSparklines":importSparklines,"exportSparklines":exportSparklines};
+})();
 __modules["xlsx-tables.mjs"] = (() => {
 const { bounds, rangeOf } = __modules["xlsx-address.mjs"];
 
@@ -1584,6 +1676,8 @@ const { addNativeCharts } = __modules["xlsx-charts.mjs"];
 
 const { exportConditionalFormats, importConditionalFormats } = __modules["xlsx-conditional.mjs"];
 
+const { exportSparklines, importSparklines } = __modules["xlsx-sparklines.mjs"];
+
 const { exportTables, importTables } = __modules["xlsx-tables.mjs"];
 
 const { exportPivots } = __modules["xlsx-pivots.mjs"];
@@ -1858,6 +1952,7 @@ async function loadXlsx(workbook, bytes) {
     supportedSheets.set(oldIndex, workbook.worksheets.length - 1);
     readSheetMetadata(sheet, source);
     if (importConditionalFormats(sheet, source, dxf)) structuralLosses.add('unsupported conditional formatting rules');
+    importSparklines(sheet, source);
     readRows(sheet, source, styles, shared, date1904, dynamicMetadata);
     const sheetRel = relationships(await archive.text(relationshipPath(path)));
     if (await importTables(sheet, source, sheetRel, archive, path)) structuralLosses.add('some native table features');
@@ -2040,6 +2135,13 @@ function writeSheet(sheet, date1904, styles, number, parts, overrides, tableIds,
   const tables = exportTables(sheet, parts, overrides, sheetRel, tableIds);
   exportPivots(sheet, parts, overrides, sheetRel, pivots);
   if (sheetRel.length) parts.push([`xl/worksheets/_rels/sheet${number}.xml.rels`, relationshipsXml(sheetRel)]);
+  for (const group of sheet.sparklineGroups) for (const sparkline of group.sparklines) {
+    const { row, col } = coord(sparkline.destination);
+    rowMin = Math.min(rowMin, row);
+    rowMax = Math.max(rowMax, row);
+    colMin = Math.min(colMin, col);
+    colMax = Math.max(colMax, col);
+  }
   const dimension = colMax && rowMax ? `${addressOf(rowMin, colMin)}:${addressOf(rowMax, colMax)}` : 'A1';
   return XML_HEAD + tag('worksheet', { xmlns: SHEET_NS, 'xmlns:r': DOCUMENT_REL }, [
     sheetProps || pageSetupProps ? tag('sheetPr', {}, sheetProps + pageSetupProps) : '',
@@ -2059,7 +2161,8 @@ function writeSheet(sheet, date1904, styles, number, parts, overrides, tableIds,
     footer ? tag('headerFooter', selected(sheet.headerFooter, ['differentOddEven', 'differentFirst', 'scaleWithDoc', 'alignWithMargins']), footer) : '',
     chartDrawing,
     noteDrawing,
-    tables
+    tables,
+    exportSparklines(sheet)
   ].join(''));
 }
 
@@ -2358,6 +2461,7 @@ class Worksheet {
     this.views = options.views || [];
     this.autoFilter = options.autoFilter;
     this.conditionalFormattings = [];
+    this.sparklineGroups = [];
     this.tables = [];
     this.dataValidations = { model: {}, add: (range, options) => { this.dataValidations.model[range] = options; } };
   }
@@ -4672,6 +4776,8 @@ function copySheet(source, workbook, name) {
   destination.headerFooter = copy(source.headerFooter ?? {});
   destination.sheetProtection = copy(source.sheetProtection);
   destination.dataValidations.model = copy(source.dataValidations.model);
+  for (const formatting of source.conditionalFormattings) destination.addConditionalFormatting(copy(formatting));
+  if (source.sparklineGroups?.length) destination.sparklineGroups = copy(source.sparklineGroups);
   if (source.forgeCharts?.length) destination.forgeCharts = copy(source.forgeCharts);
   for (let c = 1; c <= source.columnCount; c++) {
     const from = source.getColumn(c);
@@ -4913,9 +5019,9 @@ function indexForSheet(sheet, fieldValue, headerRow = 1) {
   return colByHeader(sheet, value, headerRow);
 }
 
-function colByHeader(sheet, value, row, required = true) {
+function colByHeader(sheet, value, row, required = true, alternatives = true) {
   const headerRow = int(row, 'Header row');
-  const names = String(value).split('|').map(normalized).filter(Boolean);
+  const names = (alternatives ? String(value).split('|') : [String(value)]).map(normalized).filter(Boolean);
   const matches = [];
   const headers = [];
   sheet.getRow(headerRow).eachCell((cell, c) => {
@@ -6163,7 +6269,7 @@ const workbookActions = [
   ...bookActions, ...sheetActions, ...rowColumnActions, ...cellActions, ...rangeCleanupActions, ...cleaningActions, ...formatActions,
 ];
 
-return {"createWorkbook":createWorkbook,"parseDelimited":parseDelimited,"typedValue":typedValue,"readWorkbook":readWorkbook,"rawValue":rawValue,"cellText":cellText,"writeWorkbook":writeWorkbook,"columnNumber":columnNumber,"columnName":columnName,"usedBounds":usedBounds,"parseRange":parseRange,"emitWorkbook":emitWorkbook,"workbookActions":workbookActions};
+return {"createWorkbook":createWorkbook,"parseDelimited":parseDelimited,"typedValue":typedValue,"readWorkbook":readWorkbook,"rawValue":rawValue,"cellText":cellText,"writeWorkbook":writeWorkbook,"columnNumber":columnNumber,"columnName":columnName,"usedBounds":usedBounds,"parseRange":parseRange,"emitWorkbook":emitWorkbook,"colByHeader":colByHeader,"workbookActions":workbookActions};
 })();
 __modules["actions.mjs"] = (() => {
 const { zipFiles } = __modules["archive.mjs"];
@@ -8361,7 +8467,7 @@ const { interpolate, variableKey } = __modules["flow.mjs"];
 
 const { findCellRangeAction, includesRectangle, resolveCellRange } = __modules["range-finder.mjs"];
 
-const { parseRange } = __modules["workbooks.mjs"];
+const { colByHeader, parseRange, usedBounds } = __modules["workbooks.mjs"];
 
 const { addressOf, rangeOf } = __modules["xlsx-address.mjs"];
 
@@ -8370,20 +8476,21 @@ const { atDestination, destinationFields } = __modules["destination.mjs"];
 
 const rectangleActions = new Set([
   'native-table', 'copy-range', 'copy-values', 'copy-formulas', 'copy-formatting', 'copy-visible', 'transpose-range',
-  'format-header', 'conditional-rule', 'conditional-color-scale', 'conditional-data-bar', 'conditional-icon-set',
+  'format-header', 'conditional-rule', 'conditional-color-scale', 'conditional-data-bar', 'conditional-icon-set', 'conditional-row-highlight',
   'append-range', 'remove-duplicates', 'remove-blank-rows', 'remove-blank-cells', 'extract-unique',
-  'sort-data', 'create-pivot-table',
+  'sort-data', 'create-pivot-table', 'sheet-style', 'add-sparklines',
 ]);
+const namedColumnRules = new Set(['conditional-rule', 'conditional-color-scale', 'conditional-data-bar', 'conditional-icon-set']);
 
 const inlineRangeFields = findCellRangeAction.fields.filter(field => !['book', 'sheet', 'store'].includes(field.key));
 
 function hasInlineRange(action, p) {
-  return Boolean(action.inlineRangeKey) && !usesFirstCell(action, p) && ['find', 'saved'].includes(p.rangePicker?.mode);
+  return Boolean(action.inlineRangeKey) && !usesFirstCell(action, p) && ['find', 'saved', 'header'].includes(p.rangePicker?.mode);
 }
 
 const usesFirstCell = (action, p) => action.id === 'extract-unique' && p.setupMode === 'columns';
 
-function validatePicker(picker) {
+function validatePicker(picker, supportsHeaderTarget) {
   if (picker == null) return [];
   if (typeof picker !== 'object' || Array.isArray(picker)) return ['Choose how to select the range.'];
   if (picker.mode === 'address') return [];
@@ -8392,7 +8499,10 @@ function validatePicker(picker) {
     variableKey(picker.selection);
     return [];
   }
-  return ['Choose an address, an inline range search, or a saved range selection.'];
+  if (picker.mode === 'header' && supportsHeaderTarget) {
+    return String(picker.header ?? '').trim() ? [] : ['Enter the column heading to format.'];
+  }
+  return ['Choose a supported way to select cells for this step.'];
 }
 
 function searchSettings(picker, vars) {
@@ -8416,6 +8526,18 @@ function savedRange(ctx, sheet, name) {
   const originalBounds = ctx.vars[`${name}Bounds`];
   const area = typeof originalBounds === 'string' && originalBounds ? parseRange(sheet, originalBounds) : rectangles[0];
   return { rectangles, area };
+}
+
+function headedColumn(sheet, picker, vars) {
+  const header = String(interpolate(picker.header, vars) ?? '').trim();
+  if (!header) throw new Error('Enter the column heading to format.');
+  const headerRow = Number(interpolate(picker.headerRow ?? 1, vars));
+  const column = colByHeader(sheet, header, headerRow, true, false);
+  const top = headerRow + Number(!picker.includeHeader);
+  const bottom = usedBounds(sheet).bottom;
+  if (bottom < top) throw new Error(`No data rows were found under "${header}" in "${sheet.name}".`);
+  const area = { top, bottom, left: column, right: column };
+  return { rectangles: [area], area };
 }
 
 async function chooseRectangle(ctx, action, sheet, { rectangles }) {
@@ -8444,7 +8566,9 @@ async function runPicker(action, ctx, p, rangeKey) {
   const name = mode === 'saved' ? variableKey(selection) : '';
   const settings = mode === 'find' ? searchSettings(p.rangePicker, ctx.vars) : null;
   const worksheets = action.acceptsRangeUnion ? ctx.sheets(p.book, p.sheet) : [ctx.sheet(p.book, p.sheet)];
-  const ranges = new Map(worksheets.map(sheet => [sheet, settings ? resolveCellRange(ctx, sheet, settings) : savedRange(ctx, sheet, name)]));
+  const resolve = mode === 'header' ? sheet => headedColumn(sheet, p.rangePicker, ctx.vars) :
+    settings ? sheet => resolveCellRange(ctx, sheet, settings) : sheet => savedRange(ctx, sheet, name);
+  const ranges = new Map(worksheets.map(sheet => [sheet, resolve(sheet)]));
   if (action.acceptsRangeUnion) return action.run({ ...ctx, inlineSelection: sheet => ranges.get(sheet) }, p);
 
   const sheet = worksheets[0];
@@ -8457,6 +8581,7 @@ async function runPicker(action, ctx, p, rangeKey) {
 function withInlineRange(action) {
   const formula = action.id === 'formula.apply';
   if (!formula && !action.acceptsRangeUnion && !rectangleActions.has(action.id)) return action;
+  const supportsHeaderTarget = namedColumnRules.has(action.id) || action.category === 'Formatting' && Boolean(action.acceptsRangeUnion);
   const rangeKey = formula ? 'target' : 'range';
   const placement = formula ? [
     { key: 'destinationSheet', label: 'Destination worksheet (optional)', type: 'text', default: '', section: 'Destination',
@@ -8468,9 +8593,10 @@ function withInlineRange(action) {
   return {
     ...action,
     inlineRangeKey: rangeKey,
+    supportsHeaderTarget,
     fields: [...action.fields, ...placement, { key: 'rangePicker', label: 'Select a range', type: 'range-picker' }],
     validate(p) {
-      const issues = usesFirstCell(action, p) ? [] : validatePicker(p.rangePicker);
+      const issues = usesFirstCell(action, p) ? [] : validatePicker(p.rangePicker, supportsHeaderTarget);
       if (formula && hasInlineRange(this, p) && p.scope && p.scope !== 'range') issues.push('Use the Range target shape for an inline or saved selection.');
       return [...issues, ...(action.validate?.(p) || [])];
     },
@@ -8488,9 +8614,9 @@ function withInlineRange(action) {
 return {"inlineRangeFields":inlineRangeFields,"hasInlineRange":hasInlineRange,"withInlineRange":withInlineRange};
 })();
 __modules["structured-actions.mjs"] = (() => {
-const { parseRange } = __modules["workbooks.mjs"];
+const { colByHeader, parseRange } = __modules["workbooks.mjs"];
 
-const { rangeOf } = __modules["xlsx-address.mjs"];
+const { addressOf, columnLetter, columnNumber, rangeOf, rowNumber } = __modules["xlsx-address.mjs"];
 
 
 const field = (key, label, type, value, options, help) => ({ key, label, type, default: value, options, help });
@@ -8498,6 +8624,36 @@ const bookFields = [field('book', 'Workbook alias', 'text', 'workbook'), field('
 const areaField = field('range', 'Range', 'text', 'used', undefined, 'Use a dynamic range such as used or D2:D, a named range, or an explicit range.');
 const category = 'Formatting';
 const thresholds = [{ type: 'min' }, { type: 'max' }];
+const numericComparisons = {
+  equal: '=', notEqual: '<>', lessThan: '<', lessThanOrEqual: '<=', greaterThan: '>', greaterThanOrEqual: '>=',
+};
+const comparisonOptions = [
+  ['equal', 'Is'], ['notEqual', 'Is not'], ['contains', 'Contains'], ['doesNotContain', 'Does not contain'],
+  ['lessThan', 'Is below'], ['lessThanOrEqual', 'Is at or below'], ['greaterThan', 'Is above'],
+  ['greaterThanOrEqual', 'Is at or above'],
+];
+const showField = (spec, key, ...values) => ({ ...spec, showWhen: { key, values } });
+
+function numberOrPercent(input, label) {
+  const value = String(input ?? '').trim();
+  const percent = value.endsWith('%');
+  const numeric = percent ? value.slice(0, -1).trim() : value;
+  const number = Number(numeric);
+  if (!/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(numeric) || !Number.isFinite(number)) {
+    throw new Error(`${label} must be a number or percentage, such as 85%.`);
+  }
+  return percent ? number / 100 : number;
+}
+
+function increasingThresholds(inputs) {
+  const values = inputs.map(([value, label]) => numberOrPercent(value, label));
+  if (values.some((value, index) => index > 0 && value <= values[index - 1])) {
+    throw new Error('Enter the scale values from lowest to highest, with a different value for each point.');
+  }
+  return values;
+}
+
+const fixedThresholds = values => values.map(value => ({ type: 'num', value }));
 
 function color(value) {
   const hex = String(value ?? '').trim().replace(/^#/, '').toUpperCase();
@@ -8507,12 +8663,90 @@ function color(value) {
 
 function current(ctx, p) { return ctx.sheet(p.book, p.sheet); }
 
-function setRule(ctx, p, rule) {
+function setRules(ctx, p, buildRules, firstRow = 1) {
   const sheet = current(ctx, p);
   const area = parseRange(sheet, p.range);
-  if (!area.bottom || !area.right || area.bottom < area.top) throw new Error('The conditional formatting range has no cells.');
-  sheet.addConditionalFormatting({ ref: rangeOf(area), rules: [rule] });
+  area.top = Math.max(area.top, firstRow);
+  if (!area.bottom || !area.right || area.bottom < area.top || area.right < area.left) throw new Error('The conditional formatting range has no cells.');
+  sheet.addConditionalFormatting({ ref: rangeOf(area), rules: buildRules(area, sheet) });
   ctx.record((area.bottom - area.top + 1) * (area.right - area.left + 1));
+}
+
+function setRule(ctx, p, rule) { return setRules(ctx, p, () => [rule]); }
+
+const solidFill = fill => ({ type: 'pattern', pattern: 'solid', fgColor: fill, bgColor: fill });
+const expressionRule = (formula, fill, font) => ({
+  type: 'expression', formulae: [formula], style: { fill: solidFill(fill), ...(font && { font: { color: font } }) },
+});
+
+function runColorScale(ctx, p) {
+  const colors = [color(p.low), color(p.mid), color(p.high)];
+  switch (p.colorScale || 'relative') {
+    case 'relative':
+      return setRule(ctx, p, { type: 'colorScale', cfvo: [thresholds[0], { type: 'percentile', value: 50 }, thresholds[1]], color: colors });
+    case 'fixed': {
+      const values = increasingThresholds([[p.lowValue, 'The low point'], [p.midValue, 'The middle point'], [p.highValue, 'The high point']]);
+      return setRule(ctx, p, { type: 'colorScale', cfvo: fixedThresholds(values), color: colors });
+    }
+    case 'bands': {
+      const [middle, high] = increasingThresholds([[p.middleStarts, 'The middle band start'], [p.highStarts, 'The high band start']]);
+      return setRules(ctx, p, ({ top, left }) => {
+        const cell = addressOf(top, left);
+        return [
+          `AND(ISNUMBER(${cell}),${cell}<${middle})`,
+          `AND(ISNUMBER(${cell}),${cell}>=${middle},${cell}<${high})`,
+          `AND(ISNUMBER(${cell}),${cell}>=${high})`,
+        ].map((formula, index) => expressionRule(formula, colors[index]));
+      });
+    }
+    default: throw new Error('Choose how the heatmap colors should be applied.');
+  }
+}
+
+function runDataBars(ctx, p) {
+  const rule = { type: 'dataBar', cfvo: thresholds, color: color(p.color), showValue: p.showValue };
+  const scale = p.barScale || 'relative';
+  if (scale === 'relative') return setRule(ctx, p, rule);
+  if (!['percentage', 'fixed'].includes(scale)) throw new Error('Choose how the data bars should fill.');
+  const values = scale === 'percentage' ? [0, 1] : increasingThresholds([[p.minimum, 'The empty bar value'], [p.maximum, 'The full bar value']]);
+  return setRule(ctx, p, { ...rule, cfvo: fixedThresholds(values), minLength: 0, maxLength: 100 });
+}
+
+function excelText(value) {
+  if (value.length > 255) throw new Error('Use 255 characters or fewer for the row comparison.');
+  return `"${value.replaceAll('"', '""')}"`;
+}
+
+function rowCondition(p, cell) {
+  const operator = p.rowComparison;
+  if (operator === 'blank') return `LEN(${cell})=0`;
+  if (operator === 'notBlank') return `LEN(${cell})>0`;
+  const value = String(p.matchValue ?? '');
+  if (!value.trim()) throw new Error('Enter a value for the row comparison. Use Is blank to match an empty cell.');
+  if (['contains', 'doesNotContain'].includes(operator)) {
+    const text = excelText(value);
+    const includes = `ISNUMBER(FIND(LOWER(${text}),LOWER(${cell})))`;
+    return operator === 'contains' ? `AND(ISTEXT(${cell}),${includes})` : `AND(ISTEXT(${cell}),NOT(${includes}))`;
+  }
+  if (!Object.hasOwn(numericComparisons, operator)) throw new Error('Choose how to compare the row value.');
+  const symbol = numericComparisons[operator];
+  if (p.valueType === 'number' || !['equal', 'notEqual'].includes(operator)) {
+    const number = numberOrPercent(value, 'The row comparison value');
+    return `AND(ISNUMBER(${cell}),${cell}${symbol}${number})`;
+  }
+  return `AND(ISTEXT(${cell}),${cell}${symbol}${excelText(value)})`;
+}
+
+function runRowHighlight(ctx, p) {
+  const header = rowNumber(p.headerRow);
+  return setRules(ctx, p, ({ top }, sheet) => {
+    const heading = String(p.checkColumn ?? '').trim();
+    if (!heading) throw new Error('Choose the column to check for each row.');
+    const position = /^#([a-z]{1,3})$/i.exec(heading);
+    const column = position ? columnNumber(position[1]) : colByHeader(sheet, heading, header, true, false);
+    const cell = `$${columnLetter(column)}${top}`;
+    return [expressionRule(rowCondition(p, cell), color(p.fill), p.font && color(p.font))];
+  }, header + 1);
 }
 
 const structuredActions = [
@@ -8563,15 +8797,45 @@ const structuredActions = [
   },
   {
     id: 'conditional-color-scale', label: 'Apply color scale', category,
-    description: 'Apply an editable native color scale from minimum through median to maximum.',
-    fields: [...bookFields, areaField, field('low', 'Low color', 'text', '#F9A8AB'), field('mid', 'Middle color', 'text', '#FFF0B6'), field('high', 'High color', 'text', '#9BDAB9')],
-    run(ctx, p) { setRule(ctx, p, { type: 'colorScale', cfvo: [thresholds[0], { type: 'percentile', value: 50 }, thresholds[1]], color: [color(p.low), color(p.mid), color(p.high)] }); }
+    description: 'Create a heatmap that follows the values in a range, uses fixed scale points, or changes color at fixed goals.',
+    aliases: ['heatmap', 'goal colors', 'goal-based colors'],
+    fields: [...bookFields, areaField,
+      field('colorScale', 'What values should change the color?', 'select', 'relative', [
+        ['relative', 'Use the values in this range'], ['fixed', 'Blend between three fixed values'], ['bands', 'Change colors at two fixed goals'],
+      ]),
+      showField(field('lowValue', 'Value for low color', 'text', '0%', undefined, 'Enter a number or a percentage like 0%.'), 'colorScale', 'fixed'),
+      showField(field('midValue', 'Value for middle color', 'text', '70%'), 'colorScale', 'fixed'),
+      showField(field('highValue', 'Value for high color', 'text', '100%'), 'colorScale', 'fixed'),
+      showField(field('middleStarts', 'Middle color starts at', 'text', '70%', undefined, 'Lower numbers use the low color.'), 'colorScale', 'bands'),
+      showField(field('highStarts', 'High color starts at', 'text', '85%', undefined, 'Numbers at or above this goal use the high color.'), 'colorScale', 'bands'),
+      field('low', 'Low color', 'text', '#F9A8AB'), field('mid', 'Middle color', 'text', '#FFF0B6'), field('high', 'High color', 'text', '#9BDAB9')],
+    run: runColorScale,
   },
   {
     id: 'conditional-data-bar', label: 'Apply data bars', category,
-    description: 'Display an Excel data bar in each numeric cell based on the range minimum and maximum.',
-    fields: [...bookFields, areaField, field('color', 'Bar color', 'text', '#339A86'), field('showValue', 'Display value and bar together', 'checkbox', true)],
-    run(ctx, p) { setRule(ctx, p, { type: 'dataBar', cfvo: thresholds, color: color(p.color), showValue: p.showValue }); }
+    description: 'Show a bar inside each numeric cell. Use the range values, 0–100% progress, or a custom scale.',
+    aliases: ['progress bars', 'fixed progress bars'],
+    fields: [...bookFields, areaField,
+      field('barScale', 'How should the bars fill?', 'select', 'relative', [
+        ['relative', 'Use the lowest and highest values in this range'], ['percentage', 'Fixed progress from 0% to 100%'], ['fixed', 'Use my own start and end values'],
+      ], 'For the 0–100% option, a cell showing 60% stores 0.6 and fills 60% of the bar.'),
+      showField(field('minimum', 'Empty bar value', 'text', '0', undefined, 'Enter a number or a percentage like 25%.'), 'barScale', 'fixed'),
+      showField(field('maximum', 'Full bar value', 'text', '100', undefined, 'For a count out of 200, enter 200.'), 'barScale', 'fixed'),
+      field('color', 'Bar color', 'text', '#339A86'), field('showValue', 'Display value and bar together', 'checkbox', true)],
+    run: runDataBars,
+  },
+  {
+    id: 'conditional-row-highlight', label: 'Highlight full rows', category,
+    description: 'Color each row in the selected area when a value in the same row meets your condition.',
+    aliases: ['highlight whole row', 'highlight rows by condition', 'row colors'],
+    fields: [...bookFields, { ...areaField, label: 'Area to highlight' },
+      field('headerRow', 'Row with column names', 'number', 1),
+      field('checkColumn', 'Which column should Forge check?', 'text', '', undefined, 'Enter a heading like Status. To select by position, enter # followed by the letter, such as #D.'),
+      field('rowComparison', 'What should it check?', 'select', 'equal', [...comparisonOptions, ['blank', 'Is blank'], ['notBlank', 'Is not blank']]),
+      showField(field('valueType', 'What kind of value?', 'select', 'text', [['text', 'Text'], ['number', 'Number or percentage']]), 'rowComparison', 'equal', 'notEqual'),
+      showField(field('matchValue', 'Compare with', 'text', '', undefined, 'For example, Overdue or 85%.'), 'rowComparison', ...comparisonOptions.map(([value]) => value)),
+      field('fill', 'Row color', 'text', '#FBDADA'), field('font', 'Text color (optional)', 'text', '#7B2428')],
+    run: runRowHighlight,
   },
   {
     id: 'conditional-icon-set', label: 'Apply status icons', category,
@@ -11648,6 +11912,216 @@ const savedDataAction = {
 
 return {"savedDataAction":savedDataAction};
 })();
+__modules["sheet-style-action.mjs"] = (() => {
+const { parseRange, workbookActions } = __modules["workbooks.mjs"];
+
+const { MAX_ROW, columnLetter, rangeOf } = __modules["xlsx-address.mjs"];
+
+
+const field = (key, label, type, value, extras) => ({ key, label, type, default: value, ...extras });
+const visible = (key, ...values) => ({ key, values });
+const fields = [
+  field('book', 'Workbook alias', 'text', 'input'),
+  field('sheet', 'Worksheet name or position', 'text', '', { help: 'Leave blank for the first worksheet. Enter * to style every worksheet.' }),
+  field('range', 'Area to style', 'text', 'used', { help: 'Use all filled cells or choose a range such as B2:F30. The first row of the area is the header by default.' }),
+  field('headerRows', 'Number of header rows', 'number', 1, { section: 'Headers', min: 0, max: MAX_ROW - 1 }),
+  field('headerFill', 'Header background', 'color', '#0f4d43', { section: 'Headers' }),
+  field('headerColor', 'Header text', 'color', '#ffffff', { section: 'Headers' }),
+  field('freezeHeaders', 'Keep headers visible while scrolling', 'checkbox', true, { section: 'Headers' }),
+  field('fontName', 'Font family', 'text', 'Calibri', { section: 'Text and rows' }),
+  field('fontSize', 'Font size (points)', 'number', 11, { section: 'Text and rows', min: 1, max: 409 }),
+  field('bodyColor', 'Data text', 'color', '#18283b', { section: 'Text and rows' }),
+  field('banding', 'Use alternating row colors', 'checkbox', true, { section: 'Text and rows' }),
+  field('firstFill', 'First row color', 'color', '#ffffff', { section: 'Text and rows', showWhen: visible('banding', true) }),
+  field('secondFill', 'Second row color', 'color', '#eaf5f2', { section: 'Text and rows', showWhen: visible('banding', true) }),
+  field('widthMode', 'Column widths', 'select', 'fit', { section: 'Columns', options: [
+    ['fit', 'Fit to contents'], ['fixed', 'Use one width'], ['keep', 'Keep current widths'],
+  ] }),
+  field('minimumWidth', 'Minimum column width', 'number', 10, { section: 'Columns', min: 1, max: 255, showWhen: visible('widthMode', 'fit') }),
+  field('maximumWidth', 'Maximum column width', 'number', 55, { section: 'Columns', min: 1, max: 255, showWhen: visible('widthMode', 'fit') }),
+  field('fixedWidth', 'Width for each selected column', 'number', 18, { section: 'Columns', min: 1, max: 255, showWhen: visible('widthMode', 'fixed') }),
+];
+const defaults = Object.fromEntries(fields.map(spec => [spec.key, spec.default]));
+const formatting = new Map(workbookActions.map(action => [action.id, action.run]));
+
+function wholeNumber(value, label, min, max) {
+  const number = Number(value);
+  if (value == null || String(value).trim() === '' || !Number.isInteger(number) || number < min || number > max) {
+    throw new Error(`${label} must be a whole number from ${min.toLocaleString()} to ${max.toLocaleString()}.`);
+  }
+  return number;
+}
+
+function color(value, label) {
+  const input = String(value ?? '').trim();
+  if (!/^#?[0-9a-f]{6}$/i.test(input)) throw new Error(`Choose a valid ${label} color.`);
+  return input;
+}
+
+function styleSettings(raw) {
+  const p = { ...defaults, ...raw };
+  p.headerRows = wholeNumber(p.headerRows, 'Header rows', 0, MAX_ROW - 1);
+  p.fontSize = wholeNumber(p.fontSize, 'Font size', 1, 409);
+  p.bodyColor = color(p.bodyColor, 'data text');
+  if (p.headerRows) {
+    p.headerFill = color(p.headerFill, 'header background');
+    p.headerColor = color(p.headerColor, 'header text');
+  }
+  if (p.banding) {
+    p.firstFill = color(p.firstFill, 'first row');
+    p.secondFill = color(p.secondFill, 'second row');
+  }
+  if (p.widthMode === 'fit') {
+    p.minimumWidth = wholeNumber(p.minimumWidth, 'Minimum column width', 1, 255);
+    p.maximumWidth = wholeNumber(p.maximumWidth, 'Maximum column width', p.minimumWidth, 255);
+  } else if (p.widthMode === 'fixed') p.fixedWidth = wholeNumber(p.fixedWidth, 'Column width', 1, 255);
+  else if (p.widthMode !== 'keep') throw new Error('Choose how to size the columns.');
+  return p;
+}
+
+const sheetStyleAction = {
+  id: 'sheet-style',
+  label: 'Style a Sheet',
+  aliases: ['format a sheet', 'report style', 'sheet theme', 'saved sheet styles'],
+  category: 'Formatting',
+  description: 'Style headers, fonts and alternating rows, size columns, and keep headers visible in one step. Reuse the settings from Saved sheet styles.',
+  fields,
+  run(ctx, params) {
+    const p = styleSettings(params);
+    const targets = ctx.sheets(p.book, p.sheet).map(sheet => {
+      const bounds = parseRange(sheet, p.range);
+      const height = bounds.bottom - bounds.top + 1;
+      const width = bounds.right - bounds.left + 1;
+      if (height <= 0 || width <= 0) return null;
+      const count = height * width;
+      if (count > 2_000_000) throw new Error(`The style area in ${sheet.name} contains more than 2,000,000 cells. Choose a smaller area.`);
+      const headerBottom = Math.min(bounds.top + p.headerRows - 1, bounds.bottom);
+      if (p.headerRows && p.freezeHeaders && headerBottom >= MAX_ROW) {
+        throw new Error('Leave at least one row below the headers to keep them visible while scrolling.');
+      }
+      return { sheet, bounds, headerBottom, count };
+    }).filter(Boolean);
+
+    for (const { sheet, bounds, headerBottom, count } of targets) {
+      const local = { ...ctx, sheets: () => [sheet], inlineSelection: undefined, record() {} };
+      const apply = (action, settings) => formatting.get(action)(local, settings);
+      const range = rangeOf(bounds);
+      apply('format-font', { range, fontName: p.fontName, fontSize: p.fontSize, color: p.bodyColor });
+      if (p.headerRows) apply('format-header', {
+        range: rangeOf({ ...bounds, bottom: headerBottom }), fontSize: p.fontSize,
+        fontColor: p.headerColor, fill: p.headerFill, freeze: false, filter: false,
+      });
+      if (p.banding && headerBottom < bounds.bottom) apply('format-alternating', {
+        range: rangeOf({ ...bounds, top: headerBottom + 1 }), even: p.firstFill, odd: p.secondFill,
+      });
+      if (p.widthMode === 'fit') apply('auto-width', { range, minimum: p.minimumWidth, maximum: p.maximumWidth });
+      if (p.widthMode === 'fixed') apply('set-column-width', {
+        range: `${columnLetter(bounds.left)}:${columnLetter(bounds.right)}`, width: p.fixedWidth,
+      });
+      if (p.headerRows && p.freezeHeaders) {
+        const view = sheet.views?.[0];
+        const columns = ['frozen', 'frozenSplit'].includes(view?.state) ? Number(view.xSplit) || 0 : 0;
+        apply('freeze-panes', { rows: headerBottom, columns });
+      }
+      ctx.record(count);
+    }
+    return targets.length ? `Styled ${targets.length} ${targets.length === 1 ? 'worksheet' : 'worksheets'}.` : 'No filled area to style.';
+  },
+};
+
+return {"sheetStyleAction":sheetStyleAction};
+})();
+__modules["sparkline-action.mjs"] = (() => {
+const { parseRange, rawValue, usedBounds } = __modules["workbooks.mjs"];
+
+const { addressOf, columnLetter, columnNumber, coord, MAX_COLUMN } = __modules["xlsx-address.mjs"];
+
+
+const chartTypes = [['line', 'Line'], ['column', 'Columns'], ['stacked', 'Win / loss']];
+const field = (key, label, type, value, help) => ({ key, label, type, default: value, help });
+
+function sparklineColumn(sheet, value, area, existing) {
+  const target = String(value ?? '').trim();
+  if (target) {
+    if (/^\$?[A-Z]{1,3}$/i.test(target)) return columnNumber(target.replace('$', ''));
+    const { row, col } = coord(target);
+    if (row !== area.top) throw new Error('Enter a column or a cell on the first row of the trend values.');
+    return col;
+  }
+  let right = Math.max(usedBounds(sheet).right, area.right);
+  for (const address of existing) right = Math.max(right, coord(address).col);
+  if (right === MAX_COLUMN) throw new Error('Choose an empty sparkline column. There is no room to the right.');
+  return right + 1;
+}
+
+function canChart(sheet, row, area) {
+  for (let col = area.left; col <= area.right; col++) {
+    const cell = sheet.findCell(row, col);
+    const value = rawValue(cell);
+    if (typeof value === 'number' && Number.isFinite(value)) return true;
+    if (value == null && typeof cell?.value?.formula === 'string') return true;
+  }
+  return false;
+}
+
+const sparklineAction = {
+  id: 'add-sparklines', label: 'Add mini trend charts (sparklines)', category: 'Formatting',
+  description: 'Add a small, editable Excel chart beside each row of numbers to show its trend.',
+  fields: [
+    field('book', 'Excel file', 'text', 'workbook'),
+    field('sheet', 'Sheet', 'text', '', 'Leave blank to use the first sheet.'),
+    field('range', 'Cells with the trend values', 'text', 'B2:E', 'Choose two or more data columns, excluding headers. B2:E starts at row 2 and follows the data to the last row.'),
+    field('destination', 'Column for the charts', 'text', '', 'Leave blank to add the charts to the right, or enter a column such as G.'),
+    { ...field('sparklineType', 'Chart style', 'select', 'line'), options: chartTypes },
+    field('color', 'Chart color', 'color', '#339A86'),
+    field('sharedScale', 'Use the same scale for all the charts', 'checkbox', false),
+  ],
+  run(ctx, p) {
+    const sheet = ctx.sheet(p.book, p.sheet);
+    const area = parseRange(sheet, p.range);
+    const height = area.bottom - area.top + 1;
+    const width = area.right - area.left + 1;
+    if (height < 1 || width < 2) throw new Error('Choose at least two data columns and one data row for the trend.');
+    if (height * width > 2_000_000) throw new Error('Choose a trend range with no more than two million cells.');
+    const type = p.sparklineType ?? 'line';
+    const color = String(p.color ?? '#339A86').trim().replace(/^#/, '').toUpperCase();
+    if (!chartTypes.some(([value]) => value === type)) throw new Error('Choose a chart style.');
+    if (!/^[A-F0-9]{6}$/.test(color)) throw new Error('Enter a six-digit chart color, such as #339A86.');
+
+    const existing = new Set();
+    for (const group of sheet.sparklineGroups) for (const item of group.sparklines) existing.add(item.destination);
+    const column = sparklineColumn(sheet, p.destination, area, existing);
+    if (column >= area.left && column <= area.right) throw new Error('Place the charts outside the trend values.');
+    const leftLabel = columnLetter(area.left);
+    const rightLabel = columnLetter(area.right);
+    const sparklines = [];
+    for (let row = area.top; row <= area.bottom; row++) {
+      if (!canChart(sheet, row, area)) continue;
+      const destination = addressOf(row, column);
+      const cell = sheet.findCell(row, column);
+      if (cell?.isMerged || cell?.note != null || (cell?.value != null && cell.value !== '') || existing.has(destination)) {
+        throw new Error('Chart cell ' + destination + ' is already in use. Choose an empty column for the charts.');
+      }
+      const range = '$' + leftLabel + '$' + row + ':$' + rightLabel + '$' + row;
+      sparklines.push({ destination, range });
+    }
+    if (!sparklines.length) throw new Error('The selected rows have no numeric trend values.');
+    sheet.sparklineGroups.push({
+      options: {
+        type, displayEmptyCellsAs: 'gap',
+        ...(p.sharedScale && type !== 'stacked' && { minAxisType: 'group', maxAxisType: 'group' }),
+      },
+      colors: { colorSeries: { rgb: 'FF' + color } },
+      sparklines,
+    });
+    ctx.record(sparklines.length);
+    return 'Added ' + sparklines.length.toLocaleString() + (sparklines.length === 1 ? ' mini trend chart' : ' mini trend charts')
+      + ' in column ' + columnLetter(column) + '.';
+  },
+};
+
+return {"sparklineAction":sparklineAction};
+})();
 __modules["engine.mjs"] = (() => {
 const { coreActions } = __modules["actions.mjs"];
 
@@ -11681,11 +12155,16 @@ const { scorecardAction, configureWorksheetScoring } = __modules["worksheet-scor
 
 const { savedDataAction } = __modules["saved-data-action.mjs"];
 
+const { sheetStyleAction } = __modules["sheet-style-action.mjs"];
+
+const { sparklineAction } = __modules["sparkline-action.mjs"];
+
 
 
 const actions = [
   ...coreActions, ...reportPreparationActions, ...reportAnalyticsActions, scorecardAction, ...reportOutputActions,
   ...workbookActions, findCellRangeAction, ...relationalActions, pivotAction, ...formulaActions, ...structuredActions, savedDataAction,
+  sheetStyleAction, sparklineAction,
 ].map(configureWorkflowFields).map(withTableDestination).map(configureWorksheetScoring).map(withInlineRange);
 const registry = new Map(actions.map(action => [action.id, action]));
 if (registry.size !== actions.length) throw new Error('Workflow action IDs must be unique.');
@@ -12297,6 +12776,7 @@ function actionSummary(step, action) {
   const range = picker?.mode === 'find' ? (picker.anchor === 'fixed-cell' ? 'from ' + (picker.cell || 'A1') :
     picker.anchor === 'cell-text' || !picker.anchor ? 'near “' + (picker.text || 'enter wording') + '”' : 'using a worksheet boundary') :
     picker?.mode === 'saved' ? 'using ' + (picker.selection || 'a saved selection') :
+    picker?.mode === 'header' ? 'in the ' + (picker.header || 'selected') + ' column' :
     p.range || (step.action === 'formula.apply' ? p.target : '');
   switch (step.action) {
     case 'request-file': return p.alias ? 'Load a workbook as ' + p.alias : 'Ask for one workbook';
@@ -12464,6 +12944,34 @@ const helpTopics = [
         steps: [
           'Use Add an Existing Flow where you want its steps, then choose a saved flow or open a flow JSON file. You can also drag a saved flow from the Step Library to a drop area.',
           'Review any file or answer connections, then insert the copy. Open the named group to edit its steps. Use Undo to remove the whole insertion.',
+        ],
+      },
+    ],
+  },
+  {
+    id: 'visual-formatting',
+    title: 'Format an Excel sheet',
+    intro: 'Add a step from Formatting before saving the Excel file. Use XLSX to keep the formatting editable in Excel.',
+    sections: [
+      {
+        title: 'Compare values to targets',
+        paragraphs: [
+          'In Apply data bars, set a fixed percentage scale so 60% fills 60% of the cell. Choose custom bounds for a measure such as 0 to 200 calls.',
+          'In Apply color scale, choose fixed goal values to compare the same thresholds across different sheets. Use a gradient for gradual changes or three bands for distinct colors.',
+          'Use Highlight full rows to shade a row when a column meets a text or number rule. For example, test whether Status equals Overdue.',
+        ],
+      },
+      {
+        title: 'Reuse styles and target changing columns',
+        paragraphs: [
+          'For supported actions, choose Choose a column by heading in Range selection, enter a heading such as Completion %, and specify the row that contains it. The step finds the column even if it moves.',
+          'Use Style a Sheet to set headers, font, banded rows, column widths, and frozen rows in one step. Open Saved sheet styles to save your settings or reuse a style on another range.',
+        ],
+      },
+      {
+        title: 'Show a trend in one cell',
+        paragraphs: [
+          'Use Add mini trend charts (sparklines) to select a block such as B2:I20 with one period per column. Choose where to place the charts. Forge puts one chart beside each row of values.',
         ],
       },
     ],
@@ -12699,6 +13207,7 @@ const reportActions = new Set([
 
 function helpTopicFor(actionId) {
   if (actionId === 'storage.lookup') return 'saved-data';
+  if (['conditional-color-scale', 'conditional-data-bar', 'conditional-row-highlight', 'sheet-style', 'add-sparklines'].includes(actionId)) return 'visual-formatting';
   if (['choose-option', 'confirm', 'if', 'else-if', 'else'].includes(actionId)) return 'building-paths';
   if (['extract-unique', 'match-bring-columns', 'rank', 'build-scorecard'].includes(actionId)) return 'worksheet-scores';
   if (actionId === 'formula.apply') return 'formulas';
@@ -15235,12 +15744,15 @@ function mountApp({ actions, templates = [], formulaCatalog = [], createRun, val
       else set();
     };
     const options = [['address', 'Enter an address'], ['find', 'Find cells when the flow runs'], ['saved', 'Use a saved selection']];
+    if (action.supportsHeaderTarget) options.splice(1, 0, ['header', 'Choose a column by heading']);
     const panel = node('fieldset', { class: 'inline-range-picker' }, node('legend', {}, formula ? 'Formula selection' : 'Range selection'),
       field('How to select cells', fieldControl({ type: 'select', options }, mode, next => {
         change({ mode: next, ...(next === 'saved' && !picker.selection && candidates.length === 1 ? { selection: candidates[0].name } : {}) });
       })),
-      node('div', { class: 'button-row' }, btn('Pick from a sample workbook', () => openSamplePicker(step, action), { tone: 'subtle' }),
-        helpButton('Range help', 'ranges')));
+      node('div', { class: 'button-row' },
+        btn(mode === 'header' ? 'Pick a heading from a sample' : 'Pick from a sample workbook',
+          () => mode === 'header' ? openFormatHeadingPicker(step, params) : openSamplePicker(step, action), { tone: 'subtle' }),
+        helpButton(mode === 'header' ? 'Formatting help' : 'Range help', mode === 'header' ? 'visual-formatting' : 'ranges')));
     const sameContext = (!prior.book || !params.book || prior.book === params.book) && (!prior.sheet || !params.sheet || prior.sheet === params.sheet);
     if (mode === 'address') {
       panel.append(field(spec.label, fieldControl(spec, params[spec.key], value => { step.params[spec.key] = value; }, refresh), spec.help));
@@ -15253,6 +15765,12 @@ function mountApp({ actions, templates = [], formulaCatalog = [], createRun, val
       }
     } else if (mode === 'saved') {
       panel.append(savedSelectionControl(picker.selection, candidates, selection => change({ selection })));
+    } else if (mode === 'header') {
+      panel.append(
+        field('Column heading', textControl(picker.header, header => change({ header }), { placeholder: 'Completion %' }),
+          'Forge finds this heading each time the flow runs.'),
+        field('Row with the headings', textControl(picker.headerRow ?? 1, headerRow => change({ headerRow }), { type: 'number', min: 1, max: 1048576, step: 1 })),
+        field('Include the heading cell', fieldControl({ type: 'checkbox' }, picker.includeHeader, includeHeader => change({ includeHeader }))));
     } else {
       const finder = actionMap.get('find-cell-range');
       const settings = editorParams(finder, picker);
@@ -15269,7 +15787,7 @@ function mountApp({ actions, templates = [], formulaCatalog = [], createRun, val
       }
       panel.append(criteria, guide);
     }
-    if (mode !== 'address' && !action.acceptsRangeUnion) panel.append(node('small', { class: 'muted' }, 'This action needs one rectangle. If the selection has gaps, choose an included area during the run.'));
+    if (['find', 'saved'].includes(mode) && !action.acceptsRangeUnion) panel.append(node('small', { class: 'muted' }, 'This action needs one rectangle. If the selection has gaps, choose an included area during the run.'));
     return panel;
   }
 
@@ -15344,19 +15862,23 @@ function mountApp({ actions, templates = [], formulaCatalog = [], createRun, val
 
   function presetControl(step, action) {
     const presets = presetsFor(step.action);
-    const control = node('select', { 'aria-label': 'Choose action preset' },
-      node('option', { value: '' }, 'Choose a preset'), presets.map(item => node('option', { value: item.id }, item.name)));
+    const sheetStyle = step.action === 'sheet-style';
+    const pickerLabel = sheetStyle ? 'Choose a sheet style' : 'Choose a preset';
+    const control = node('select', { 'aria-label': pickerLabel },
+      node('option', { value: '' }, pickerLabel), presets.map(item => node('option', { value: item.id }, item.name)));
     const keep = node('input', { type: 'checkbox', checked: true });
     const layoutOnly = node('input', { type: 'checkbox' });
     const hasLayout = step.action === 'export-report-package';
     const contextualKeys = ['book', 'sheet', 'sourceBook', 'sourceSheet'];
+    if (sheetStyle) contextualKeys.push('range', 'rangePicker');
     const hasContext = contextualKeys.some(key => action.fields.some(spec => spec.key === key));
     return node('details', { class: 'config-disclosure preset-settings', dataset: { configDisclosure: 'presets' } },
-      node('summary', {}, 'Action presets'),
+      node('summary', {}, sheetStyle ? 'Saved sheet styles' : 'Action presets'),
       presets.length > 0 && node('div', { class: 'preset-choices' }, control,
-        hasContext && node('label', { class: 'check-inline' }, keep, 'Keep this step’s workbook and worksheet'),
+        hasContext && node('label', { class: 'check-inline' }, keep,
+          sheetStyle ? 'Keep this step’s Excel file, sheet, and range' : 'Keep this step’s workbook and worksheet'),
         hasLayout && node('label', { class: 'check-inline' }, layoutOnly, 'Apply layout only'),
-        btn('Apply preset', () => {
+        btn(sheetStyle ? 'Apply style' : 'Apply preset', () => {
           const preset = presets.find(item => item.id === control.value);
           if (!preset) return;
           mutate(() => {
@@ -15368,12 +15890,15 @@ function mountApp({ actions, templates = [], formulaCatalog = [], createRun, val
               return;
             }
             const next = clone(preset.params);
-            if (hasContext && keep.checked) for (const key of contextualKeys) if (Object.hasOwn(current, key)) next[key] = current[key];
+            if (hasContext && keep.checked) for (const key of contextualKeys) {
+              if (Object.hasOwn(current, key)) next[key] = current[key];
+              else if (sheetStyle) delete next[key];
+            }
             step.params = next;
           });
           notify(`Applied ${preset.name}.`, 'success');
         })),
-      node('div', { class: 'button-row' }, btn('Save as preset', () => managePresets(step, { create: true }), { tone: 'subtle' }),
+      node('div', { class: 'button-row' }, btn(sheetStyle ? 'Save this sheet style' : 'Save as preset', () => managePresets(step, { create: true }), { tone: 'subtle' }),
         presets.length > 0 && btn('Manage presets', () => managePresets(step), { tone: 'subtle' }),
         helpButton('Preset help', 'presets')));
   }
@@ -15444,6 +15969,16 @@ function mountApp({ actions, templates = [], formulaCatalog = [], createRun, val
     const sampleFlow = clone(draft);
     Object.assign(sampleFlow.steps.find(item => item.id === step.id).params, { checkOnly: true });
     launch(sampleFlow, { mode: 'test', throughStepId: step.id });
+  }
+
+  function openFormatHeadingPicker(step, params) {
+    openLookupSample({ bookDefault: params.book, allowWording: true, apply: choice => {
+      if (!choice.wording) return notify('Select the cell containing the column heading.', 'danger');
+      mutate(() => Object.assign(step.params, {
+        book: choice.book, sheet: choice.sheet,
+        rangePicker: { ...step.params.rangePicker, mode: 'header', header: choice.wording, headerRow: choice.wordingCell.row },
+      }));
+    } });
   }
 
   function labelForField(spec, action) {

@@ -898,12 +898,15 @@ export function mountApp({ actions, templates = [], formulaCatalog = [], createR
       else set();
     };
     const options = [['address', 'Enter an address'], ['find', 'Find cells when the flow runs'], ['saved', 'Use a saved selection']];
+    if (action.supportsHeaderTarget) options.splice(1, 0, ['header', 'Choose a column by heading']);
     const panel = node('fieldset', { class: 'inline-range-picker' }, node('legend', {}, formula ? 'Formula selection' : 'Range selection'),
       field('How to select cells', fieldControl({ type: 'select', options }, mode, next => {
         change({ mode: next, ...(next === 'saved' && !picker.selection && candidates.length === 1 ? { selection: candidates[0].name } : {}) });
       })),
-      node('div', { class: 'button-row' }, btn('Pick from a sample workbook', () => openSamplePicker(step, action), { tone: 'subtle' }),
-        helpButton('Range help', 'ranges')));
+      node('div', { class: 'button-row' },
+        btn(mode === 'header' ? 'Pick a heading from a sample' : 'Pick from a sample workbook',
+          () => mode === 'header' ? openFormatHeadingPicker(step, params) : openSamplePicker(step, action), { tone: 'subtle' }),
+        helpButton(mode === 'header' ? 'Formatting help' : 'Range help', mode === 'header' ? 'visual-formatting' : 'ranges')));
     const sameContext = (!prior.book || !params.book || prior.book === params.book) && (!prior.sheet || !params.sheet || prior.sheet === params.sheet);
     if (mode === 'address') {
       panel.append(field(spec.label, fieldControl(spec, params[spec.key], value => { step.params[spec.key] = value; }, refresh), spec.help));
@@ -916,6 +919,12 @@ export function mountApp({ actions, templates = [], formulaCatalog = [], createR
       }
     } else if (mode === 'saved') {
       panel.append(savedSelectionControl(picker.selection, candidates, selection => change({ selection })));
+    } else if (mode === 'header') {
+      panel.append(
+        field('Column heading', textControl(picker.header, header => change({ header }), { placeholder: 'Completion %' }),
+          'Forge finds this heading each time the flow runs.'),
+        field('Row with the headings', textControl(picker.headerRow ?? 1, headerRow => change({ headerRow }), { type: 'number', min: 1, max: 1048576, step: 1 })),
+        field('Include the heading cell', fieldControl({ type: 'checkbox' }, picker.includeHeader, includeHeader => change({ includeHeader }))));
     } else {
       const finder = actionMap.get('find-cell-range');
       const settings = editorParams(finder, picker);
@@ -932,7 +941,7 @@ export function mountApp({ actions, templates = [], formulaCatalog = [], createR
       }
       panel.append(criteria, guide);
     }
-    if (mode !== 'address' && !action.acceptsRangeUnion) panel.append(node('small', { class: 'muted' }, 'This action needs one rectangle. If the selection has gaps, choose an included area during the run.'));
+    if (['find', 'saved'].includes(mode) && !action.acceptsRangeUnion) panel.append(node('small', { class: 'muted' }, 'This action needs one rectangle. If the selection has gaps, choose an included area during the run.'));
     return panel;
   }
 
@@ -1007,19 +1016,23 @@ export function mountApp({ actions, templates = [], formulaCatalog = [], createR
 
   function presetControl(step, action) {
     const presets = presetsFor(step.action);
-    const control = node('select', { 'aria-label': 'Choose action preset' },
-      node('option', { value: '' }, 'Choose a preset'), presets.map(item => node('option', { value: item.id }, item.name)));
+    const sheetStyle = step.action === 'sheet-style';
+    const pickerLabel = sheetStyle ? 'Choose a sheet style' : 'Choose a preset';
+    const control = node('select', { 'aria-label': pickerLabel },
+      node('option', { value: '' }, pickerLabel), presets.map(item => node('option', { value: item.id }, item.name)));
     const keep = node('input', { type: 'checkbox', checked: true });
     const layoutOnly = node('input', { type: 'checkbox' });
     const hasLayout = step.action === 'export-report-package';
     const contextualKeys = ['book', 'sheet', 'sourceBook', 'sourceSheet'];
+    if (sheetStyle) contextualKeys.push('range', 'rangePicker');
     const hasContext = contextualKeys.some(key => action.fields.some(spec => spec.key === key));
     return node('details', { class: 'config-disclosure preset-settings', dataset: { configDisclosure: 'presets' } },
-      node('summary', {}, 'Action presets'),
+      node('summary', {}, sheetStyle ? 'Saved sheet styles' : 'Action presets'),
       presets.length > 0 && node('div', { class: 'preset-choices' }, control,
-        hasContext && node('label', { class: 'check-inline' }, keep, 'Keep this step’s workbook and worksheet'),
+        hasContext && node('label', { class: 'check-inline' }, keep,
+          sheetStyle ? 'Keep this step’s Excel file, sheet, and range' : 'Keep this step’s workbook and worksheet'),
         hasLayout && node('label', { class: 'check-inline' }, layoutOnly, 'Apply layout only'),
-        btn('Apply preset', () => {
+        btn(sheetStyle ? 'Apply style' : 'Apply preset', () => {
           const preset = presets.find(item => item.id === control.value);
           if (!preset) return;
           mutate(() => {
@@ -1031,12 +1044,15 @@ export function mountApp({ actions, templates = [], formulaCatalog = [], createR
               return;
             }
             const next = clone(preset.params);
-            if (hasContext && keep.checked) for (const key of contextualKeys) if (Object.hasOwn(current, key)) next[key] = current[key];
+            if (hasContext && keep.checked) for (const key of contextualKeys) {
+              if (Object.hasOwn(current, key)) next[key] = current[key];
+              else if (sheetStyle) delete next[key];
+            }
             step.params = next;
           });
           notify(`Applied ${preset.name}.`, 'success');
         })),
-      node('div', { class: 'button-row' }, btn('Save as preset', () => managePresets(step, { create: true }), { tone: 'subtle' }),
+      node('div', { class: 'button-row' }, btn(sheetStyle ? 'Save this sheet style' : 'Save as preset', () => managePresets(step, { create: true }), { tone: 'subtle' }),
         presets.length > 0 && btn('Manage presets', () => managePresets(step), { tone: 'subtle' }),
         helpButton('Preset help', 'presets')));
   }
@@ -1107,6 +1123,16 @@ export function mountApp({ actions, templates = [], formulaCatalog = [], createR
     const sampleFlow = clone(draft);
     Object.assign(sampleFlow.steps.find(item => item.id === step.id).params, { checkOnly: true });
     launch(sampleFlow, { mode: 'test', throughStepId: step.id });
+  }
+
+  function openFormatHeadingPicker(step, params) {
+    openLookupSample({ bookDefault: params.book, allowWording: true, apply: choice => {
+      if (!choice.wording) return notify('Select the cell containing the column heading.', 'danger');
+      mutate(() => Object.assign(step.params, {
+        book: choice.book, sheet: choice.sheet,
+        rangePicker: { ...step.params.rangePicker, mode: 'header', header: choice.wording, headerRow: choice.wordingCell.row },
+      }));
+    } });
   }
 
   function labelForField(spec, action) {

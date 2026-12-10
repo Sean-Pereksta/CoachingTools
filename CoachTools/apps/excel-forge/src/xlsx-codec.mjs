@@ -1,6 +1,7 @@
 import { addressOf, bounds, columnLetter, columnNumber, coord } from './xlsx-address.mjs';
 import { addNativeCharts } from './xlsx-charts.mjs';
 import { exportConditionalFormats, importConditionalFormats } from './xlsx-conditional.mjs';
+import { exportSparklines, importSparklines } from './xlsx-sparklines.mjs';
 import { exportTables, importTables } from './xlsx-tables.mjs';
 import { exportPivots } from './xlsx-pivots.mjs';
 import { readFormulaMetadata, writeFormulaMetadata } from './xlsx-formula-metadata.mjs';
@@ -269,6 +270,7 @@ export async function loadXlsx(workbook, bytes) {
     supportedSheets.set(oldIndex, workbook.worksheets.length - 1);
     readSheetMetadata(sheet, source);
     if (importConditionalFormats(sheet, source, dxf)) structuralLosses.add('unsupported conditional formatting rules');
+    importSparklines(sheet, source);
     readRows(sheet, source, styles, shared, date1904, dynamicMetadata);
     const sheetRel = relationships(await archive.text(relationshipPath(path)));
     if (await importTables(sheet, source, sheetRel, archive, path)) structuralLosses.add('some native table features');
@@ -451,6 +453,13 @@ function writeSheet(sheet, date1904, styles, number, parts, overrides, tableIds,
   const tables = exportTables(sheet, parts, overrides, sheetRel, tableIds);
   exportPivots(sheet, parts, overrides, sheetRel, pivots);
   if (sheetRel.length) parts.push([`xl/worksheets/_rels/sheet${number}.xml.rels`, relationshipsXml(sheetRel)]);
+  for (const group of sheet.sparklineGroups) for (const sparkline of group.sparklines) {
+    const { row, col } = coord(sparkline.destination);
+    rowMin = Math.min(rowMin, row);
+    rowMax = Math.max(rowMax, row);
+    colMin = Math.min(colMin, col);
+    colMax = Math.max(colMax, col);
+  }
   const dimension = colMax && rowMax ? `${addressOf(rowMin, colMin)}:${addressOf(rowMax, colMax)}` : 'A1';
   return XML_HEAD + tag('worksheet', { xmlns: SHEET_NS, 'xmlns:r': DOCUMENT_REL }, [
     sheetProps || pageSetupProps ? tag('sheetPr', {}, sheetProps + pageSetupProps) : '',
@@ -470,7 +479,8 @@ function writeSheet(sheet, date1904, styles, number, parts, overrides, tableIds,
     footer ? tag('headerFooter', selected(sheet.headerFooter, ['differentOddEven', 'differentFirst', 'scaleWithDoc', 'alignWithMargins']), footer) : '',
     chartDrawing,
     noteDrawing,
-    tables
+    tables,
+    exportSparklines(sheet)
   ].join(''));
 }
 

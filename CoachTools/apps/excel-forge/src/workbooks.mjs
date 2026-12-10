@@ -360,6 +360,8 @@ function copySheet(source, workbook, name) {
   destination.headerFooter = copy(source.headerFooter ?? {});
   destination.sheetProtection = copy(source.sheetProtection);
   destination.dataValidations.model = copy(source.dataValidations.model);
+  for (const formatting of source.conditionalFormattings) destination.addConditionalFormatting(copy(formatting));
+  if (source.sparklineGroups?.length) destination.sparklineGroups = copy(source.sparklineGroups);
   if (source.forgeCharts?.length) destination.forgeCharts = copy(source.forgeCharts);
   for (let c = 1; c <= source.columnCount; c++) {
     const from = source.getColumn(c);
@@ -601,9 +603,9 @@ function indexForSheet(sheet, fieldValue, headerRow = 1) {
   return colByHeader(sheet, value, headerRow);
 }
 
-function colByHeader(sheet, value, row, required = true) {
+export function colByHeader(sheet, value, row, required = true, alternatives = true) {
   const headerRow = int(row, 'Header row');
-  const names = String(value).split('|').map(normalized).filter(Boolean);
+  const names = (alternatives ? String(value).split('|') : [String(value)]).map(normalized).filter(Boolean);
   const matches = [];
   const headers = [];
   sheet.getRow(headerRow).eachCell((cell, c) => {
