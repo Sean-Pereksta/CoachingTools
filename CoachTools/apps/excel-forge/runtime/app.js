@@ -305,10 +305,16 @@ const matchResultLabels = {
   ambiguous: 'Names without a unique match', duplicates: 'Names with repeat matches', invalid: 'Names with unavailable calculations',
 };
 
+const countResultLabels = { 'count-cells': 'Cell count', 'count-if': 'Count matching one condition', 'count-ifs': 'Count matching conditions' };
+
 const branchQuestionOptions = step => [...new Set(String(step?.params?.options ?? '').split(/\r?\n/).map(value => value.trim()).filter(Boolean))];
 
 function branchStepValues(step) {
   const params = step?.params || {};
+  if (Object.hasOwn(countResultLabels, step?.action) && typeof params.store === 'string' && params.store.trim()) {
+    const source = params.store.trim();
+    return [{ source, type: 'number', label: step.title || `${countResultLabels[step.action]} (${source})` }];
+  }
   if (step?.action === 'match-bring-columns' && params.setupMode === 'guided') {
     const root = params.matchResult || 'matchResult';
     return Object.entries(matchResultLabels).map(([name, label]) => ({ source: `${root}.${name}`, type: 'number', label, context: step.title || root }));
@@ -8478,7 +8484,7 @@ const rectangleActions = new Set([
   'native-table', 'copy-range', 'copy-values', 'copy-formulas', 'copy-formatting', 'copy-visible', 'transpose-range',
   'format-header', 'conditional-rule', 'conditional-color-scale', 'conditional-data-bar', 'conditional-icon-set', 'conditional-row-highlight',
   'append-range', 'remove-duplicates', 'remove-blank-rows', 'remove-blank-cells', 'extract-unique',
-  'sort-data', 'create-pivot-table', 'sheet-style', 'add-sparklines',
+  'sort-data', 'create-pivot-table', 'sheet-style', 'add-sparklines', 'count-cells', 'count-if', 'count-ifs',
 ]);
 const namedColumnRules = new Set(['conditional-rule', 'conditional-color-scale', 'conditional-data-bar', 'conditional-icon-set']);
 
@@ -11118,7 +11124,7 @@ async function runGuidedLookup(ctx, raw) {
 }
 
 
-return {"guidedLookupDefaults":guidedLookupDefaults,"pickedHeading":pickedHeading,"validateGuidedLookup":validateGuidedLookup,"guidedLookupSummary":guidedLookupSummary,"runGuidedLookup":runGuidedLookup};
+return {"guidedLookupDefaults":guidedLookupDefaults,"pickedHeading":pickedHeading,"sheetColumn":sheetColumn,"cellValue":cellValue,"validateGuidedLookup":validateGuidedLookup,"guidedLookupSummary":guidedLookupSummary,"runGuidedLookup":runGuidedLookup};
 })();
 __modules["worksheet-scores.mjs"] = (() => {
 const { writeCells } = __modules["destination.mjs"];
@@ -12122,6 +12128,389 @@ const sparklineAction = {
 
 return {"sparklineAction":sparklineAction};
 })();
+__modules["count-matching-ui.mjs"] = (() => {
+const blankCount = () => ({ value: '', heading: '' });
+const field = (key, label, type, defaultValue, extra = {}) => ({ key, label, type, default: defaultValue, ...extra });
+const summary = 'Names to count';
+const source = 'Rows to count';
+const destination = 'Where the counts go';
+
+const countMatchingNewStepParams = {
+  nameMode: 'column',
+  summaryHeaderRow: 1,
+  sourceHeaderRow: 1,
+  counts: [blankCount()],
+};
+
+const countMatchingFields = [
+  field('book', 'Summary file', 'text', '', { section: summary }),
+  field('sheet', 'Summary sheet', 'text', '', { section: summary, placeholder: 'Coaching summary', help: 'Choose the sheet that will receive the counts.' }),
+  field('nameMode', 'Where are the names to count?', 'select', 'column', {
+    section: summary,
+    options: [['column', 'Use names already on the summary sheet'], ['list', 'Type or paste names']],
+  }),
+  field('nameColumn', 'Column with names on the summary', 'text', '', {
+    section: summary, showWhen: { nameMode: 'column' }, placeholder: 'Coach',
+    help: 'Enter the column heading or the first name cell, such as A2.',
+  }),
+  field('names', 'Names to include', 'textarea', '', {
+    section: summary, showWhen: { nameMode: 'list' }, placeholder: 'John Doe\nSally Seashell',
+    help: 'Enter one name per line. Excel Forge writes the list beside the counts.',
+  }),
+  field('summaryHeaderRow', 'Summary header row', 'number', 1, { section: summary, min: 1, step: 1 }),
+  field('sourceBook', 'File with the coaching log or data', 'text', '', {
+    section: source, help: 'Leave blank to use the same file as the summary.',
+  }),
+  field('sourceSheet', 'Sheet with the coaching log or data', 'text', '', { section: source, placeholder: 'Coachings' }),
+  field('sourceHeaderRow', 'Source header row', 'number', 1, { section: source, min: 1, step: 1 }),
+  field('sourceNameColumn', 'Which column has the matching names?', 'text', '', {
+    section: source, placeholder: 'Coach', help: 'Use the column for the person you want to count, such as the coach who gave the coaching.',
+  }),
+  field('categoryColumn', 'Which column has the type or category?', 'text', '', {
+    section: source, placeholder: 'Coaching Type',
+  }),
+  field('counts', 'Counts to add', 'workflowRows', [blankCount()], {
+    section: 'What to count', itemLabel: 'count', ordered: true, newRow: blankCount(),
+    rowFields: [
+      field('value', 'Match this type or category', 'text', '', { placeholder: 'Appointment Rate' }),
+      field('heading', 'New column heading (optional)', 'text', '', {
+        placeholder: 'Appointment Rate count', help: 'Leave blank to use the category as the heading.',
+      }),
+    ],
+  }),
+  field('outputColumn', 'Start writing in column', 'text', '', {
+    section: destination, placeholder: 'D', help: 'Use a column letter. Leave blank to add the counts to the right of your existing data.',
+  }),
+  field('overwrite', 'Replace existing cells in the count area', 'checkbox', false, { section: destination }),
+];
+
+return {"countMatchingNewStepParams":countMatchingNewStepParams,"countMatchingFields":countMatchingFields};
+})();
+__modules["count-matching-action.mjs"] = (() => {
+const { countMatchingFields, countMatchingNewStepParams } = __modules["count-matching-ui.mjs"];
+
+const { writeCells } = __modules["destination.mjs"];
+
+const { cellValue, sheetColumn } = __modules["guided-lookup.mjs"];
+
+const { usedBounds } = __modules["workbooks.mjs"];
+
+const { addressOf, columnNumber, rowNumber } = __modules["xlsx-address.mjs"];
+
+
+const clean = value => String(value ?? '').trim();
+const keyOf = value => clean(value).normalize('NFKC').replace(/\s+/g, ' ').toLowerCase();
+const nameValues = value => (Array.isArray(value) ? value : String(value ?? '').split(/\r?\n/)).map(clean).filter(Boolean);
+
+function validate(p) {
+  const issues = [];
+  if (p.nameMode === 'list') {
+    if (!nameValues(p.names).length) issues.push('Enter at least one name to count.');
+  } else if (p.nameMode != null && p.nameMode !== 'column') issues.push('Choose where the names come from.');
+  else if (!clean(p.nameColumn)) issues.push('Choose the column with names on the summary.');
+  if (!clean(p.sourceNameColumn)) issues.push('Choose the source column with matching names.');
+  if (!clean(p.categoryColumn)) issues.push('Choose the source column with the type or category.');
+  if (!Array.isArray(p.counts) || !p.counts.length) issues.push('Add at least one count.');
+  else if (p.counts.some(item => !clean(item?.value))) issues.push('Enter the type or category to match for each count.');
+  return issues;
+}
+
+function namesFor(sheet, p, headerRow) {
+  if (p.nameMode === 'list') {
+    const distinct = new Map();
+    for (const name of nameValues(p.names)) {
+      const key = keyOf(name);
+      if (!distinct.has(key)) distinct.set(key, name);
+    }
+    const names = [...distinct].map(([key, name], index) => ({ key, name, row: headerRow + index + 1 }));
+    return { names };
+  }
+  const { column, first, last } = sheetColumn(sheet, p.nameColumn, headerRow, 'the summary name column', true);
+  if (first <= headerRow) throw new Error('Start reading names below the summary heading row.');
+  const names = [];
+  sheet.eachRow((row, number) => {
+    if (number < first || number > last) return;
+    const key = keyOf(cellValue(row, column));
+    if (key) names.push({ key, row: number });
+  });
+  return { names, column };
+}
+
+function configuredCounts(settings, listMode) {
+  const counts = settings.map(item => ({ key: keyOf(item.value), heading: clean(item.heading) || clean(item.value) }));
+  const headings = counts.map(item => keyOf(item.heading));
+  if (listMode) headings.push('name');
+  if (new Set(headings).size !== headings.length) throw new Error('Give each output column a different heading.');
+  return counts;
+}
+
+function runCountMatching(ctx, p) {
+  const issues = validate(p);
+  if (issues.length) throw new Error(issues[0]);
+  const report = ctx.sheet(p.book, p.sheet);
+  const source = ctx.sheet(clean(p.sourceBook) || p.book, p.sourceSheet);
+  const headerRow = rowNumber(p.summaryHeaderRow ?? 1);
+  const sourceHeader = rowNumber(p.sourceHeaderRow ?? 1);
+  const listMode = p.nameMode === 'list';
+  const { names, column } = namesFor(report, p, headerRow);
+  if (!names.length) throw new Error(`No names were found under the headings on ${report.name}.`);
+  const columns = configuredCounts(p.counts, listMode);
+  const outputWidth = columns.length + Number(listMode);
+  const left = clean(p.outputColumn) ? columnNumber(clean(p.outputColumn).replace(/^\$/, '')) : usedBounds(report).right + 1;
+  const right = left + outputWidth - 1;
+  if (column >= left && column <= right) throw new Error('Choose an output column beside the summary names.');
+  const lastOutputRow = names.at(-1).row;
+  addressOf(lastOutputRow, right);
+  const height = lastOutputRow - headerRow + 1;
+  if (height * outputWidth > 2_000_000) throw new Error('Use an output smaller than two million cells.');
+
+  const nameSource = sheetColumn(source, p.sourceNameColumn, sourceHeader, 'the source name column', true);
+  const categorySource = sheetColumn(source, p.categoryColumn, sourceHeader, 'the source category column', true);
+  const first = Math.max(sourceHeader + 1, nameSource.first, categorySource.first);
+  const last = Math.min(nameSource.last, categorySource.last);
+  const categories = new Set(columns.map(item => item.key));
+  const byName = new Map(names.map(person => [person.key, new Map()]));
+  let matched = 0;
+  source.eachRow((row, number) => {
+    if (number < first || number > last) return;
+    if (number % 5000 === 0) ctx.progress?.(number, Math.min(last, source.rowCount), 'Counting matching rows.');
+    const counts = byName.get(keyOf(cellValue(row, nameSource.column)));
+    if (!counts) return;
+    const category = keyOf(cellValue(row, categorySource.column));
+    if (!categories.has(category)) return;
+    counts.set(category, (counts.get(category) ?? 0) + 1);
+    matched++;
+  });
+
+  const output = Array(height).fill([]);
+  output[0] = [...(listMode ? ['Name'] : []), ...columns.map(item => item.heading)];
+  for (const person of names) {
+    const counts = byName.get(person.key);
+    output[person.row - headerRow] = [...(listMode ? [person.name] : []), ...columns.map(item => counts.get(item.key) ?? 0)];
+  }
+  writeCells(report, { top: headerRow, left }, output, {
+    formats: [...(listMode ? [null] : []), ...columns.map(() => '0')], overwrite: p.overwrite === true,
+  });
+  ctx.record(names.length);
+  return `Counted ${matched.toLocaleString()} matching source rows for ${names.length.toLocaleString()} summary rows at ${report.name}!${addressOf(headerRow, left)}.`;
+}
+
+const countMatchingAction = {
+  id: 'count-matching-rows', label: 'Count Matching Rows', category: 'Analytics',
+  aliases: ['count by name', 'count by category', 'count coaching by type', 'countifs by name'],
+  description: 'Count how often each name appears with the types you choose and write the counts beside the names during the run.',
+  fields: countMatchingFields, newStepParams: countMatchingNewStepParams, validate,
+  summarize(p) {
+    const counts = Array.isArray(p.counts) ? p.counts.map(item => clean(item?.value)).filter(Boolean) : [];
+    return counts.length ? `Count ${counts.join(', ')} per name${p.sourceSheet ? ` from ${p.sourceSheet}` : ''}.` : '';
+  },
+  run: runCountMatching,
+};
+
+return {"countMatchingAction":countMatchingAction};
+})();
+__modules["count-actions.mjs"] = (() => {
+const { writeCells } = __modules["destination.mjs"];
+
+const { variableKey } = __modules["flow.mjs"];
+
+const { compileSelectionRules, validateSelectionRules } = __modules["selection-rules.mjs"];
+
+const { colByHeader, parseRange, rawValue } = __modules["workbooks.mjs"];
+
+const { columnLetter, columnNumber, coord, rowNumber } = __modules["xlsx-address.mjs"];
+
+
+const text = value => String(value ?? '').trim();
+const blank = value => value == null || typeof value === 'string' && !value.trim();
+const dynamic = input => /\{\{\s*[\w.-]+\s*\}\}/.test(text(input));
+const field = (key, label, type, defaultValue, options = {}) => ({ key, label, type, default: defaultValue, ...options });
+
+const modes = [
+  ['numbers', 'Numeric cells (COUNT)'], ['filled', 'Filled cells (COUNTA)'], ['empty', 'Empty cells (COUNTBLANK)'],
+  ['unique', 'Unique filled values'], ['rows', 'Rows with data'],
+];
+const comparisons = [
+  ['equals', 'Equals'], ['not-equals', 'Does not equal'], ['contains', 'Contains text'], ['starts-with', 'Starts with'],
+  ['ends-with', 'Ends with'], ['greater-than', 'Greater than'], ['at-least', 'At least'], ['less-than', 'Less than'],
+  ['at-most', 'At most'], ['is-blank', 'Is blank'], ['is-filled', 'Is filled'],
+];
+const source = [
+  field('book', 'Workbook with the data', 'text', ''),
+  field('sheet', 'Worksheet with the data', 'text', '', { help: 'Leave blank to use the first worksheet.' }),
+  field('range', 'Area to count', 'text', 'used', { help: 'Use the worksheet’s used area or enter a range such as A2:E100.' }),
+];
+const placement = [
+  field('destinationBook', 'Workbook for the result (optional)', 'text', '', { section: 'Save the count', help: 'Leave blank to use the data workbook.' }),
+  field('destinationSheet', 'Worksheet for the result (optional)', 'text', '', { section: 'Save the count', help: 'Leave blank to use the data sheet or the first sheet in another workbook.' }),
+  field('destination', 'Write the count to this cell', 'text', '', { section: 'Save the count', placeholder: 'H2', help: 'Enter a cell, a variable name below, or both.' }),
+  field('store', 'Store the count as a variable', 'text', '', { section: 'Save the count', placeholder: 'matchingCount', help: 'Use this number in a later step.' }),
+  field('overwrite', 'Replace the existing result cell', 'checkbox', false, { section: 'Save the count' }),
+];
+const headerField = field('headerRow', 'Row with column headings', 'number', 1, {
+  min: 0, step: 1, help: 'Counting starts below this row. Use 0 for data without headings.',
+});
+const conditionFields = [
+  field('column', 'Column to check', 'text', '', { placeholder: 'Coaching Type', help: 'Use the column heading or a column letter. Use #D to force column D when headings repeat.' }),
+  field('operator', 'Comparison', 'select', 'equals', { options: comparisons }),
+  field('value', 'Value to match', 'text', '', {
+    placeholder: 'Appointment Rate', help: 'Enter text, a number, a percentage for numeric comparisons, or a date such as 2026-05-01.',
+    showWhen: { key: 'operator', values: comparisons.map(([key]) => key).filter(key => key !== 'is-blank' && key !== 'is-filled') },
+  }),
+];
+const firstCondition = { column: '', operator: 'equals', value: '' };
+
+function visibleValue(cell) {
+  if (cell?.isMerged && cell.master !== cell) return null;
+  return rawValue(cell);
+}
+
+function eachValue(row, area, visit) {
+  row.eachCell((cell, column) => {
+    if (column < area.left || column > area.right) return;
+    const value = visibleValue(cell);
+    if (!blank(value)) visit(value);
+  });
+}
+
+function distinctKey(value) {
+  if (value instanceof Date) return 'date:' + Number(value);
+  if (typeof value === 'string') return 'text:' + value.trim().toLowerCase();
+  return typeof value + ':' + String(value);
+}
+
+function countCells(sheet, area, mode) {
+  let count = 0;
+  const unique = mode === 'unique' ? new Set() : null;
+  sheet.eachRow((row, index) => {
+    if (index < area.top || index > area.bottom) return;
+    let filled = false;
+    eachValue(row, area, value => {
+      filled = true;
+      if (mode === 'filled' || mode === 'empty') count++;
+      else if (mode === 'numbers' && (Number.isFinite(value) || value instanceof Date && Number.isFinite(+value))) count++;
+      else unique?.add(distinctKey(value));
+    });
+    if (mode === 'rows' && filled) count++;
+  });
+  if (mode === 'unique') return unique.size;
+  if (mode === 'empty') {
+    const size = Math.max(0, area.bottom - area.top + 1) * Math.max(0, area.right - area.left + 1);
+    return size - count;
+  }
+  return count;
+}
+
+function rulesFor(p, multiple) {
+  const criteria = multiple ? p.conditions : [{ column: p.column, operator: p.operator ?? 'equals', value: p.value }];
+  if (!Array.isArray(criteria) || !criteria.length) throw new Error('Add at least one condition.');
+  return criteria.map(criterion => {
+    const operator = criterion?.operator ?? 'equals';
+    if (!comparisons.some(([key]) => key === operator)) throw new Error('Choose a supported comparison.');
+    const raw = text(criterion?.value);
+    const numericComparison = ['greater-than', 'at-least', 'less-than', 'at-most'].includes(operator);
+    const percent = numericComparison && /^([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*%$/.exec(raw);
+    return { source: 'column', column: text(criterion?.column), operator, value: percent ? Number(percent[1]) / 100 : criterion?.value };
+  });
+}
+
+function resolveColumn(sheet, column, header) {
+  if (column.startsWith('#')) return columnNumber(column.slice(1));
+  const found = header ? colByHeader(sheet, column, header, false, false) : null;
+  if (found) return found;
+  if (/^[a-z]{1,3}$/i.test(column)) return columnNumber(column);
+  if (!header) throw new Error('Use a column letter when there is no header row.');
+  return colByHeader(sheet, column, header, true, false);
+}
+
+function countRows(sheet, area, p, multiple) {
+  const header = text(p.headerRow) === '0' ? 0 : rowNumber(p.headerRow ?? 1);
+  const includeRules = rulesFor(p, multiple).map(rule => ({
+    ...rule, column: '#' + columnLetter(resolveColumn(sheet, rule.column, header)),
+  }));
+  const matches = compileSelectionRules(sheet, {
+    includeMode: multiple ? p.logic : 'all', includeRules, blankRule: 'formula-result',
+  });
+  let count = 0;
+  const first = Math.max(area.top, header + 1);
+  sheet.eachRow((row, index) => {
+    if (index < first || index > area.bottom || !matches(index, area.left)) return;
+    let filled = false;
+    eachValue(row, area, () => { filled = true; });
+    if (filled) count++;
+  });
+  return count;
+}
+
+function validate(p, kind) {
+  const issues = [];
+  if (!text(p.destination) && !text(p.store)) issues.push('Choose a result cell or a variable name for the count.');
+  if (text(p.destination) && !dynamic(p.destination)) {
+    try { coord(text(p.destination)); } catch { issues.push('Enter one result cell such as H2.'); }
+  }
+  if (text(p.store) && !dynamic(p.store)) {
+    try { variableKey(p.store); } catch (error) { issues.push(error.message); }
+  }
+  if (kind === 'cells') {
+    if (p.mode != null && !dynamic(p.mode) && !modes.some(([key]) => key === p.mode)) issues.push('Choose what to count.');
+    return issues;
+  }
+  if (p.headerRow != null && text(p.headerRow) !== '0' && !dynamic(p.headerRow)) {
+    try { rowNumber(p.headerRow); } catch { issues.push('Enter a valid header row or use 0 for data without headings.'); }
+  }
+  try {
+    const includeRules = rulesFor(p, kind === 'ifs');
+    issues.push(...validateSelectionRules({ includeRules, includeMode: kind === 'ifs' ? p.logic : 'all' })
+      .map(issue => issue.replace(/^Include rule /, 'Condition ')));
+  } catch (error) {
+    issues.push(error.message);
+  }
+  return issues;
+}
+
+function action(id, label, aliases, description, extra, kind) {
+  return {
+    id, label, aliases, category: 'Analytics', description, fields: [...source, ...extra, ...placement],
+    validate: p => validate(p, kind),
+    run(ctx, p) {
+      const issues = validate(p, kind);
+      if (issues.length) throw new Error(issues[0]);
+      const sheet = ctx.sheet(p.book, p.sheet);
+      const area = parseRange(sheet, p.range);
+      const result = kind === 'cells' ? countCells(sheet, area, p.mode ?? 'numbers') : countRows(sheet, area, p, kind === 'ifs');
+      if (text(p.destination)) {
+        const { row, col } = coord(text(p.destination));
+        const book = text(p.destinationBook);
+        const destination = text(p.destinationSheet);
+        const sameSheet = !destination && (!book || ctx.book(book) === sheet.workbook);
+        const target = sameSheet ? sheet : ctx.sheet(book || p.book, destination);
+        writeCells(target, { top: row, left: col }, [[result]], { overwrite: p.overwrite === true, formats: ['0'], header: false });
+      }
+      if (text(p.store)) ctx.vars[variableKey(p.store)] = result;
+      ctx.record(result);
+      return 'Counted ' + result.toLocaleString() + '.';
+    },
+  };
+}
+
+const countActions = [
+  action('count-cells', 'Count Cells', ['COUNT', 'COUNTA', 'COUNTBLANK', 'Count Unique', 'Count Rows'],
+    'Count numeric cells, filled cells, empty cells, unique values, or rows with data.',
+    [field('mode', 'What should count?', 'select', 'numbers', { options: modes })], 'cells'),
+  action('count-if', 'Count If', ['COUNTIF', 'Count by Condition'],
+    'Count rows where one column meets a condition.',
+    [headerField, ...conditionFields], 'if'),
+  action('count-ifs', 'Count Ifs', ['COUNTIFS', 'Count with Multiple Conditions'],
+    'Count rows where all or any of your conditions match.',
+    [headerField, field('logic', 'How should the conditions match?', 'select', 'all', {
+      options: [['all', 'Match every condition'], ['any', 'Match at least one condition']],
+    }), field('conditions', 'Conditions', 'workflowRows', [firstCondition], {
+      itemLabel: 'condition', newRow: firstCondition, rowFields: conditionFields,
+    })], 'ifs'),
+];
+
+return {"countActions":countActions};
+})();
 __modules["engine.mjs"] = (() => {
 const { coreActions } = __modules["actions.mjs"];
 
@@ -12159,12 +12548,16 @@ const { sheetStyleAction } = __modules["sheet-style-action.mjs"];
 
 const { sparklineAction } = __modules["sparkline-action.mjs"];
 
+const { countMatchingAction } = __modules["count-matching-action.mjs"];
+
+const { countActions } = __modules["count-actions.mjs"];
+
 
 
 const actions = [
   ...coreActions, ...reportPreparationActions, ...reportAnalyticsActions, scorecardAction, ...reportOutputActions,
   ...workbookActions, findCellRangeAction, ...relationalActions, pivotAction, ...formulaActions, ...structuredActions, savedDataAction,
-  sheetStyleAction, sparklineAction,
+  sheetStyleAction, sparklineAction, countMatchingAction, ...countActions,
 ].map(configureWorkflowFields).map(withTableDestination).map(configureWorksheetScoring).map(withInlineRange);
 const registry = new Map(actions.map(action => [action.id, action]));
 if (registry.size !== actions.length) throw new Error('Workflow action IDs must be unique.');
@@ -12949,6 +13342,30 @@ const helpTopics = [
     ],
   },
   {
+    id: 'native-counts',
+    title: 'Count cells and matching rows',
+    intro: 'Count steps calculate during the flow. A later step can read, sort, or rank the numeric results immediately.',
+    sections: [
+      {
+        title: 'Count coaching types per person',
+        steps: [
+          'Add Count Matching Rows. Choose the summary sheet and its name column, or paste one name per line.',
+          'Choose the source sheet. Enter Coach as the name column and Coaching Type as the category column if those are the headings in the log.',
+          'Add a count for Appointment Rate and a second count for Call Quality. Choose a starting output column or let Forge add the counts to the right.',
+          'Run the flow. Each summary row gets a separate number for each type. Names with no matches get zero.',
+        ],
+      },
+      {
+        title: 'Get one total',
+        paragraphs: [
+          'Use Count Cells to count numbers, filled or blank cells, distinct values, or nonempty rows in a range.',
+          'Use Count If for one condition such as Status is Complete. Use Count Ifs for several conditions and choose whether all or any of them must match the same row.',
+          'Choose a cell to receive the result, give the count a name to reuse it in later steps, or do both.',
+        ],
+      },
+    ],
+  },
+  {
     id: 'visual-formatting',
     title: 'Format an Excel sheet',
     intro: 'Add a step from Formatting before saving the Excel file. Use XLSX to keep the formatting editable in Excel.',
@@ -13207,6 +13624,7 @@ const reportActions = new Set([
 
 function helpTopicFor(actionId) {
   if (actionId === 'storage.lookup') return 'saved-data';
+  if (['count-cells', 'count-if', 'count-ifs', 'count-matching-rows'].includes(actionId)) return 'native-counts';
   if (['conditional-color-scale', 'conditional-data-bar', 'conditional-row-highlight', 'sheet-style', 'add-sparklines'].includes(actionId)) return 'visual-formatting';
   if (['choose-option', 'confirm', 'if', 'else-if', 'else'].includes(actionId)) return 'building-paths';
   if (['extract-unique', 'match-bring-columns', 'rank', 'build-scorecard'].includes(actionId)) return 'worksheet-scores';

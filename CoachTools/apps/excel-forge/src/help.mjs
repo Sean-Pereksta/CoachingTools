@@ -110,6 +110,30 @@ export const helpTopics = [
     ],
   },
   {
+    id: 'native-counts',
+    title: 'Count cells and matching rows',
+    intro: 'Count steps calculate during the flow. A later step can read, sort, or rank the numeric results immediately.',
+    sections: [
+      {
+        title: 'Count coaching types per person',
+        steps: [
+          'Add Count Matching Rows. Choose the summary sheet and its name column, or paste one name per line.',
+          'Choose the source sheet. Enter Coach as the name column and Coaching Type as the category column if those are the headings in the log.',
+          'Add a count for Appointment Rate and a second count for Call Quality. Choose a starting output column or let Forge add the counts to the right.',
+          'Run the flow. Each summary row gets a separate number for each type. Names with no matches get zero.',
+        ],
+      },
+      {
+        title: 'Get one total',
+        paragraphs: [
+          'Use Count Cells to count numbers, filled or blank cells, distinct values, or nonempty rows in a range.',
+          'Use Count If for one condition such as Status is Complete. Use Count Ifs for several conditions and choose whether all or any of them must match the same row.',
+          'Choose a cell to receive the result, give the count a name to reuse it in later steps, or do both.',
+        ],
+      },
+    ],
+  },
+  {
     id: 'visual-formatting',
     title: 'Format an Excel sheet',
     intro: 'Add a step from Formatting before saving the Excel file. Use XLSX to keep the formatting editable in Excel.',
@@ -368,6 +392,7 @@ const reportActions = new Set([
 
 export function helpTopicFor(actionId) {
   if (actionId === 'storage.lookup') return 'saved-data';
+  if (['count-cells', 'count-if', 'count-ifs', 'count-matching-rows'].includes(actionId)) return 'native-counts';
   if (['conditional-color-scale', 'conditional-data-bar', 'conditional-row-highlight', 'sheet-style', 'add-sparklines'].includes(actionId)) return 'visual-formatting';
   if (['choose-option', 'confirm', 'if', 'else-if', 'else'].includes(actionId)) return 'building-paths';
   if (['extract-unique', 'match-bring-columns', 'rank', 'build-scorecard'].includes(actionId)) return 'worksheet-scores';

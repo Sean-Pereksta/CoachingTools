@@ -233,10 +233,16 @@ const matchResultLabels = {
   ambiguous: 'Names without a unique match', duplicates: 'Names with repeat matches', invalid: 'Names with unavailable calculations',
 };
 
+const countResultLabels = { 'count-cells': 'Cell count', 'count-if': 'Count matching one condition', 'count-ifs': 'Count matching conditions' };
+
 export const branchQuestionOptions = step => [...new Set(String(step?.params?.options ?? '').split(/\r?\n/).map(value => value.trim()).filter(Boolean))];
 
 export function branchStepValues(step) {
   const params = step?.params || {};
+  if (Object.hasOwn(countResultLabels, step?.action) && typeof params.store === 'string' && params.store.trim()) {
+    const source = params.store.trim();
+    return [{ source, type: 'number', label: step.title || `${countResultLabels[step.action]} (${source})` }];
+  }
   if (step?.action === 'match-bring-columns' && params.setupMode === 'guided') {
     const root = params.matchResult || 'matchResult';
     return Object.entries(matchResultLabels).map(([name, label]) => ({ source: `${root}.${name}`, type: 'number', label, context: step.title || root }));
