@@ -1961,14 +1961,30 @@
     elements.taskbarClock.title = now.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
   }
 
+  function currentAppId(id) {
+    return id === 'kpi-impact' && byId.has('coaching-gaps') && !byId.has(id) ? 'coaching-gaps' : id;
+  }
+
+  function migrateShortcuts(key) {
+    const ids = readJson(key, null);
+    if (!Array.isArray(ids) || !ids.includes('kpi-impact')) return ids;
+    const updated = [...new Set(ids.map(currentAppId))];
+    writeJson(key, updated);
+    return updated;
+  }
+
   function restoreOpenWindows() {
     const saved = readJson(OPEN_APPS_KEY, null);
     if (!saved || Number(saved.version) !== 1 || !Array.isArray(saved.ids)) return;
     const minimized = new Set(Array.isArray(saved.minimized) ? saved.minimized : []);
-    for (const id of saved.ids.filter(id => byId.has(id)).slice(0, apps.length)) {
-      createDeferredWindow(byId.get(id), { minimized: minimized.has(id) || id !== saved.activeId });
+    const activeId = minimized.has(saved.activeId) ? '' : currentAppId(saved.activeId);
+    for (const id of new Set(saved.ids.map(currentAppId).filter(id => byId.has(id)))) {
+      const app = byId.get(id);
+      const reopenImpact = id === 'coaching-gaps' && saved.ids.includes('kpi-impact') &&
+        (saved.activeId === 'kpi-impact' || !saved.ids.includes(id));
+      createDeferredWindow(reopenImpact ? { ...app, file: app.file + '?view=impact' } : app, { minimized: id !== activeId });
     }
-    state.pendingRestoreActiveId = saved.activeId && openWindows.has(saved.activeId) && !minimized.has(saved.activeId) ? saved.activeId : '';
+    state.pendingRestoreActiveId = openWindows.has(activeId) ? activeId : '';
     elements.workspace.hidden = true;
     elements.desktop.hidden = false;
     renderTaskbar();
@@ -2029,13 +2045,14 @@
 
   function init() {
     collectElements();
-    const savedFavorites = readJson(FAVORITES_KEY, null);
+    const savedFavorites = migrateShortcuts(FAVORITES_KEY);
     if (Array.isArray(savedFavorites)) state.favorites = new Set(savedFavorites.filter(id => byId.has(id)));
     else {
       state.favorites = new Set(apps.filter(app => app.favorite).map(app => app.id));
       writeJson(FAVORITES_KEY, Array.from(state.favorites));
     }
-    state.recent = readJson(RECENT_KEY, []).filter(id => byId.has(id)).slice(0, MAX_RECENT);
+    const recent = migrateShortcuts(RECENT_KEY);
+    state.recent = (Array.isArray(recent) ? recent : []).filter(id => byId.has(id)).slice(0, MAX_RECENT);
     state.lastScan = readJson(STORAGE_SCAN_KEY, null);
     $('startVersion').textContent = `Version ${manifest.suite && manifest.suite.version || '2.0'}`;
     bind();

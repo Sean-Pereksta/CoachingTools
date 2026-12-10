@@ -4,6 +4,20 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
 <meta name="coachtools-id" content="kpi-impact" />
+<meta name="coachtools-hidden" content="true" />
+<script>
+// The dashboard embeds this enhanced workspace. Keep bookmarks and older
+// launcher versions pointing at the same destination without losing scope.
+(() => {
+  const url = new URL(location.href);
+  if (url.searchParams.get('embedded') === '1') return;
+  const target = new URL('coaching-gaps.html', url);
+  target.search = url.search;
+  target.hash = url.hash;
+  target.searchParams.set('view', 'impact');
+  location.replace(target.href);
+})();
+</script>
 <meta name="coachtools-name" content="KPI Impact" />
 <meta name="coachtools-description" content="Measure KPI movement and the coaching associated with performance change." />
 <meta name="coachtools-category" content="Performance" />

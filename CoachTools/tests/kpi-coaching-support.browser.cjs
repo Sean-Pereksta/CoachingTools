@@ -59,7 +59,7 @@ async function fixture(page, base){
   return open(page,base);
 }
 async function open(page,base){
-  await page.goto(base + '/apps/kpi-impact-galactic.html');
+  await page.goto(base + '/apps/kpi-impact-galactic.html?embedded=1');
   const frame = await (await page.waitForSelector('#kpiFrame')).contentFrame();
   await frame.waitForFunction(() => window.__KPI_IMPACT_READY__ && document.querySelectorAll('#coachSel option').length === 2 && document.querySelector('#supportTopic'));
   return frame;

@@ -1,6 +1,8 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
+<script>if(window===top) location.replace('coaching-gaps.html?view=impact'+location.hash);</script>
+<script src="../shared/coaching-gaps-week-alignment.js"></script>
 <meta charset="utf-8" />
 <title>KPI Impact · Horizon</title>
 <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -639,14 +641,7 @@ function mmddyy(d){
   const yy=String(d.getFullYear()).slice(-2);
   return `${m}/${day}/${yy}`;
 }
-function isoWeekKey(d){
-  const date = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
-  const dayNum = date.getUTCDay() || 7;
-  date.setUTCDate(date.getUTCDate() + 4 - dayNum);
-  const yearStart = new Date(Date.UTC(date.getUTCFullYear(),0,1));
-  const weekNo = Math.ceil((((date - yearStart) / 86400000) + 1)/7);
-  return `${date.getUTCFullYear()}-W${String(weekNo).padStart(2,'0')}`;
-}
+function isoWeekKey(d){ return CoachToolsGapsWeeks.weekKey(d); }
 function groupBy(arr, keyFn){
   const m=new Map();
   arr.forEach(x=>{
@@ -688,7 +683,17 @@ function toNumber(v){
 function findDockKey(suffix){
   return suffix==='retail' ? 'coachtools:indexeddb:weeklyRetail' : suffix==='referral' ? 'coachtools:indexeddb:weeklyReferral' : null;
 }
-const sharedData = window.CoachToolsScopedLoader.create({
+// Reuse the parent app's authorized snapshot. Direct standalone test hosts keep their loader.
+const gapsHost = (()=>{try{return parent.parent.CG || null;}catch{return null;}})();
+const sharedData = gapsHost ? {
+  peek:gapsHost.peek, refresh:async()=>{},
+  activate(){
+    gapsHost.events.addEventListener('goals',renderAll);
+    window.addEventListener('pagehide',()=>gapsHost.events.removeEventListener('goals',renderAll),{once:true});
+    gapsHost.events.addEventListener('change',refreshFromCache);
+    window.addEventListener('pagehide',()=>gapsHost.events.removeEventListener('change',refreshFromCache),{once:true});
+  }
+} : window.CoachToolsScopedLoader.create({
   data:window.CoachToolsAppData,
   types:['weeklyRetail','weeklyReferral','documentedCoaching','checklist','qa'], apply:()=>refreshFromCache(),
   onError:error=>console.error('[KPI Impact] Shared data refresh failed.',error)
@@ -1383,7 +1388,62 @@ function repTrendMarkup(rep){
   </div>`;
 }
 
+function applyDashboardSelection({lane,team,metric,week}){
+  if(!team) return 'Choose one coach on the dashboard to apply that selection.';
+  if(excluded.size && selectedSheet!==team) return 'Include all representatives before switching scenario teams, or keep your current exclusions.';
+  const el=id=>document.getElementById(id);
+  el('incRetail').checked=lane==='retail';
+  el('incReferral').checked=lane==='referral';
+  refreshFromCache();
+  if(!sheets.includes(team)) return 'This coach has no scenario data in that lane.';
+  if(selectedSheet!==team){
+    el('coachSel').value=team;
+    el('coachSel').dispatchEvent(new Event('change'));
+  }
+  const key=metric.replace(/Rate$/,'');
+  const i=autoSets.findIndex(pair=>metricGoalDefaults(pair)?.key===key);
+  const notes=[team+' · '+lane];
+  if(i>=0){
+    el('metricMode').value='auto';
+    el('metricMode').dispatchEvent(new Event('change'));
+    el('autoSetSel').value=String(i);
+    el('autoSetSel').dispatchEvent(new Event('change'));
+  }else notes.push('Scenario KPI unchanged. Use Team health for this dashboard metric.');
+  const date=el('weeklyDate'), stamp=String(Date.parse(week+'T00:00:00Z'));
+  if(Array.from(date.options).some(o=>o.value===stamp)){
+    date.value=stamp;
+    date.dispatchEvent(new Event('change'));
+  }else notes.push('Selected week unavailable in the scenario window.');
+  saveWorkspace();
+  return notes.join(' · ');
+}
+function openSharedRep(rep, weekStamp, topic){
+  if(!gapsHost) return openRepCoachings(rep);
+  const D=parent.parent.CGData;
+  const week=Number.isFinite(weekStamp)?new Date(weekStamp).toISOString().slice(0,10):null;
+  const dates=rowsInScope().map(r=>r.__ymd).sort();
+  const key=topic || metricGoalDefaults(effectiveSet())?.key;
+  const candidates=['retail','referral'].filter(lane=>(lane==='retail'?includeRetail:includeReferral)&&D.teams(lane).includes(selectedSheet)&&D.reps(lane,selectedSheet,week||dates[0],week?D.add(week,6):dates.at(-1)).includes(rep));
+  const open=lane=>{
+    const metric=({consumer:'consumerRate',wiper:'wiperRate',callQuality:'callQuality',insurance:'insuranceRate',commercial:'commercialRate'})[key];
+    gapsHost.details({lane,team:selectedSheet,metric:metric||D.metrics(lane)[0],rep,week,
+      start:week||dates[0],end:week?D.add(week,6):D.add(D.sun(dates.at(-1)),6),asOf:D.day(new Date())});
+  };
+  if(candidates.length===1) return open(candidates[0]);
+  const dialog=document.createElement('dialog');
+  dialog.textContent=candidates.length?'Choose a reporting lane for Rep Details.':'No matching lane for this person in the shared scope.';
+  for(const lane of [...candidates,'Close']){
+    const b=document.createElement('button');b.textContent=lane;b.onclick=()=>{dialog.close();if(lane!=='Close')open(lane);};
+    dialog.append(b);
+  }
+  dialog.onclose=()=>dialog.remove();document.body.append(dialog);dialog.showModal();
+}
 function openRepCoachings(rep){
+  if(gapsHost && !document.getElementById('sharedRepLink')){
+    const b=document.createElement('button');b.id='sharedRepLink';b.textContent='Rep Details & coaching effectiveness →';
+    b.onclick=()=>openSharedRep(repCoachingModal.rep);
+    document.getElementById('repCoachModalTitle').after(b);
+  }
   repCoachingModal.rep = rep;
   repCoachingModal.mode = 'filtered';
   document.getElementById('repCoachModalTitle').textContent = `${rep} — Coachings`;
@@ -1862,16 +1922,8 @@ function coachingRecencyInfo(repName){
    Heatmap helpers
    ========================= */
 function weekStartFromKey(key){
-  const m = String(key || '').match(/^(\d{4})-W(\d{2})$/);
-  if(!m) return null;
-  const year = Number(m[1]);
-  const week = Number(m[2]);
-  if(!Number.isFinite(year) || !Number.isFinite(week)) return null;
-  const jan4 = new Date(Date.UTC(year, 0, 4));
-  const jan4Day = jan4.getUTCDay() || 7;
-  const monday = new Date(jan4);
-  monday.setUTCDate(jan4.getUTCDate() - jan4Day + 1 + ((week - 1) * 7));
-  return new Date(monday.getUTCFullYear(), monday.getUTCMonth(), monday.getUTCDate());
+  const d=CoachToolsGapsWeeks.weekStartFromKey(key);
+  return d ? new Date(d.getUTCFullYear(),d.getUTCMonth(),d.getUTCDate()) : null;
 }
 function endOfWeekFromKey(key){
   const start = weekStartFromKey(key);
@@ -1931,6 +1983,8 @@ function readImpactGoals(){
 function metricGoalConfig(set){
   const config = metricGoalDefaults(set);
   if(!config) return null;
+  const shared=typeof gapsHost!=='undefined' && gapsHost ? gapsHost.goal(config.key) : null;
+  if(Number.isFinite(shared)) return {...config,goal:shared};
   const custom = readImpactGoals()[config.key];
   if(Number.isFinite(custom) && custom>=0 && custom<=1) return {...config, goal:custom};
   return config.goal===null ? null : config;
@@ -2714,6 +2768,19 @@ function paintRepGrid(rows, teamRate, allNames, maxVal, bottomHalfSet, cardTrend
 let weeklyQADock = null;
 let weeklyQARows = [];
 function getWeeklyQARows(people){
+  if(gapsHost){
+    const D=parent.parent.CGData, rows=[];
+    for(const lane of ['retail','referral']){
+      if(!(lane==='retail'?includeRetail:includeReferral)) continue;
+      const start=D.earliest(lane,selectedSheet),end=D.latest(lane,selectedSheet);
+      if(!start || !end) continue;
+      for(const week of D.weeks(start,end)) for(const [key,name] of people){
+        const q=D.period(lane,selectedSheet,'callQuality',week,D.add(week,6),name);
+        if(q.d) rows.push({key,name,date:new Date(week+'T12:00:00'),results:q.n,volume:q.d});
+      }
+    }
+    return rows;
+  }
   const dock = loadDockObjByKey('coachtools:indexeddb:qa');
   if(dock !== weeklyQADock){
     weeklyQADock = dock;
@@ -3000,7 +3067,10 @@ function loadCoachings(opts={silent:false}){
     return false;
   }
 
-  coachings = canonicalizeDocumentedCoachings(dock);
+  coachings = gapsHost ? parent.parent.CGData.sources().coaching
+    .filter(c=>!c.repKey.startsWith('unresolved:'))
+    .map(c=>({...c,date:new Date(+c.date),ymd:parent.parent.CGData.day(c.date)}))
+    : canonicalizeDocumentedCoachings(dock);
   coachingTypes = new Set();
   for(const c of coachings) for(const type of coachingRecordTypes(c)) coachingTypes.add(type);
   enabledTypes = new Set(coachingTypeSelection===null ? coachingTypes : coachingTypeSelection.filter(type=>coachingTypes.has(type)));
@@ -3043,8 +3113,21 @@ function refreshFromCache(){
   const retailDock = loadDockObjByKey(dockKeyRetail);
   const referralDock = loadDockObjByKey(dockKeyReferral);
 
-  const retailRows = normalizeWiperRows(canonicalizeStatsRowsFromDock(retailDock, 'Retail'), 'Retail');
-  const referralRows = normalizeWiperRows(canonicalizeStatsRowsFromDock(referralDock, 'Referral'), 'Referral');
+  // Clone the mutable scenario rows into this frame's Date realm. Keep all
+  // raw custom columns while applying the lane's own wiper denominator.
+  function scenarioRows(dock,source){
+    if(!gapsHost) return normalizeWiperRows(canonicalizeStatsRowsFromDock(dock,source),source);
+    const D=parent.parent.CGData, rows=D.sources()[source.toLowerCase()];
+    const fm=parent.parent.CoachToolsKpis.buildFieldMap(rows);
+    const [a,b]=source==='Retail'?[fm.wiperCount,fm.wiperJobs]:[fm.wipersAccept,fm.wipersAsked];
+    return rows.map(({_d,...r})=>{
+      const date=new Date(+_d);
+      return {...r,Source:source,__date:date,__ymd:D.day(_d),__wk:isoWeekKey(date),
+        'Wipers Accepted':a?r[a]:null,'Wipers Offered':b?r[b]:null};
+    });
+  }
+  const retailRows=scenarioRows(retailDock,'Retail');
+  const referralRows=scenarioRows(referralDock,'Referral');
 
   const combinedRaw = [...retailRows, ...referralRows];
   const merged = mergeRetailReferral(combinedRaw, includeRetail, includeReferral);
@@ -3147,7 +3230,7 @@ document.getElementById('editImpactGoal').addEventListener('click',()=>{
   impactGoalValue.value = current ? fmtGoalPercent(current.goal) : '';
   document.getElementById('impactGoalMetric').textContent = editingImpactGoal.goal===null ? `${set.A} ÷ ${set.B}` : editingImpactGoal.label;
   const reset = document.getElementById('impactGoalReset');
-  reset.disabled = !Object.hasOwn(readImpactGoals(),editingImpactGoal.key);
+  reset.disabled = !gapsHost?.hasGoal(editingImpactGoal.key) && !Object.hasOwn(readImpactGoals(),editingImpactGoal.key);
   reset.textContent = editingImpactGoal.goal===null ? 'Clear custom goal' : 'Reset to default';
   impactGoalDialog.showModal();
 });
@@ -3156,6 +3239,7 @@ function saveImpactGoal(rate){
   if(rate===null) delete goals[editingImpactGoal.key];
   else goals[editingImpactGoal.key] = rate;
   localStorage.setItem('impactTool.goals.v1',JSON.stringify(goals));
+  gapsHost?.setGoal(editingImpactGoal.key,rate);
   impactGoalDialog.close();
   renderAll();
 }
@@ -3391,6 +3475,13 @@ document.getElementById('exportPdf').addEventListener('click', async ()=>{
   restoreStaticWorkspace();
   setHeaderH();
   refreshFromCache(); // refresh also populates coaching keys and auto-loads coachings if possible
+  if(gapsHost){
+    const team=document.getElementById('coachSel');
+    if(team && gapsHost.scope.team && Array.from(team.options).some(o=>o.value===gapsHost.scope.team) && team.value!==gapsHost.scope.team && !excluded.size){
+      team.value=gapsHost.scope.team;
+      team.dispatchEvent(new Event('change'));
+    }
+  }
   window.__KPI_IMPACT_READY__ = true;
   window.dispatchEvent(new CustomEvent('kpi-impact:ready'));
   sharedData.activate();

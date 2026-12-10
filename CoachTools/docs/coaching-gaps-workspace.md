@@ -1,0 +1,36 @@
+# Coaching Gaps workspace
+
+Open Coaching Gaps from MyOne. The four tiles share the current authorized data snapshot. Use Back to return from a person or session. Main menu starts a new navigation path. The desktop no longer lists KPI Impact separately. Existing KPI links and saved windows have compatibility routes.
+
+## Where existing work lives
+
+| Previous entry point | Current location |
+| --- | --- |
+| Individual coach timeline, rep search, Quick Focus, secondary KPI, saved goals, date and volume gates | Timelines |
+| Report card, gap list, streaks, recent alerts, reviewed and unreviewed QA, checklist criteria, corrective evidence and disclaimer rules | Timelines and the original report in Rep Details |
+| Coaching lookup, source selectors, reload, settings and help | Timelines controls |
+| Team scores, historical coverage, ranking expansion and corrective analysis | Coach Dashboard → Coach rankings |
+| Team analysis, behaviors, sessions, checklist analysis and saved selections | Analysis → Analysis |
+| List tester, pasted names, file inputs, Time Range Push, individual results and spreadsheet exports | Analysis → List Analysis |
+| Weekly Changes, comparison periods, goal counts, drivers, coaching outcomes and topic filters | Coach Dashboard → Weekly changes & KPI Impact → Expand |
+| Table/Cards, custom pairs, attendance filter, exclusions, alternate totals, coaching notes, goal editor and PDF | Weekly changes & KPI Impact |
+| Heatmap, team breakdown, coaching support, calculator and detailed investigations | Tabs inside Weekly changes & KPI Impact |
+| Shared imports and source management | Existing MyOne Data Manager and import routes |
+| Individual conversation, presentation and print | Employee View |
+
+The scenario tool loads on first use. It retains its own window, exclusions, metric pairs and layout. Use **Use dashboard selection** to apply a single coach, lane and supported metric and week. A custom scenario can differ from the full-team Rep Details baseline. Open a person's coaching history and choose Rep Details, or select the person in the weekly breakdown. The original scenario calculation describes removal. The signed impact in the new reports describes inclusion.
+
+Existing explicit Coaching Gaps goals take precedence over conflicting standard KPI Impact goals. Other saved standard goals carry forward. Custom pairs retain independent goals. No source workbook is rewritten.
+
+## Reading the numbers
+
+- Weeks run Sunday through Saturday in local calendar time. A completed red week enters the 60-day window by its Saturday. Relevant documentation during that week or the following week earns credit. A documented response can count immediately. An unmatched week remains open until its deadline. An elapsed window without verified source coverage is unverified. If the export lacks coverage dates, confirm its actual covered interval under Opportunities. Recheck after a source change.
+- Response ranks require five evaluable opportunities, no unverified opportunities and at least two qualifying coaches in the lane. Small samples are flagged below ten opportunities or three QA evaluations. These are reporting choices. Historical rankings retain their own scope and rules.
+- Team impact equals the pooled rate with the person minus the pooled rate without them. Missing comparison volume gives no impact. Weekly movement separates rate and volume-share effects. Transfers use dated weekly ownership where available. Ambiguous identities can limit attribution. Team-scoped session comparisons can have fewer measured weeks after a transfer.
+- Cash uses consumer appointments and opportunities. Retail wipers use count and jobs. Referral uses accepted and asked, including the offered header alias. Quality uses measured evaluations.
+- The coaching chart compares up to three complete weeks on either side and displays the coaching week for context. Other sessions can overlap. Observed change cannot establish causation.
+- Employee reports expand chosen dates to whole reporting weeks. Turning points require two measured weeks on each side, adequate volume and a sustained change of at least five points. Presentation and print build an employee-only report. Use the explicit print button for a PDF. There is no new external sharing route.
+
+## Verification
+
+Run `node --test tests/*.test.cjs` and `node tests/coaching-gaps-workspace.browser.cjs` from CoachTools with Playwright available. Set CHROMIUM_PATH if needed. The browser test uses synthetic local imports, keyboard navigation, weekly evidence, the opportunity and session views, both lanes, a private print document, the historical KPI export and Back. The existing scope and reload browser tests cover live source and identity changes. Check a representative production export before relying on historical ownership or certifying coverage.

@@ -1,0 +1,188 @@
+'use strict';
+// Run with Node + Playwright. CHROMIUM_PATH may point to an installed Chromium.
+// Synthetic imports live only in an isolated browser context. No live network.
+const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
+const path = require('node:path');
+const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const root = path.resolve(__dirname, '..');
+const mime = {'.css':'text/css','.js':'text/javascript','.html':'text/html','.webp':'image/webp','.png':'image/png','.json':'application/json'};
+async function seed() {
+  await CoachToolsData.ready();
+  CoachToolsStorage.setScope({mode:'all',label:'All people'});
+  const headers = ['Date','Sheet','Name','Consumer Appointments','Consumer Opportunities','Wiper Count','Wiper Jobs','Wipers Accepted','Wipers Asked'];
+  const retail = [headers], referral = [headers];
+  const qa = [['Agent Name','Team','Interaction Start Time','Score','Agent Has Read']];
+  const date = i => new Date(Date.UTC(2026,9,4+i)).toLocaleDateString('en-US',{timeZone:'UTC'});
+  for (let i=0; i<9; i++) {
+    const day = date(7*i);
+    retail.push([day,'Jordan Lee','Avery Reed',[9,10,8,5,11,12,13,10,14][i],20,4,20,9,10],
+      [day,'Jordan Lee','Blair Ellis',18+i%3,30,8,30,1,10],
+      [day,'Casey Hall','Sam Rivera',9+i%4,30,6,30,1,10]);
+    referral.push([day,'Taylor Park','Morgan Wells',0,0,8,10,3,20],
+      [day,'Taylor Park','Drew Lane',0,0,9,10,7,20]);
+    for(const [rep,team] of [['Avery Reed','Jordan Lee'],['Blair Ellis','Jordan Lee'],['Morgan Wells','Taylor Park']]) {
+      qa.push([rep,team,day,80+i,'Yes'],[rep,team,date(7*i+6),84+i,'No']);
+    }
+  }
+  const coaching = [['Associate Name','Job Coach','Date','Coaching Type Multi','Coaching Type','Description'],
+    ['Avery Reed','Jordan Lee','10/25/2026','Appt Rate','1:1 Coaching','Private session on confirming next steps'],
+    ['Avery Reed','Jordan Lee','11/03/2026','Appt Rate','1:1 Coaching','Practice the follow-up question'],
+    ['Avery Reed','Jordan Lee','11/07/2026','Call Quality','1:1 Coaching','Listen and confirm'],
+    ['Morgan Wells','Taylor Park','11/08/2026','Wipers','1:1 Coaching','Discuss replacement timing'],
+    ['Sam Rivera','Casey Hall','12/05/2026','Wipers','1:1 Coaching','Review offer']];
+  const checklist = [['Coach Assigned','Associate Name','Incident Date','Date Served','Action Taken','Incident','Corrective','Description'],
+    ['Jordan Lee','Avery Reed','10/24/2026','10/24/2026','Served','Appointment behavior','Written warning','Confidential checklist']];
+  for (const [key,name,aoa] of [
+    ['weeklyRetail','Retail Weekly',retail],['weeklyReferral','Referral Weekly',referral],
+    ['qa','QA',qa],['documentedCoaching','Documented Coaching',coaching],['checklist','Checklist',checklist]
+  ]) {
+    const fileName = name+'.csv';
+    await CoachToolsData.importDataset(key,{meta:{fileName},workbook:{sheets:['Data'],data:{Data:{aoa}}}},
+      {originalFileName:fileName,scopeSnapshot:{mode:'all'}});
+  }
+}
+async function run(){
+  const browser = await chromium.launch({executablePath:process.env.CHROMIUM_PATH||undefined});
+  try {
+    const page = await browser.newPage({viewport:{width:1440,height:980},timezoneId:'America/New_York',reducedMotion:'reduce'});
+    await page.clock.setFixedTime(new Date('2026-12-10T17:00:00Z'));
+    page.setDefaultTimeout(5500);
+    const errors=[];
+    page.on('pageerror',e=>{console.log(e);errors.push(e.message)});
+    await page.context().route('**/*',async route=>{
+      const url=new URL(route.request().url());
+      const file=path.resolve(root,'.'+decodeURIComponent(url.pathname));
+      if(url.origin!=='http://localhost'||!file.startsWith(root+path.sep)) return route.abort();
+      try {
+        const body=await fs.readFile(file);
+        return route.fulfill({body,contentType:mime[path.extname(file)]||'application/octet-stream'});
+      } catch {
+        console.log('missing',url.pathname);
+        return route.fulfill({status:404});
+      }
+    });
+    await page.goto('http://localhost/apps/coaching-gaps.html');
+    await page.evaluate(seed);
+    await page.reload();
+    await page.waitForFunction(()=>document.querySelector('#dockHint')?.textContent.startsWith('Loaded')&&!sharedReloadJob);
+    const snap=async name=>{
+      if(process.env.CG_SCREENSHOTS) await page.screenshot({path:path.join(process.env.CG_SCREENSHOTS,name+'.png'),animations:'disabled'});
+    };
+    await page.locator('#cgHome [data-page=timelines]').click({trial:true});
+    await snap('menu');
+    const content=page.locator('#cgContent');
+    const go=name=>page.click('[data-page="'+name+'"]:visible');
+    assert.equal(await page.locator('#cgHome img').evaluateAll(es=>es.filter(e=>e.naturalWidth>0).length),4);
+    await page.setViewportSize({width:390,height:844});
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+    await page.setViewportSize({width:1440,height:980});
+    await go('timelines');
+    await page.selectOption('#teamSel','Jordan Lee');
+    await page.click('[data-preset=cash]');
+    await page.fill('#repSearch','Avery');
+    const week=page.locator('[data-cd-week="2026-10-18"]');
+    assert.match(await week.getAttribute('title'),/-10\.67 pp/);
+    await week.press('Enter');
+    const detail=await content.innerText();
+    assert.match(detail,/Oct 18 .* Oct 24/i);
+    assert.match(detail,/28 \/ 50/);
+    assert.match(detail,/20 \/ 30/);
+    assert.match(detail,/QA monitors · 2/);
+    assert.match(detail,/Checklist · 1/);
+    await page.click('#cgBack');
+    assert.equal(await page.inputValue('#repSearch'),'Avery');
+    assert.equal(await page.inputValue('#teamSel'),'Jordan Lee');
+    await go('home');
+    await go('overview');
+    assert.equal(await content.locator('[data-field=team]').inputValue(),'Jordan Lee');
+    await snap('dashboard');
+    await content.getByRole('button',{name:/Cash Appointment Rate/}).click();
+    const row=content.locator('tbody tr').filter({hasText:'2026-10-18'});
+    assert.match(await row.innerText(),/In time/);
+    await row.getByRole('button',{name:/2026-10-25/}).click();
+    const session=content.locator('button[data-event]').filter({hasText:'Private session'}).first();
+    await session.click();
+    const chart=await content.innerText();
+    assert.match(chart,/27 \/ 60/);
+    assert.match(chart,/36 \/ 60/);
+    assert.match(chart,/\+15\.00 pp/);
+    assert.match(chart,/overlap/i);
+    await content.locator('[data-field=window]').selectOption('all');
+    await content.getByRole('button',{name:/Select .*Nov 3/}).press('Enter');
+    assert.match(await content.innerText(),/35 \/ 60/);
+    await session.click();
+    await content.locator('[data-sessions]').evaluate(el=>el.scrollIntoView());
+    await snap('effectiveness');
+    await page.click('#cgBack');
+    assert.ok(await row.isVisible());
+    await go('roster');
+    const sort=content.getByRole('button',{name:/Impact on team rate/});
+    await sort.click();
+    const first=()=>content.locator('tbody tr').first().locator('td').first().innerText();
+    const original=await first();
+    await sort.click();
+    assert.notEqual(await first(),original);
+    await go('health');
+    await content.locator('[data-focus^=w2026]').last().click();
+    await go('home');
+    await go('employee');
+    await content.locator('[data-lane=retail]').click();
+    await content.locator('[data-field=rep]').selectOption('Avery Reed');
+    await content.locator('[data-field=context]').check();
+    await snap('employee');
+    // Capture the print request without opening an OS dialog, then render the same document to PDF.
+    await page.evaluate(()=>{
+      const open=window.open.bind(window);
+      window.open=(...args)=>{
+        const popup=open(...args);
+        popup.print=()=>{ popup.printRequested=true; };
+        return popup;
+      };
+    });
+    const [report]=await Promise.all([page.waitForEvent('popup'),content.locator('[data-action=print]').click()]);
+    await report.waitForFunction(()=>window.printRequested && document.styleSheets.length);
+    await report.waitForLoadState('networkidle');
+    await report.locator('.cge-panel').first().evaluate(el=>el.scrollIntoView());
+    if(process.env.CG_SCREENSHOTS) await report.screenshot({path:path.join(process.env.CG_SCREENSHOTS,'presentation.png'),animations:'disabled'});
+    await report.emulateMedia({media:'print'});
+    const output=await report.locator('main').innerText();
+    assert.match(output,/Avery Reed/);
+    assert.match(output,/Cash Appointment Rate/);
+    assert.doesNotMatch(await report.content(),/Blair Ellis|Sam Rivera|Private session|Confidential checklist|Written warning|Coach rankings/i);
+    const pdf=await report.pdf({printBackground:true});
+    assert.equal(pdf.subarray(0,4).toString(),'%PDF');
+    await report.close();
+    await content.locator('[data-lane=referral]').click();
+    await content.locator('[data-field=rep]').selectOption('Morgan Wells');
+    const referral=await content.innerText();
+    assert.match(referral,/15\.0+%/);
+    assert.equal(await page.evaluate(()=>CGData.period('retail','Jordan Lee','wiperRate','2026-10-18','2026-10-24','Avery Reed').rate),0.2);
+    await go('home');
+    await go('analysis');
+    await go('list');
+    assert.ok(await page.locator('#listAnalysisUpload').count());
+    await go('home');
+    await go('overview');
+    await go('impact');
+    const impact=page.frameLocator('#cgImpact iframe').frameLocator('#kpiFrame');
+    await impact.locator('#coachSel').selectOption('Jordan Lee');
+    await page.click('#cgUseScope');
+    assert.match(await page.locator('#cgScenarioHint').innerText(),/Jordan Lee/);
+    assert.equal(await impact.locator('#coachSel').inputValue(),'Jordan Lee');
+    await impact.getByText('Weekly changes',{exact:true}).first().waitFor();
+    const [download]=await Promise.all([page.waitForEvent('download'),impact.locator('#exportPdf').click()]);
+    assert.equal((await fs.readFile(await download.path())).subarray(0,4).toString(),'%PDF');
+    await impact.getByRole('button',{name:'Open coaching history for Avery Reed'}).click();
+    await impact.locator('#sharedRepLink').click();
+    await content.getByText('Avery Reed',{exact:true}).first().waitFor();
+    assert.match(await content.innerText(),/Impact on team rate/);
+    await page.click('#cgBack');
+    assert.equal(await impact.locator('#coachSel').inputValue(),'Jordan Lee');
+    assert.ok(await impact.locator('#sharedRepLink').isVisible());
+    assert.deepEqual(errors,[]);
+    console.log('Coaching Gaps browser workflow passed, including both lanes, scoped PDF, KPI export and shared details.');
+  } finally { await browser.close(); }
+}
+run().catch(error=>{console.error(error);process.exitCode=1});
+

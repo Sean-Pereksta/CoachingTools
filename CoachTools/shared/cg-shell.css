@@ -1,0 +1,80 @@
+body:not(.cgNative) :is(#topBar,#presetStrip,#activeReportFilters,.scopeShell,#filterBackdrop,#topPanel,#mainWrap,#repTimelineCard),
+body.cgNative .viewTabs.compactTabs,#cgShell [hidden]:is(#cgHome,#cgNav,#cgTabs,#cgContent,#cgImpact){display:none!important}
+body[data-cg-page]:not(.cgNative){background:#f3f6f4!important;color:#173d44;overflow:auto}
+#cgShell{font-family:"Segoe UI",system-ui,sans-serif;color:#183f46;line-height:1.48;min-width:0}
+#cgShell :focus-visible{outline:3px solid #d18113;outline-offset:3px}
+#cgNav,#cgTabs{display:flex;align-items:center;gap:8px;padding:12px clamp(12px,3vw,48px);flex-wrap:wrap}
+#cgNav{background:#10363f;color:white;position:sticky;top:0;z-index:85;box-shadow:0 2px 12px #09282b21}
+#cgNav strong{font-size:19px;margin-left:10px;letter-spacing:-.02em}
+#cgStatus{margin-left:auto;font-size:13px}
+#cgNav button,#cgTabs button{font:650 14px/1.3 "Segoe UI",sans-serif;border-radius:10px;cursor:pointer;padding:10px 15px;min-height:40px;height:auto;box-shadow:none}
+#cgNav button{color:white;background:#204c55;border:1px solid #62838a}
+#cgNav #cgBack{background:#ffce81;color:#17353b;border-color:#ffce81}
+#cgNav button:hover,#cgTabs button:hover{filter:brightness(1.12);text-decoration:underline}
+#cgTabs{background:#fff;border-bottom:1px solid #cededc}
+#cgTabs button{background:#eef4f3;color:#20494c;border:1px solid transparent}
+#cgTabs button[aria-current]{background:#096361;color:#fff}
+#cgContent{max-width:1580px;margin:auto;padding:clamp(12px,2.4vw,36px)}
+#cgImpact iframe{display:block;width:100%;height:calc(100dvh - 198px);min-height:540px;border:0;background:white}
+.cgScenario{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:9px 3vw;font-size:14px}
+.cgScenario button{border:1px solid #8ab4ad;border-radius:9px;background:white;color:#075953;padding:9px 14px;font-weight:650;cursor:pointer}
+body.cgNative #topBar{top:64px}
+
+#cgHome{position:relative;isolation:isolate;overflow:hidden;min-height:100dvh;padding:clamp(24px,5vh,68px) 5vw 20px;color:#143a43;background:#f6f9f6}
+#cgHome:before{content:"";position:absolute;inset:-3%;z-index:-1;background:linear-gradient(115deg,#f6fbf8b5,#fffaf34d 72%),url(../assets/coaching/backdrop.webp) center/cover;animation:cgLight 24s ease-in-out infinite alternate}
+.cgWelcome,.cgTiles,#cgLoad{width:min(1080px,100%);margin-inline:auto}
+.cgWelcome span{color:#186966;font:700 12px "Segoe UI",sans-serif;letter-spacing:.16em}
+#cgHeading{color:#123943;font:500 clamp(38px,5vw,60px)/1.12 Georgia,serif;letter-spacing:-.035em;margin:7px 0 clamp(20px,3vh,32px)}
+.cgTiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(18px,2vw,28px)}
+#cgHome .cgTiles button{position:relative;display:flex;flex-direction:column;align-items:stretch;justify-content:start;text-align:left;white-space:normal;overflow:hidden;cursor:pointer;padding:0;gap:0;height:auto;background:#fff;border:1px solid #d5e3de;border-radius:18px;box-shadow:0 7px 22px #193f4514;color:#123943;transition:border-color .2s,transform .2s,box-shadow .2s;animation:cgEnter .36s ease-out}
+.cgTiles img{display:block;width:100%;height:clamp(145px,20vh,238px);object-fit:cover;object-position:center 40%;filter:brightness(1.1);transition:filter .3s}
+.cgTiles [data-page=overview] img{object-position:center 10%}
+.cgTiles [data-page=employee] img{object-position:center 15%}
+.cgTiles button>span{display:block;padding:18px 72px 22px 24px}
+.cgTiles strong{display:block;font:500 clamp(24px,2.3vw,32px)/1.17 Georgia,serif;letter-spacing:-.02em}
+.cgTiles small{display:block;color:#46616a;font:400 15px/1.45 "Segoe UI",sans-serif;margin-top:6px}
+.cgTiles b{position:absolute;bottom:30px;right:23px;background:#e5f5f0;color:#086b62;border-radius:50%;font:24px/40px system-ui;width:40px;text-align:center}
+#cgHome .cgTiles button:hover{border-color:#65a89c;transform:translateY(-2px);box-shadow:0 12px 27px #193f4525}
+.cgTiles button:hover img{filter:brightness(1.16)}
+.cgTiles button:hover b{background:#086b62;color:white}
+#cgLoad{color:#194649;font-size:13px;margin-top:18px}
+#cgLoad:empty{margin:0}
+@keyframes cgLight{to{transform:scale(1.04) translateX(.8%)}}
+@keyframes cgEnter{from{opacity:.4;transform:translateY(5px)}}
+@media(max-width:720px){.cgTiles{grid-template-columns:1fr}#cgNav{position:relative}body.cgNative #topBar{top:0}#cgNav strong{margin:0}#cgTabs button{padding:8px 10px}.cgTiles button>span{padding:16px 58px 19px 18px}.cgTiles b{right:14px;bottom:26px}}
+@media(prefers-reduced-motion:reduce){#cgShell *,#cgHome:before{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
+@media print{#cgNav,#cgTabs{display:none!important}}
+#cgShell :is(#cgHeading,#cgTitle):focus{outline:none}
+
+/* Center the four color fields on the gap between the tiles, even when
+   the heading wraps or the viewport is taller than the menu. */
+body[data-cg-section="timelines"],.cgTiles [data-page="timelines"]{--cg-wash:#d9edff;--cg-ink:#185684;--cg-edge:#70b3e6}
+body[data-cg-section="overview"],.cgTiles [data-page="overview"]{--cg-wash:#cff4e4;--cg-ink:#086453;--cg-edge:#57b99d}
+body[data-cg-section="employee"],.cgTiles [data-page="employee"]{--cg-wash:#ffe6be;--cg-ink:#8b4909;--cg-edge:#e8ae5f}
+body[data-cg-section="analysis"],.cgTiles [data-page="analysis"]{--cg-wash:#e8dfff;--cg-ink:#604393;--cg-edge:#ad91de}
+.cgTiles{position:relative}
+.cgTiles:before{
+  content:"";position:absolute;inset:calc(-100vh - 52px) min(-52px,calc((100% - 100vw)/2 - 52px));z-index:-1;pointer-events:none;
+  background:conic-gradient(from 0deg at 50% 50%,#90edc6 0 90deg,#c8afff 90deg 180deg,#ffcb80 180deg 270deg,#96ceff 270deg);
+  opacity:.44;filter:blur(12px);mix-blend-mode:multiply;
+}
+#cgHome:before{background-image:linear-gradient(115deg,#ffffff65,#ffffff22),url(../assets/coaching/backdrop.webp)}
+#cgHome .cgTiles button{border-color:color-mix(in srgb,var(--cg-edge) 58%,white)}
+#cgHome .cgTiles button:is(:hover,:focus-visible){border-color:var(--cg-ink);box-shadow:0 10px 32px color-mix(in srgb,var(--cg-edge) 40%,transparent)}
+.cgTiles b{background:var(--cg-wash);color:var(--cg-ink)}
+.cgTiles button:is(:hover,:focus-visible) b{background:var(--cg-ink);color:white}
+body[data-cg-section]:not([data-cg-section="home"]){background:linear-gradient(155deg,var(--cg-wash),#fafcfb 78%) fixed!important}
+#cgNav{background:linear-gradient(105deg,var(--cg-wash),#fff 90%);color:var(--cg-ink);border-bottom:1px solid var(--cg-edge)}
+#cgNav button{background:#fff;border-color:var(--cg-edge);color:var(--cg-ink)}
+#cgNav #cgBack,#cgTabs button[aria-current]{background:var(--cg-ink);border-color:var(--cg-ink);color:white}
+@media(max-width:720px){
+  .cgTiles{grid-auto-rows:1fr}
+  .cgTiles:before{
+    inset:-32px -12vw;
+    background:linear-gradient(#96ceff 0 25%,#90edc6 25% 50%,#ffcb80 50% 75%,#c8afff 75%);
+    opacity:.32;
+  }
+  #cgHome .cgTiles button{box-shadow:0 5px 18px #12394220,0 0 0 8px color-mix(in srgb,var(--cg-wash) 85%,transparent)}
+  #cgHome .cgTiles button>span{background:linear-gradient(110deg,white 28%,var(--cg-wash))}
+  .cgTiles{gap:28px}
+}

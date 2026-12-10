@@ -1,0 +1,79 @@
+/* Coach Dashboard. Keep the legacy timeline, rankings and export styles isolated. */
+.cgd {
+  --deep:#133341; --sea:#07665e; --calm:#526871; --fog:#edf5f4; --edge:#d7e3e4;
+  --rust:#a23728; --honey:#935409;
+  display:grid; grid-template-columns:minmax(0,1fr); gap:17px; color:var(--deep);
+  font:15px/1.48 system-ui,sans-serif; font-variant-numeric:tabular-nums;
+}
+.cgd * { box-sizing:border-box }
+.cgd h2,.cgd h3,.cgd p { margin:0; color:inherit; letter-spacing:normal; text-transform:none }
+.cgd h2 {font:700 clamp(20px,2vw,25px)/1.2 Georgia,serif}
+.cgd h3 {font:700 17px/1.35 system-ui,sans-serif}
+.cgd p,.cgd small {color:var(--calm)}
+.cgd small {display:block; font-size:13px; line-height:1.45; font-weight:450}
+.cgd .d-tag {font:700 11px/1.45 system-ui,sans-serif; color:var(--sea); letter-spacing:.12em; text-transform:uppercase}
+.cgd .d-card,.cgd button.d-card {
+  display:grid; gap:10px; align-content:start; min-width:0; margin:0;
+  padding:clamp(14px,1.8vw,23px); border:1px solid var(--edge); border-radius:16px;
+  background:white; color:var(--deep); text-align:left; box-shadow:0 5px 18px #173d4808;
+}
+.cgd .d-grid {display:grid; gap:14px; grid-template-columns:repeat(auto-fit,minmax(min(255px,100%),1fr))}
+.cgd .d-row,.cgd .d-tools {display:flex; align-items:center; flex-wrap:wrap; gap:10px 16px}
+.cgd .d-tools {align-items:flex-end}
+.cgd .d-split {justify-content:space-between}
+.cgd label {display:grid; gap:4px; min-width:0; color:var(--calm); font:650 13px/1.45 system-ui,sans-serif; margin:0}
+.cgd select,.cgd input,.cgd button {
+  width:auto; height:auto; max-width:100%; padding:8px 12px; margin:0; border:1px solid #b5cccd;
+  border-radius:9px; background:white; color:var(--deep); font:550 14px/1.4 system-ui,sans-serif;
+  box-shadow:none; text-transform:none; letter-spacing:normal; white-space:normal; overflow-wrap:anywhere;
+}
+.cgd button {cursor:pointer; color:var(--sea)}
+.cgd button:hover,.cgd button[aria-pressed=true] {color:#123f46; background:#e4f3ef; border-color:#36827b}
+.cgd button:disabled {cursor:default; opacity:.55}
+.cgd button.d-link {border:0; padding:4px 0; text-align:left; text-decoration:underline; text-underline-offset:3px}
+.cgd :focus-visible {outline:3px solid #b26808; outline-offset:1px}
+.cgd .d-big {font-size:clamp(24px,3vw,34px); line-height:1.1; font-weight:710; letter-spacing:-.035em}
+.cgd .d-up {color:var(--sea)}
+.cgd .d-banner {
+  display:flex; flex-wrap:wrap; align-items:center; gap:14px 30px; padding:18px clamp(18px,3vw,38px);
+  border-radius:18px; background:linear-gradient(95deg,#0e333d 5%,#0e333dea 40%,#0e333d20 92%),url(../assets/coaching/coach.webp) right 46% / cover;
+  color:white;
+}
+.cgd .d-banner h2 {font:500 clamp(27px,3vw,40px)/1.15 Georgia,serif; margin-top:4px; overflow-wrap:anywhere}
+.cgd .d-banner .d-tag {color:#ffe0a7}
+.cgd button.d-score {display:grid; gap:2px; text-align:left; color:white; background:#092c37eb; border-color:#ffffff50; padding:10px 16px}
+.cgd button.d-score:hover {border-color:#ffe0a7}
+.cgd .d-score strong {font-size:19px}
+.cgd .d-score small {color:#dfedeb}
+.cgd .d-down {color:var(--rust)}
+.cgd .d-open {color:var(--honey)}
+.cgd .d-bar {height:6px; background:#e7eeee; border-radius:6px; overflow:hidden}
+.cgd .d-bar i {display:block; height:100%; background:#158576}
+.cgd .d-scroll {min-width:0; max-width:100%; overflow:auto; padding:4px; overscroll-behavior-x:contain}
+.cgd table {width:100%; min-width:0; margin:0; border-collapse:collapse; table-layout:auto; font:14px/1.4 system-ui,sans-serif; background:white}
+.cgd th,.cgd td {position:static; padding:10px; height:auto; text-align:left; vertical-align:middle; color:var(--deep); background:white; border:0; border-bottom:1px solid var(--edge); white-space:normal; min-width:88px; max-width:350px; overflow-wrap:anywhere; font-size:14px; text-transform:none; letter-spacing:normal}
+.cgd th,.cgd th button {background:var(--fog); color:var(--deep)}
+.cgd th button {width:100%; padding:4px 0; border:0; font-weight:700; text-align:left; font-size:13px}
+.cgd tbody tr:hover td {background:#fafbf8}
+.cgd .d-cal {display:flex; gap:4px; max-width:320px; min-width:190px; overflow:auto; padding:4px}
+.cgd .d-cal button {flex:0 0 54px; padding:5px 1px; font-size:12px; border-radius:6px}
+.cgd .d-cal button.d-up {background:#e0f3eb; border-color:#89c7b9}
+.cgd .d-cal button.d-down {background:#ffefe6; border-color:#e7b29d}
+.cgd .d-plot {position:relative; isolation:isolate}
+.cgd .d-plot svg {width:100%; height:164px; display:block; overflow:visible}
+.cgd .d-points {display:grid; position:relative; margin-top:-164px}
+.cgd .d-points button {display:flex; flex-direction:column; justify-content:flex-start; align-items:center; padding:170px 2px 8px; border:1px solid transparent; color:var(--deep); background:transparent; border-radius:5px}
+.cgd .d-points button:hover,.cgd .d-points button[aria-pressed=true] {border-color:var(--sea); background:#1585760d}
+.cgd .d-points small {font-size:12px}
+.cgd .d-list {display:grid; gap:4px}
+.cgd .d-list button {display:flex; justify-content:space-between; align-items:center; gap:12px; text-align:left; border:0; border-bottom:1px solid var(--edge); border-radius:0; padding:10px 3px}
+@media (prefers-reduced-motion:no-preference) {
+  .cgd button.d-card {transition:border-color .18s,box-shadow .18s,transform .18s}
+  .cgd button.d-card:hover {transform:translateY(-2px); box-shadow:0 8px 22px #173d481a}
+  .cgd .d-zoom {animation:cgd-focus .3s ease-out}
+  @keyframes cgd-focus {from {opacity:.4; transform:scale(.965)}}
+}
+@media(max-width:560px) {
+  .cgd .d-tools label,.cgd .d-tools select,.cgd .d-tools input {width:100%}
+  .cgd td,.cgd th {padding:7px}
+}

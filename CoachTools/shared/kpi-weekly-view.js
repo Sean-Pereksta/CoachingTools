@@ -168,7 +168,7 @@
     body.append(heading);
     const grid = table(['Representative','Prior week','Selected week','Team impact','Normal rate','Performance','To goal','Vs prior result']);
     for (const row of report.rows) {
-      const selected = addRow(grid.body,[row.name,pct(row.beforeRate),pct(row.afterRate),pp(row.contribution),
+      const selected = addRow(grid.body,[window.openSharedRep ? button(row.name,()=>window.openSharedRep(row.name,getStart()),"weeklyLink") : row.name,pct(row.beforeRate),pct(row.afterRate),pp(row.contribution),
         row.normWeeks ? `${pct(row.norm)} · ${row.normWeeks} wk` : '—',performanceBadge(row.classification),
         badge(gapLabel(row.goalGap,context.unit),tone(Math.sign(row.goalGap?.count))),
         badge(gapLabel(row.priorGap,context.unit),tone(Math.sign(row.priorGap?.count)))]);
@@ -232,7 +232,7 @@
       const grid = table(['Representative','Coaching records','Before','After','Average change','Documented coaching']);
       for (const rep of outcome.reps) {
         const total = rep.records.reduce((count,sample)=>count+sample.events.length,0);
-        addRow(grid.body,[rep.name,`${rep.coachingCount} of ${total} measured`,pct(rep.before),pct(rep.after),badge(pp(rep.delta),tone(rep.delta)),noteSamples(rep.records)]);
+        addRow(grid.body,[window.openSharedRep ? button(rep.name,()=>window.openSharedRep(rep.name,getStart(),topic),"weeklyLink") : rep.name,`${rep.coachingCount} of ${total} measured`,pct(rep.before),pct(rep.after),badge(pp(rep.delta),tone(rep.delta)),noteSamples(rep.records)]);
       }
       body.append(grid.wrapper);
     } else body.append(empty('No measurable coaching comparisons in this review.'));

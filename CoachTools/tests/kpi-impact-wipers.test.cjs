@@ -6,8 +6,15 @@ const test = require('node:test');
 const vm = require('node:vm');
 
 const source = fs.readFileSync(path.join(__dirname, '../apps/kpi-impact.html'), 'utf8').replace(/\r\n/g, '\n');
-function harness(){
-  const context = vm.createContext({});
+function harness(hostRows){
+  const context = vm.createContext({
+    CoachToolsGapsWeeks: require('../shared/coaching-gaps-week-alignment.js'),
+    gapsHost: Boolean(hostRows),
+    parent: { parent: {
+      CGData: { sources: () => hostRows, day: d => d.toISOString().slice(0,10) },
+      CoachToolsKpis: require('../shared/coachtools-kpis.js')
+    } }
+  });
   vm.runInContext(
     source.slice(source.indexOf('const toNum ='), source.indexOf('/* =========================\n   LocalStorage dock loading')) +
     source.slice(source.indexOf('function normHdr('), source.indexOf('function findDockKey(')) +
@@ -16,8 +23,9 @@ function harness(){
     source.slice(source.indexOf('function computeHeaders('), source.indexOf('function preferConsumerSet(')) +
     source.slice(source.indexOf('function computeTeamMetrics('), source.indexOf('function computeImpacts(')) +
     source.slice(source.indexOf('function metricGoalDefaults('), source.indexOf('function calcPercentile(')) +
+    source.slice(source.indexOf('function scenarioRows('), source.indexOf('const retailRows=scenarioRows(')) +
     `globalThis.api={
-      load:(rows,source)=>normalizeWiperRows(canonicalizeStatsRowsFromDock({sheets:{'Coach Alpha':rows}},source),source),
+      load:(rows,source)=>scenarioRows({sheets:{'Coach Alpha':rows}},source),
       raw:(rows,source)=>canonicalizeStatsRowsFromDock({sheets:{'Coach Alpha':rows}},source),
       normalize:normalizeWiperRows,
       merge:mergeRetailReferral,
@@ -139,6 +147,19 @@ test('cached 450-row parsing chunks use the same source-wide fallback as full pa
     assert.equal(h.metrics(chunkSet).rate,expected);
     assert.equal(h.metrics(chunkSet).rate,fullRate,source+' results must not depend on the parser chunk boundary');
   }
-  assert.match(source,/normalizeWiperRows\(canonicalizeStatsRowsFromDock\(retailDock, 'Retail'\), 'Retail'\)/);
-  assert.match(source,/normalizeWiperRows\(canonicalizeStatsRowsFromDock\(referralDock, 'Referral'\), 'Referral'\)/);
+  assert.match(source,/scenarioRows\(retailDock,\s*'Retail'\)/);
+  assert.match(source,/scenarioRows\(referralDock,\s*'Referral'\)/);
+});
+
+test('embedded scenarios reuse scoped rows, preserve custom columns and keep lane denominators separate',()=>{
+  const original = row({_d:new Date(2026,10,1,12),Custom:42,
+    'Wiper Count':3,'Wiper Jobs':10,'Wipers Accepted':8,'Wipers Asked':20});
+  const h = harness({retail:[original],referral:[original]});
+  const retail = h.load([], 'Retail'), referral = h.load([], 'Referral');
+  assert.equal(retail[0].Custom,42);
+  assert.equal(retail[0].__wk,referral[0].__wk);
+  assert.equal(+retail[0].__date,+original._d);
+  assert.equal(h.metrics(h.select(retail)).rate,.3);
+  assert.equal(h.metrics(h.select(referral)).rate,.4);
+  assert.equal(original['Wipers Accepted'],8);
 });
