@@ -1572,6 +1572,8 @@
 <link rel="stylesheet" href="../shared/cg-employee.css">
 <link rel="stylesheet" href="../shared/cg-health.css">
 <link rel="stylesheet" href="../shared/cg-rankings.css">
+<link rel="stylesheet" href="../shared/cg-timeline.css">
+<script src="../shared/cg-timeline.js"></script>
 </head>
 
 <body>
@@ -2019,6 +2021,7 @@
       <span class="spacer"></span>
       <span class="mono" id="scopeHint" style="color:var(--muted);font-weight:900">—</span>
     </div>
+    <div class="ct-key"><span><b>Weekly trend</b> · Dashed line marks goal</span><span class="ct-key-drop">↘ Drop of 10+ percentage points since last week</span><span>Each chart scales to its range</span></div>
     <div class="repList" id="repList"></div>
   </div>
 </div>
@@ -2305,7 +2308,7 @@
             <li><span class="weekIcon monitorUnread" aria-hidden="true"></span><div><strong>Unreviewed monitor</strong><span>Red outline.</span></div></li>
             <li><span class="weekIcon monitorReviewed" aria-hidden="true"></span><div><strong>Reviewed monitor</strong><span>Green outline and a check mark.</span></div></li>
             <li><span class="weekIcon monitorUnknown" aria-hidden="true"></span><div><strong>Unknown review status</strong><span>Gray headset. No review status was recorded.</span></div></li>
-            <li><span class="helpAlertSample" aria-hidden="true">!</span><div><strong>Concern on another KPI</strong><span>Opens a five-week trend and related records.</span></div></li>
+            <li><img width="32" height="32" alt="" src="../assets/coaching/kpi-watch.svg"><div><strong>Concern on another KPI</strong><span>The chart icon opens a five-week trend and related records. A red descending line on the weekly chart marks a drop of at least 10 percentage points from the previous week. Missing weeks break the line.</span></div></li>
           </ul>
         </section>
       </section>
@@ -6138,7 +6141,7 @@ function recentAlertButton(repName, alert){
   const title = `Concerning ${alert.preset.label} trend`;
   const id = `recent-alert-${encodeURIComponent(repName)}`;
   return `<span class="recentAlertAnchor">
-    <button type="button" class="recentAlertBtn" aria-label="${escAttr(title)}. View trend details" aria-describedby="${escAttr(id)}" aria-haspopup="dialog" data-recent-alert="${escAttr(repName)}">!</button>
+    <button type="button" class="recentAlertBtn" aria-label="${escAttr(title)}. View trend details" aria-describedby="${escAttr(id)}" aria-haspopup="dialog" data-recent-alert="${escAttr(repName)}"><img alt="" width="34" height="34" src="../assets/coaching/kpi-watch.svg"><span>Also review<strong>${escAttr(alert.preset.label)} <span aria-hidden="true">›</span></strong></span></button>
     <span class="recentAlertTip" id="${escAttr(id)}" role="tooltip">
       <strong>${escAttr(title)}</strong><span>${escAttr(fmtPp(alert.trend))} over five weeks · Click to view</span>
     </span>
@@ -8490,7 +8493,7 @@ function render(){
     const ratioTxt = (cor > 0) ? ratioVal.toFixed(2) : String(s.coachTotal||0);
     const ratioClass = (ratioVal > 7) ? 'ratioBad' : (ratioVal > 5) ? 'ratioWarn' : '';
 
-    const buildStackForSummary = (summary, rowLabel='')=>{
+    const buildStackForSummary = (summary, rowLabel='', goal=goalFrac)=>{
       const coachBarHtml = summary.cells.map(c=>{
         const cls = c.coachCount>0 ? 'coach' : '';
         const incCls = c.incCount>0 ? 'incident' : '';
@@ -8511,18 +8514,18 @@ function render(){
           : '';
         return `<div class="seg ${cls} ${coachedCls} ${incCls}"${incStyle} data-rep="${escAttr(summary.repName)}" data-wk="${escAttr(c.wk)}" data-v="${escAttr(vStr)}" data-status="${escAttr(status)}" data-coachcount="${escAttr(String(c.coachCount||0))}">${mk}</div>`;
       }).join('');
-      const scoreLineHtml = summary.cells.map(c=>{
+      const scoreLineHtml = summary.cells.map((c,i)=>{
         if(!c.hasData) return `<div class="scoreSeg na">—</div>`;
         const cls = c.isAbove ? 'good' : 'bad';
-        return `<div class="scoreSeg ${cls}">${(c.v*100).toFixed(1)}%</div>`;
+        return `<div class="scoreSeg ${cls}"><span>${(c.v*100).toFixed(1)}%</span>${CGTimeline.badge(summary.cells,i)}</div>`;
       }).join('');
       const rowCls = rowLabel ? 'timelineRow multi' : 'timelineRow';
       const labelHtml = rowLabel ? `<div class="timelineRowLabel">${escAttr(rowLabel)}</div>` : '';
-      return `<div class="${rowCls}">${labelHtml}<div><div class="coachbar">${coachBarHtml}</div><div class="timeline">${timelineHtml}</div><div class="scoreline">${scoreLineHtml}</div></div></div>`;
+      return `<div class="${rowCls}">${labelHtml}<div>${CGTimeline.plot(summary.cells,goal)}<div class="coachbar">${coachBarHtml}</div><div class="timeline">${timelineHtml}</div><div class="scoreline">${scoreLineHtml}</div></div></div>`;
     };
     const secondarySummary = secondarySummariesByRep.get(s.repName);
     const stackRowsHtml = [buildStackForSummary(s, secondaryKpiDef ? (kpiDef?.label || 'Primary KPI') : '')];
-    if(secondarySummary && secondaryKpiDef) stackRowsHtml.push(buildStackForSummary(secondarySummary, secondaryKpiDef.label));
+    if(secondarySummary && secondaryKpiDef) stackRowsHtml.push(buildStackForSummary(secondarySummary, secondaryKpiDef.label,getGoalFracForKpi(secondaryKpiKey)));
     const repOrb = timelineOrbHtml(s.repName, weeks);
     const disclaimerHtml = disclaimerBannerHtml(s.disclaimer);
 
@@ -8580,6 +8583,7 @@ function render(){
     `;
   }).join('') || `<div class="mono" style="color:var(--muted);font-weight:900">No reps match.</div>`;
 
+  CGTimeline.animate(els.repList);
   els.repList.querySelectorAll('.repNameBtn').forEach(btn=>{
     btn.addEventListener('click', ()=>{
       const rep = btn.getAttribute('data-rep');

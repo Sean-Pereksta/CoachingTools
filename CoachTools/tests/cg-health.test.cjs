@@ -35,10 +35,46 @@ test('Measured zero and decline remain valid outcomes',()=>{
   assert.equal(v.change,-.75);
 });
 
-test('Only explicit imported type fields label the heatmap, even when notes mention practice',()=>{
+test('Practice alone preserves imported type and Quick Focus never supplies a missing type',()=>{
   const {types}=require('../shared/cg-health.js');
   assert.deepEqual(types({raw:{coachingType:'Cash',topics:['Cash']},desc:'We roleplayed'}),['Type not recorded']);
   assert.deepEqual(types({raw:{recordedType:'1:1 Coaching'},desc:'We practiced it'}),['1:1 Coaching']);
+});
+test('Description groups recognize capitalization, spacing, dashes and plurals without changing source evidence',()=>{
+  const {types}=require('../shared/cg-health.js');
+  for(const [label,variants] of [
+    ['Scorecard',['scorecard','SCORE   CARDS','Score-card','score – cards']],
+    ['Team meeting',['Team Meeting','TEAMMEETINGS','team‑meeting','team  -  meetings']]
+  ]){
+    for(const word of variants){
+      const e={raw:{recordedType:'1:1 Coaching'},desc:'Discussed '+word+'.'};
+      assert.deepEqual(types(e),[label+' (description)']);
+      assert.equal(e.raw.recordedType,'1:1 Coaching');
+      assert.deepEqual(types({desc:e.desc}),types(e));
+    }
+  }
+});
+test('Repeated words count once, mixed descriptions match both groups and unrelated words fall back to source',()=>{
+  const {types}=require('../shared/cg-health.js');
+  assert.deepEqual(types({desc:'Scorecards, score-card and team meetings'}),['Scorecard (description)','Team meeting (description)']);
+  assert.deepEqual(types({desc:'scorecarding, steam meeting, team meetinghouse',raw:{recordedType:'1:1 Coaching'}}),['1:1 Coaching']);
+  assert.deepEqual(types({raw:{recordedType:'Scorecard'}}),['Scorecard']);
+});
+test('Combined selection counts a dual match once but preserves separate same-week sessions as evidence',()=>{
+  const {types,selectedEvents}=require('../shared/cg-health.js');
+  const a={rep:'A',week:'2026-10-25',desc:'Scorecards at the team meeting'};
+  const b={...a,desc:'Second scorecard'};
+  const groups=new Map();
+  for(const e of [a,b])for(const name of types(e)){
+    const key=name.toLowerCase();
+    groups.set(key,[...(groups.get(key)||[]),e]);
+  }
+  const combined=selectedEvents(groups,types(a));
+  assert.deepEqual(combined,[a,b]);
+  assert.deepEqual(selectedEvents(groups,['Team meeting (description)']),[a]);
+  const result=paired(combined,()=>session(1,4,2,4));
+  assert.equal(result.n,1);
+  assert.equal(result.rows[0].events.length,2);
 });
 test('Practice matches preserve context including negation, plans and late mentions',()=>{
   const {mention}=require('../shared/cg-health.js');

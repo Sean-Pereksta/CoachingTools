@@ -1,0 +1,57 @@
+/* Keep every week on the same column center as the original events and impact strips. */
+#repTimelineCard{background:linear-gradient(150deg,#f3f9ff,#f8fafc 42%,#eef5fe)}
+#repTimelineHead>div:first-child>div:first-child{font-size:21px;letter-spacing:-.4px;color:#142f50}
+.ct-key{display:flex;flex-wrap:wrap;align-items:center;gap:6px 20px;color:#435c76;font-size:12px;margin:8px 0 15px}
+.ct-key-drop{color:#ac243e;font-weight:750}
+#repList{gap:18px}
+#repList .repRow{--edge:#4388d0;--wash:#edf6ff;background:linear-gradient(110deg,var(--wash),white 52%) top/100% 86px no-repeat,white;border:1px solid #d3e1ed;border-left:4px solid var(--edge);border-radius:18px;padding:16px;gap:9px;box-shadow:0 7px 19px #203c6210;min-width:0;grid-template-columns:minmax(0,1fr)}
+#repList .recentConcern{--edge:#d44d62;--wash:#fff0ee}
+#repList .recentImprovement{--edge:#149174;--wash:#e4faf0}
+#repList .repHead{align-items:center;justify-content:flex-start;background:transparent;padding:0;gap:10px 14px}
+#repList .repHead .repNameBtn{font-size:20px;letter-spacing:-.4px;color:#153d66;text-decoration:none;line-height:1.25;margin-right:auto}
+#repList .repHead .repNameBtn:after{content:' ↗';font-size:15px;color:#3674b2}
+#repList .repHead .repNameBtn:hover{text-decoration:underline}
+#repList .repHead .pill{background:#ffffffbf;border:1px solid #d4e2ef;color:#415675;font-size:12px;font-weight:600;padding:7px 10px}
+#repList .repHead .pill strong{font-size:14px}
+#repList .repMore summary{color:#395674;font-size:12px}
+#repList .recentAlertAnchor{position:relative;inset:auto;max-width:100%}
+#repList .recentAlertBtn{display:flex;gap:9px;text-align:left;align-items:center;padding:5px 12px 5px 6px;border-radius:13px;background:linear-gradient(120deg,#192546,#30446c);color:#ffda89;width:auto;max-width:100%;height:auto;border:1px solid #29345e;box-shadow:0 3px 8px #18295424;font-size:11px;line-height:1.3}
+#repList .recentAlertBtn strong{display:block;color:white;font-size:14px}
+#repList .recentAlertBtn:hover{box-shadow:0 0 0 3px #fbc965}
+#repList .timelineWrap{background:#fff;border:1px solid #d2e1ef;border-radius:13px;padding:8px}
+#repList .timelineDates{border:0;margin:0 0 3px;overflow:hidden;border-radius:8px}
+#repList .timelineDates>div{background:#183758;color:white;border-left:1px solid #ffffff26;font-size:12px;font-variant-numeric:tabular-nums}
+#repList .timelineDates>div:nth-child(even){background:#24486b}
+#repList .weekOrbs{margin-bottom:3px}
+#repList .timelineRowLabel{color:#193854;font-size:13px}
+.ct-plot{height:80px;position:relative;background:linear-gradient(#fff,#f5faff);overflow:hidden}
+.ct-plot svg{display:block}
+.ct-line,.ct-fall{fill:none;stroke:#3376b9;stroke-width:2.6;stroke-linecap:round}
+.ct-fall{stroke:#df3652;stroke-width:3.8}
+.ct-dot{position:absolute;transform:translate(-50%,-50%);box-sizing:border-box;width:11px;height:11px;border:2px solid white;border-radius:50%;background:#078367;box-shadow:0 0 0 1px #07644d}
+.ct-bad{background:#cf3852;box-shadow:0 0 0 1px #ac203d}
+.ct-ring:after{content:'';position:absolute;inset:-7px;border-radius:100%;border:2px solid #e33150}
+#repList .coachbar,#repList .timeline{margin-top:4px}
+#repList .seg.good{background:linear-gradient(90deg,#0b9273,#24b388)}
+#repList .seg.bad{background:linear-gradient(90deg,#d9475e,#f57468)}
+#repList .scoreline{margin-top:4px;align-items:stretch}
+#repList .scoreSeg{display:flex;align-items:center;flex-direction:column;gap:6px;background:#f0f4f8;border:2px solid white;border-radius:10px;padding:8px 0;font-size:16px;font-variant-numeric:tabular-nums}
+#repList .scoreSeg.good{color:#00634c;background:#e1f6ef}
+#repList .scoreSeg.bad{color:#ae233e;background:#fff0ee}
+.ct-drop{display:inline-flex;align-items:center;justify-content:center;gap:3px;background:#b51f40;color:white;font-size:11px;padding:4px 6px;border-radius:8px;white-space:nowrap}
+.ct-drop svg{width:15px;height:14px;fill:none;stroke:currentColor;stroke-width:2.8;stroke-linecap:round;stroke-linejoin:round}
+#repList .timelineMeta{font-size:11px;color:#46617c}
+#repList .cd-strip button.cd-mark{min-height:39px}
+@media (prefers-reduced-motion:no-preference){
+  .ct-fall.ct-arrive{animation:ct-trace .68s ease-out}
+  .ct-ring.ct-arrive:after{animation:ct-pulse .88s .48s ease-out 2}
+  .ct-drop.ct-arrive svg{animation:ct-slide .62s .46s ease-out 2}
+}
+@keyframes ct-trace{from{stroke-dasharray:1;stroke-dashoffset:1}to{stroke-dasharray:1;stroke-dashoffset:0}}
+@keyframes ct-pulse{from{box-shadow:0 0 0 0 #ef244d91}to{box-shadow:0 0 0 13px #ef244d00}}
+@keyframes ct-slide{0%,100%{transform:none}50%{transform:translate(2px,2px)}}
+@media(max-width:650px){
+  #repList .repRow{padding:10px}
+  #repList .recentAlertTip{left:0;right:auto;max-width:65vw}
+}
+@media print{.ct-plot *,.ct-drop{animation:none!important;print-color-adjust:exact}}

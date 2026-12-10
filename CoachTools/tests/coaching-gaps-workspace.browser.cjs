@@ -6,7 +6,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const root = path.resolve(__dirname, '..');
-const mime = {'.css':'text/css','.js':'text/javascript','.html':'text/html','.webp':'image/webp','.png':'image/png','.json':'application/json'};
+const mime = {'.svg':'image/svg+xml','.css':'text/css','.js':'text/javascript','.html':'text/html','.webp':'image/webp','.png':'image/png','.json':'application/json'};
 async function seed() {
   await CoachToolsData.ready();
   CoachToolsStorage.setScope({mode:'all',label:'All people'});
@@ -16,7 +16,8 @@ async function seed() {
   const date = i => new Date(Date.UTC(2026,9,4+i)).toLocaleDateString('en-US',{timeZone:'UTC'});
   for (let i=0; i<9; i++) {
     const day = date(7*i);
-    retail.push([day,'Jordan Lee','Avery Reed',[9,10,8,5,11,12,13,10,14][i],20,4,20,9,10],
+    // A declining Wiper trend triggers the cross-KPI alert on the Cash timeline.
+    retail.push([day,'Jordan Lee','Avery Reed',[9,10,8,5,11,12,13,10,14][i],20,[4,4,4,4,8,7,6,5,4][i],20,9,10],
       [day,'Jordan Lee','Blair Ellis',18+i%3,30,8,30,1,10],
       [day,'Casey Hall','Sam Rivera',9+i%4,30,6,30,1,10,19,20,8,10]);
     referral.push([day,'Taylor Park','Morgan Wells',0,0,8,10,3,20],
@@ -81,6 +82,22 @@ async function run(){
     await page.selectOption('#teamSel','Jordan Lee');
     await page.click('[data-preset=cash]');
     await page.fill('#repSearch','Avery');
+    const timeline=page.locator('[data-timeline-rep="Avery Reed"]');
+    // 50 to 40 is exactly ten points. Two other drops are fifteen points.
+    // The partial week with no measurement must not count as another drop.
+    assert.deepEqual(await timeline.locator('.ct-drop').allTextContents(),['−10.0 pp','−15.0 pp','−15.0 pp']);
+    assert.equal(await timeline.locator('.ct-fall').count(),3);
+    assert.equal(await timeline.locator('.ct-ring').count(),3);
+    assert.equal(await timeline.locator('.ct-arrive').count(),0);
+    assert.equal(await timeline.locator('.ct-drop').first().evaluate(el=>
+      el.getAnimations({subtree:true}).filter(a=>a.playState==='running').length),0);
+    const concern=timeline.locator('[data-recent-alert]');
+    await concern.locator('img').evaluate(img=>img.decode());
+    await concern.press('Enter');
+    assert.ok(await page.locator('.recentTrendChart').isVisible());
+    assert.match(await page.locator('.recentTrendDialog').innerText(),/Wipers/i);
+    await page.keyboard.press('Escape');
+    assert.ok(await page.locator('.recentTrendChart').isHidden());
     const week=page.locator('[data-cd-week="2026-10-18"]');
     assert.match(await week.getAttribute('title'),/-10\.67 pp/);
     await week.press('Enter');

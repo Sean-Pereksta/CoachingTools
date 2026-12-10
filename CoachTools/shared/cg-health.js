@@ -8,19 +8,34 @@
   const monthDay=s=>new Date(s+'T12:00:00Z').toLocaleDateString('en-US',{month:'short',day:'numeric',timeZone:'UTC'});
   const periodLabel=(a,b)=>monthDay(a)+' – '+monthDay(b)+', '+b.slice(0,4);
   const sign=x=>x>0?'+':'';
-  const types=e=>{
+  const importedTypes=e=>{
     const text=String(e.raw?.recordedType??'').trim();
     const names=[...new Set(text.split(/;#?|[,|\n]/).map(t=>t.trim()).filter(Boolean))];
     return names.length?names:['Type not recorded'];
   };
 
-  // Text matches include plans and negations. Never turn a mention into a session type.
-  function mention(desc){
+  function matchDescription(desc,pattern){
     const text=String(desc||'');
-    const match=/\b(?:role[\s-]*play(?:s|ed|ing)?|practi[cs](?:e[ds]?|ing))\b/i.exec(text);
+    const match=pattern.exec(text);
     if(!match)return null;
     const i=match.index,j=i+match[0].length;
-    return {before:(i>80?'...':'')+text.slice(Math.max(0,i-80),i),word:match[0],after:text.slice(j,j+90)+(text.length>j+90?'...':'')};
+    return {i,j,before:(i>80?'...':'')+text.slice(Math.max(0,i-80),i),word:match[0],after:text.slice(j,j+90)+(text.length>j+90?'...':'')};
+  }
+  const mention=desc=>matchDescription(desc,/\b(?:role[\s-]*play(?:s|ed|ing)?|practi[cs](?:e[ds]?|ing))\b/i);
+  // Keep description-derived groups separate even if a source uses the same name.
+  const patterns=[
+    ['Scorecard (description)',/\bscore[\s\u2010-\u2015-]*cards?\b/i],
+    ['Team meeting (description)',/\bteam[\s\u2010-\u2015-]*meetings?\b/i]
+  ];
+  const matches=e=>patterns.map(([name,re])=>({name,hit:matchDescription(e.desc,re)})).filter(x=>x.hit);
+  function types(e){
+    const found=matches(e);
+    return found.length?found.map(x=>x.name):importedTypes(e);
+  }
+  // The same event can occur in both description groups. Deduplicate by event
+  // identity before paired() collapses multiple events in the same rep-week.
+  function selectedEvents(groups,names){
+    return [...new Set(names.flatMap(name=>groups.get(name.toLowerCase())||[]))];
   }
 
   // A person coached twice in one week contributes just one paired change.
@@ -87,7 +102,7 @@
     }
     const beforeAfter=(m,rows,id)=>table(id,'Coaching comparisons by person and week',rows,[
       ['Representative',x=>x.e.rep,x=>button(esc(x.e.rep),()=>details(x.e.rep,x.e.week,x.e.week,endOf(x.e.week),{metric:m}),'d-link')],
-      ['Coaching date and type',x=>x.e.date,x=>x.events.map(e=>eventLink(e,{metric:m})+'<small>'+(id==='chPaired'&&p.mentionsOnly?excerpt(e.desc):esc(String(e.desc||'').slice(0,125)))+'</small>').join('')],
+      ['Coaching date and type',x=>x.e.date,x=>x.events.map(e=>eventLink(e,{metric:m})+evidence(e,id==='chPaired'&&p.mentionsOnly)).join('')],
       ['Before',x=>x.v.before.rate,x=>value(m,x.v.before)+'<small>'+x.v.before.weeks+' / 3 weeks</small>'],
       ['After',x=>x.v.after.rate,x=>value(m,x.v.after)+'<small>'+x.v.after.weeks+' / 3 weeks</small>'],
       ['Observed change',x=>x.v.change,x=>(x.v.pending?'Follow-up pending':!finite(x.v.change)||x.partial?'Insufficient evidence':pill(x.v.change))+
@@ -162,7 +177,7 @@
           ['Vs prior team rate',r=>delta(r.current.rate,old.rate),r=>gap(r.current,old.rate)]
         ],4,-1)+
         (sessions.length?'<h3>Matching sessions this week</h3>'+table('chEvents'+w,'Matching sessions',sessions,[
-          ['Representative',e=>e.rep],['Session',e=>e.date,e=>eventLink(e)],['Notes',e=>e.desc]
+          ['Representative',e=>e.rep],['Session',e=>e.date,e=>eventLink(e)],['Notes',e=>e.desc,e=>evidence(e,false,true)]
         ]):'')+'</div>';
     }
 
@@ -171,6 +186,7 @@
       const max=rows.reduce((n,x)=>Math.max(n,Math.abs(delta(x.rate,period(add(x.week,-7),add(x.week,-1)).rate)||0)),.0001);
       return '<section class="d-card ch-weekly" id="chWeekly" tabindex="-1"><div class="d-row d-split"><div><h2>Weekly changes</h2><small>Open a week for positive and negative drivers. Compare each Sunday–Saturday result with the immediately preceding week.</small></div>'+
         select('weeklyType','Sessions shown',[['','All matching types'],...weeklyTypes.map(t=>[t,t])],weeklyType)+'</div>'+
+        '<small>Description groups use wording in the notes. The filter changes session counts and records only.</small>'+
         '<div class="ch-week-grid" role="table" aria-label="Weekly changes"><div role="row" class="ch-week-head">'+
         ['Reporting week','Prior','Team rate','Weekly change','Vs goal','Sessions'].map(x=>'<span role="columnheader">'+x+'</span>').join('')+'</div>'+
         rows.map(now=>{
@@ -187,9 +203,23 @@
           '<div role="row" id="'+id+'" '+(expanded?'':'hidden')+'><div role="cell" aria-colspan="6">'+(expanded?breakdown(w,now,old):'')+'</div></div>';
         }).join('')+'</div></section>';
     }
-    function excerpt(desc){
-      const hit=mention(desc);
-      return hit?esc(hit.before)+'<mark>'+esc(hit.word)+'</mark>'+esc(hit.after):'';
+    function evidence(e,practice,full=false){
+      const found=matches(e);
+      const snippets=found.map(x=>x.hit);
+      const practiceHit=practice&&mention(e.desc);
+      if(practiceHit)snippets.push(practiceHit);
+      const text=String(e.desc||'');
+      let cursor=0,highlights='';
+      for(const {i,j,word} of snippets.sort((a,b)=>a.i-b.i)){
+        const gap=text.slice(cursor,i);
+        highlights+=!full&&gap.length>170?esc(gap.slice(0,cursor?90:0))+' … '+esc(gap.slice(-80)):esc(gap);
+        highlights+='<mark>'+esc(word)+'</mark>';
+        cursor=j;
+      }
+      highlights+=esc(full?text.slice(cursor):text.slice(cursor,cursor+90)+(text.length>cursor+90?' …':''));
+      return '<div class="ch-evidence"><small>Imported type · '+esc(String(e.raw?.recordedType||'').trim()||'Type not recorded')+'</small>'+
+        found.map(x=>'<span class="ch-source">'+esc(x.name)+'</span>').join('')+
+        '<small class="ch-match">'+(snippets.length?highlights:esc(full?text:text.slice(0,125)))+'</small></div>';
     }
     function outcomes(){
       const rows=new Map(metrics.map(m=>[m,records.get(m).filter(e=>e.date>=start&&(!p.mentionsOnly||mention(e.desc)))]));
@@ -213,10 +243,10 @@
       const disabled=new Set(p.omitTypes||[]);
       const visible=options.filter(t=>!disabled.has(t));
       let detail='';
-      const line=(t,index)=>'<div class="ch-heat-row" role="row"><strong role="rowheader">'+esc(t||'Selected types together')+'</strong>'+
+      const line=(t,index)=>'<div class="ch-heat-row" role="row"><strong role="rowheader">'+(patterns.some(([name])=>name===t)?esc(t.split(' (')[0])+'<small class="ch-source">From description</small>':esc(t||'Selected types together'))+'</strong>'+
         metrics.map(m=>{
           const groups=byType.get(m);
-          const list=t?(groups.get(t.toLowerCase())||[]):[...new Set(visible.flatMap(k=>groups.get(k.toLowerCase())||[]))];
+          const list=selectedEvents(groups,t?[t]:visible);
           if(!list.length)return '<div role="cell" class="ch-empty">No sessions</div>';
           const summary=paired(list,e=>session(m,e)),key=JSON.stringify([t,m]),active=p.heatKey===key;
           if(active){
@@ -238,7 +268,8 @@
       const matrix=[null,...visible].map(line).join('');
       return '<section id="chCoaching" class="d-card" tabindex="-1"><div><h2>Average change after coaching</h2>'+
         '<small>'+periodLabel(start,end)+' · '+esc(L==='retail'?'Retail':'Referral')+' · Select a colored box to see the sessions. Other factors can also affect these results.</small></div>'+
-        '<p>Rows use the imported coaching type or equivalent type field. Missing types stay unclassified.</p>'+
+        '<p>Descriptions mentioning a scorecard or team meeting take priority over the imported type. Open a box to check the original type and highlighted wording, which can include plans or negations.</p>'+
+        '<small>A note mentioning both appears in both rows. The combined row counts each session once and measures each rep-week once. Other sessions use their imported type when available.</small>'+
         '<div class="d-row ch-switch">'+button('Roleplay or practice mentioned',()=>{
           p.mentionsOnly=!p.mentionsOnly;delete p.heatKey;p.tables={};rerender();
         },'','data-focus="practice-mentions" aria-pressed="'+!!p.mentionsOnly+'"')+
@@ -263,7 +294,7 @@
         .map(([id,label])=>button(label+' ↓',()=>jump(id))).join('')+'</nav>';
     return '<div class="ch-health">'+links+headline()+weekly()+outcomes()+'<div id="chTrend" tabindex="-1">'+chart(points,selected)+'</div></div>';
   }
-  const api={render,paired,mention,types};
+  const api={render,paired,mention,types,selectedEvents};
   if(typeof module==='object'&&module.exports)module.exports=api;
   else root.CGHealth=api;
 })(globalThis);

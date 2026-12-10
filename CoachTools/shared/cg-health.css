@@ -81,3 +81,11 @@
 .cgd .ch-stat:first-child{background:linear-gradient(125deg,var(--wash),var(--pale));color:var(--deep-accent)}
 .cgd .ch-jump button{border-radius:22px;padding:8px 18px}
 .cgd .ch-health .ch-switch button[aria-pressed=true]{background:var(--accent);color:white}
+.cgd .ch-health .ch-source{
+  display:block;width:fit-content;margin:4px 0;padding:3px 8px;
+  border:1px solid var(--rim);border-radius:10px;background:var(--wash);
+  color:var(--deep-accent);font-size:12px;font-weight:700;line-height:1.35;
+}
+.cgd .ch-evidence{white-space:normal;overflow-wrap:anywhere;max-width:44ch;line-height:1.45;margin-bottom:8px}
+.cgd .ch-evidence .ch-match{white-space:pre-wrap}
+.cgd .ch-match mark{background:#ffe29a;color:#392900;border-radius:3px;padding:0 2px;font-weight:750}
