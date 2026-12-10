@@ -13,7 +13,7 @@ Open Coaching Gaps from MyOne. The four tiles share the current authorized data 
 | Team analysis, behaviors, sessions, checklist analysis and saved selections | Analysis → Analysis |
 | List tester, pasted names, file inputs, Time Range Push, individual results and spreadsheet exports | Analysis → List Analysis |
 | Weekly changes, positive and negative drivers, average change by coaching type and Team Summary | Coach Dashboard > Team health |
-| Coaching effectiveness | Coach Dashboard > Roster > gold button beside a name |
+| Coaching effectiveness | Coach Dashboard > Roster > Coaching effectiveness button beside a name |
 | Follow-up by week and coach comparison | Coach Dashboard > Opportunities |
 | Table/Cards, custom pairs, attendance filter, exclusions, alternate totals, coaching notes, goal editor and PDF | Coach Dashboard > Impact & scenarios |
 | Heatmap, team breakdown, coaching support, calculator and detailed investigations | Tabs inside Coach Dashboard > Impact & scenarios |
@@ -21,6 +21,10 @@ Open Coaching Gaps from MyOne. The four tiles share the current authorized data 
 | Individual conversation, presentation and print | Employee View |
 
 Cash uses blue, Wipers teal and Call Quality violet. A checkmark identifies the selected metric. In Team health, expand a week to see changes in performance and volume mix. The coaching grid shows observed changes and sample sizes. Select a cell to inspect its evidence.
+
+Roster buttons summarize Quick Focus coaching weeks in the selected range for the selected KPI. Green means a higher weighted average afterwards, red means lower, and neutral means flat at displayed precision or no usable comparison. The signed change is in percentage points. Count each coached person-week once. Compare measured rates within three weeks on either side, skipping the coaching week and pending or unmeasurable pairs. Weight both sides by the smaller volume. The count shows how much evidence is available. A single comparison can color a button and does not establish a pattern or cause.
+
+The Team health grid uses the explicit coaching, session, meeting, type or category field. Missing types display as **Type not recorded**. KPI topics still determine relevance. The optional **Roleplay or practice mentioned** filter checks imported descriptions for roleplay and practice wording. Open a cell to read the highlighted text. Plans and negations can match. Silence leaves practice unknown. This filter never creates a coaching type, changes an employee record or affects the Roster average.
 
 In Employee View, search by employee and check the coach alongside the name. Include relevant coaching dates to select a session on a chart, compare before and after, then return to the full trend. Choose the measures and summary sections before presenting. Review markers distinguish reviewed, unreviewed and unknown records.
 

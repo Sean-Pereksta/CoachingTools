@@ -34,3 +34,19 @@ test('Measured zero and decline remain valid outcomes',()=>{
   assert.equal(v.after,0);
   assert.equal(v.change,-.75);
 });
+
+test('Only explicit imported type fields label the heatmap, even when notes mention practice',()=>{
+  const {types}=require('../shared/cg-health.js');
+  assert.deepEqual(types({raw:{coachingType:'Cash',topics:['Cash']},desc:'We roleplayed'}),['Type not recorded']);
+  assert.deepEqual(types({raw:{recordedType:'1:1 Coaching'},desc:'We practiced it'}),['1:1 Coaching']);
+});
+test('Practice matches preserve context including negation, plans and late mentions',()=>{
+  const {mention}=require('../shared/cg-health.js');
+  for(const text of ['roleplay','role-playing','Role played','practiced','practising','practice']){
+    assert.equal(mention('x'.repeat(200)+' '+text+' today').word,text);
+  }
+  assert.match(mention('We did not practice today').before,/did not/);
+  assert.equal(mention('Plan to roleplay next week').after,' next week');
+  assert.equal(mention('practical advice'),null);
+  assert.equal(mention(undefined),null);
+});

@@ -2706,6 +2706,8 @@ function canonicalizeDocumentedCoachings(dockObj){
         wk: isoWeekKey(d),
         types,
         topics:splitTypes(typeMulti), coachingType:String(typeSingle??"").trim(),
+        // Keep loose topic matching for existing reports. Only explicit type fields label heatmap rows.
+        recordedType:String(pickFieldFromRowLoose(r,["coaching type","session type","meeting type","coaching category","type","category"])??"").trim(),
         desc: String(descRaw ?? "").trim(),
         _sourceSheet: pack.sheetName || dockObj?.meta?.sourceSheet || ''
       });

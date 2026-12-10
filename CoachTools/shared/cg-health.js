@@ -9,10 +9,19 @@
   const periodLabel=(a,b)=>monthDay(a)+' – '+monthDay(b)+', '+b.slice(0,4);
   const sign=x=>x>0?'+':'';
   const types=e=>{
-    const text=String(e.raw?.coachingType||'').trim();
+    const text=String(e.raw?.recordedType??'').trim();
     const names=[...new Set(text.split(/;#?|[,|\n]/).map(t=>t.trim()).filter(Boolean))];
     return names.length?names:['Type not recorded'];
   };
+
+  // Text matches include plans and negations. Never turn a mention into a session type.
+  function mention(desc){
+    const text=String(desc||'');
+    const match=/\b(?:role[\s-]*play(?:s|ed|ing)?|practi[cs](?:e[ds]?|ing))\b/i.exec(text);
+    if(!match)return null;
+    const i=match.index,j=i+match[0].length;
+    return {before:(i>80?'...':'')+text.slice(Math.max(0,i-80),i),word:match[0],after:text.slice(j,j+90)+(text.length>j+90?'...':'')};
+  }
 
   // A person coached twice in one week contributes just one paired change.
   // Weight both rates by the smaller side so their difference uses identical weights.
@@ -78,7 +87,7 @@
     }
     const beforeAfter=(m,rows,id)=>table(id,'Coaching comparisons by person and week',rows,[
       ['Representative',x=>x.e.rep,x=>button(esc(x.e.rep),()=>details(x.e.rep,x.e.week,x.e.week,endOf(x.e.week),{metric:m}),'d-link')],
-      ['Coaching date and type',x=>x.e.date,x=>x.events.map(e=>eventLink(e,{metric:m})+'<small>'+esc(String(e.desc||'').slice(0,125))+'</small>').join('')],
+      ['Coaching date and type',x=>x.e.date,x=>x.events.map(e=>eventLink(e,{metric:m})+'<small>'+(id==='chPaired'&&p.mentionsOnly?excerpt(e.desc):esc(String(e.desc||'').slice(0,125)))+'</small>').join('')],
       ['Before',x=>x.v.before.rate,x=>value(m,x.v.before)+'<small>'+x.v.before.weeks+' / 3 weeks</small>'],
       ['After',x=>x.v.after.rate,x=>value(m,x.v.after)+'<small>'+x.v.after.weeks+' / 3 weeks</small>'],
       ['Observed change',x=>x.v.change,x=>(x.v.pending?'Follow-up pending':!finite(x.v.change)||x.partial?'Insufficient evidence':pill(x.v.change))+
@@ -178,8 +187,12 @@
           '<div role="row" id="'+id+'" '+(expanded?'':'hidden')+'><div role="cell" aria-colspan="6">'+(expanded?breakdown(w,now,old):'')+'</div></div>';
         }).join('')+'</div></section>';
     }
+    function excerpt(desc){
+      const hit=mention(desc);
+      return hit?esc(hit.before)+'<mark>'+esc(hit.word)+'</mark>'+esc(hit.after):'';
+    }
     function outcomes(){
-      const rows=new Map(metrics.map(m=>[m,records.get(m).filter(e=>e.date>=start)]));
+      const rows=new Map(metrics.map(m=>[m,records.get(m).filter(e=>e.date>=start&&(!p.mentionsOnly||mention(e.desc)))]));
       const labels=new Map(),byType=new Map();
       for(const [m,list] of rows){
         const groups=new Map();
@@ -225,6 +238,11 @@
       const matrix=[null,...visible].map(line).join('');
       return '<section id="chCoaching" class="d-card" tabindex="-1"><div><h2>Average change after coaching</h2>'+
         '<small>'+periodLabel(start,end)+' · '+esc(L==='retail'?'Retail':'Referral')+' · Select a colored box to see the sessions. Other factors can also affect these results.</small></div>'+
+        '<p>Rows use the imported coaching type or equivalent type field. Missing types stay unclassified.</p>'+
+        '<div class="d-row ch-switch">'+button('Roleplay or practice mentioned',()=>{
+          p.mentionsOnly=!p.mentionsOnly;delete p.heatKey;p.tables={};rerender();
+        },'','data-focus="practice-mentions" aria-pressed="'+!!p.mentionsOnly+'"')+
+        '<small>'+(p.mentionsOnly?'Showing matching descriptions only. Select a box to read the highlighted wording. A mention may describe a plan or something that did not happen.':'Optional keyword filter on coaching descriptions. A mention does not confirm practice.')+'</small></div>'+
         (options.length?'<div class="d-row ch-switch">'+
           button('All types',()=>{p.omitTypes=[];rerender()})+button('Clear',()=>{p.omitTypes=options.slice();rerender()})+
           options.map((t,i)=>button(esc(t),()=>{disabled.has(t)?disabled.delete(t):disabled.add(t);p.omitTypes=[...disabled];rerender()},'','aria-pressed="'+!disabled.has(t)+'" data-focus="type-'+i+'"')).join('')+'</div>'+
@@ -232,7 +250,7 @@
           '<div class="d-scroll" tabindex="0" role="region" aria-label="Coaching outcomes by type"><div class="ch-matrix" role="table" aria-label="Average observed change by coaching type" style="--ch-cols:'+metrics.length+'"><div role="row" class="ch-heat-row"><span role="columnheader">Coaching type</span>'+
           metrics.map(m=>'<strong role="columnheader">'+esc(D.label(L,m))+'</strong>').join('')+'</div>'+matrix+'</div></div>'+detail+
           '<small>Each column uses that KPI’s Quick Focus matches. Each coached rep-week counts once per row. Compare the three weeks before and after, skipping the coaching week and missing volume. Wait for the full follow-up window through '+A+'. Weight each measurable pair by its smaller volume. Unlike the headline, this includes repeat weeks and partial samples. Overlapping sessions can affect results.</small>':
-          '<p>No matching sessions in the selected window. Check the coaching source or choose more weeks.</p>')+'</section>';
+          (p.mentionsOnly?'<p>No matching wording in available descriptions. Practice status is unknown.</p>':'<p>No matching sessions in the selected window. Check the coaching source or choose more weeks.</p>'))+'</section>';
     }
     const jump=id=>{
       const node=document.getElementById(id);
@@ -245,7 +263,7 @@
         .map(([id,label])=>button(label+' ↓',()=>jump(id))).join('')+'</nav>';
     return '<div class="ch-health">'+links+headline()+weekly()+outcomes()+'<div id="chTrend" tabindex="-1">'+chart(points,selected)+'</div></div>';
   }
-  const api={render,paired};
+  const api={render,paired,mention,types};
   if(typeof module==='object'&&module.exports)module.exports=api;
   else root.CGHealth=api;
 })(globalThis);

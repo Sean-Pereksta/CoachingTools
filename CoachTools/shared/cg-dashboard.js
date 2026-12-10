@@ -283,13 +283,46 @@
       const priorStart=add(start,-days), priorEnd=add(start,-1);
       const weeks=D.weeks(start,finish), latest=weeks.at(-1);
       const byRep=new Map(), latestRed=new Map();
-      for(const e of D.events(L,T,M,start,finish)) if(!byRep.has(e.rep)) byRep.set(e.rep,e);
+      for(const e of D.events(L,T,M,start,finish)){
+        if(!byRep.has(e.rep))byRep.set(e.rep,[]);
+        byRep.get(e.rep).push(e);
+      }
       for(const x of D.opportunities(L,T,M,A)) if(!latestRed.has(x.rep)||latestRed.get(x.rep).week<x.week) latestRed.set(x.rep,x);
       const rows=D.reps(L,T,start,finish).filter(rep=>!p.find||rep.toLowerCase().includes(p.find.toLowerCase())).map(rep=>{
         const current=period(start,finish,rep), prior=period(priorStart,priorEnd,rep);
         const change=finite(prior.rate)&&finite(current.rate)?current.rate-prior.rate:null;
-        return {rep,current,prior,change,event:byRep.get(rep),red:latestRed.get(rep)};
+        return {rep,current,prior,change,event:byRep.get(rep)?.[0],red:latestRed.get(rep)};
       });
+      // The table calls cell renderers only for its visible page. Avoid computing
+      // seven-week comparisons for everyone else on search, sort or pagination.
+      function effectiveness(x){
+        const supported=D.metrics(L).includes(M);
+        const events=supported ? byRep.get(x.rep)||[] : [];
+        const summary=CGHealth.paired(events,e=>D.session(L,T,M,e,A));
+        const {n,pending,missing,before,after}=summary;
+        const change=finite(summary.change)&&Math.abs(summary.change)<.00005?0:summary.change;
+        const state=!finite(change)||change===0?'neutral':change>0?'positive':'negative';
+        const result=finite(change)?sign(change)+(change*100).toFixed(2)+' pp':
+          !supported?'No preset':pending?'Pending':missing?'Insufficient data':'No matching sessions';
+        const measured=num(n)+' measured rep-week'+(n===1?'':'s');
+        const hint=laneLabel(L)+' · '+metric+' · '+start+' through '+finish+'. '+result+' · '+measured+'. '+
+          (supported?'Quick Focus sessions are grouped once per representative and coaching week. '+
+            'Compare three complete weeks before and after, excluding the coaching week, as of '+A+'. '+
+            'Both sides use the smaller measured volume as the weight. '+
+            (n?'Weighted before '+pct(before)+' and after '+pct(after)+'. ':'')+
+            pending+' pending, '+missing+' without paired evidence. Observed changes can have other causes. ':
+            'This metric has no Quick Focus preset. ')+
+          'Open the chart to explore individual sessions across all dates.';
+        const id='d-effect-hint-'+commands.length;
+        return button('<span>'+CG.icon('effectiveness')+' Coaching effectiveness</span><strong>'+result+
+          '</strong><small>'+measured+'</small>',()=>{
+            CG.go('roster',{...structuredClone(p),reveal:true,session:{...scope,rep:x.rep,start,end:finish,
+              eventId:x.event?.id,window:'all',filter:'focus'}});
+          },'d-show-effect d-effect-'+state,'aria-label="Coaching effectiveness for '+esc(x.rep)+
+            '" aria-expanded="'+(p.session?.rep===x.rep)+'" data-focus="effect-'+esc(x.rep)+
+            '" title="'+esc(hint)+'" aria-describedby="'+id+'"')+
+          '<small class="d-effect-hint" id="'+id+'" role="tooltip">'+esc(hint)+'</small>';
+      }
       const calendar=x=>'<div class="d-cal" data-scroll="cal'+esc(x.rep)+'">'+weeks.map(w=>{
         const v=period(w<start?start:w,endOf(w)>finish?finish:endOf(w),x.rep);
         const measured=finite(v.rate)&&finite(goal);
@@ -305,9 +338,7 @@
         '. Select a date for evidence. Sort the calendar by the final week.</small>'+
         table('roster','Representative roster',rows,[
           ['Representative',x=>x.rep,x=>'<div class="d-person">'+repLink(x.rep,latest,start,finish)+
-            button(CG.icon('effectiveness')+' Coaching effectiveness',()=>{
-              CG.go('roster',{...structuredClone(p),reveal:true,session:{...scope,rep:x.rep,start,end:finish,window:'all',filter:'focus'}});
-            },'d-show-effect','aria-label="Coaching effectiveness for '+esc(x.rep)+'" aria-expanded="'+(p.session?.rep===x.rep)+'" data-focus="effect-'+esc(x.rep)+'"')+'</div>'],
+            effectiveness(x)+'</div>'],
           ['Result',x=>x.current.rate,x=>pct(x.current.rate)],
           ['Volume',x=>x.current.d,x=>count(x.current)],
           ['Change',x=>x.change,x=>pp(x.change)+'<small>Prior '+pct(x.prior.rate)+'</small>'],
