@@ -2021,7 +2021,7 @@
       <span class="spacer"></span>
       <span class="mono" id="scopeHint" style="color:var(--muted);font-weight:900">—</span>
     </div>
-    <div class="ct-key"><span><b>Weekly trend</b> · Dashed line marks goal</span><span class="ct-key-drop">↘ Drop of 10+ percentage points since last week</span><span>Each chart scales to its range</span></div>
+    <div class="ct-key"><span><b>Weekly trend</b> · Dashed line marks goal</span><span class="ct-key-gain">↗ Gain of 10+ points</span><span class="ct-key-drop">↘ Drop of 10+ points</span><span>Compared with last week · Crown marks a new high so far on a big gain</span><span>Each chart scales to its range</span></div>
     <div class="repList" id="repList"></div>
   </div>
 </div>
@@ -2308,7 +2308,7 @@
             <li><span class="weekIcon monitorUnread" aria-hidden="true"></span><div><strong>Unreviewed monitor</strong><span>Red outline.</span></div></li>
             <li><span class="weekIcon monitorReviewed" aria-hidden="true"></span><div><strong>Reviewed monitor</strong><span>Green outline and a check mark.</span></div></li>
             <li><span class="weekIcon monitorUnknown" aria-hidden="true"></span><div><strong>Unknown review status</strong><span>Gray headset. No review status was recorded.</span></div></li>
-            <li><img width="32" height="32" alt="" src="../assets/coaching/kpi-watch.svg"><div><strong>Concern on another KPI</strong><span>The chart icon opens a five-week trend and related records. A red descending line on the weekly chart marks a drop of at least 10 percentage points from the previous week. Missing weeks break the line.</span></div></li>
+            <li><img width="32" height="32" alt="" src="../assets/coaching/kpi-watch.svg"><div><strong>Concern on another KPI</strong><span>The chart icon opens a five-week trend and related records. A rise or fall of at least 10 percentage points gets a green or red highlight. On a big gain, a flag marks crossing goal and a crown marks a new high since the start of the visible range. Missing weeks break the line.</span></div></li>
           </ul>
         </section>
       </section>
@@ -8514,10 +8514,11 @@ function render(){
           : '';
         return `<div class="seg ${cls} ${coachedCls} ${incCls}"${incStyle} data-rep="${escAttr(summary.repName)}" data-wk="${escAttr(c.wk)}" data-v="${escAttr(vStr)}" data-status="${escAttr(status)}" data-coachcount="${escAttr(String(c.coachCount||0))}">${mk}</div>`;
       }).join('');
+      const moves = CGTimeline.badges(summary.cells);
       const scoreLineHtml = summary.cells.map((c,i)=>{
         if(!c.hasData) return `<div class="scoreSeg na">—</div>`;
         const cls = c.isAbove ? 'good' : 'bad';
-        return `<div class="scoreSeg ${cls}"><span>${(c.v*100).toFixed(1)}%</span>${CGTimeline.badge(summary.cells,i)}</div>`;
+        return `<div class="scoreSeg ${cls}"><span>${(c.v*100).toFixed(1)}%</span>${moves[i]}</div>`;
       }).join('');
       const rowCls = rowLabel ? 'timelineRow multi' : 'timelineRow';
       const labelHtml = rowLabel ? `<div class="timelineRowLabel">${escAttr(rowLabel)}</div>` : '';

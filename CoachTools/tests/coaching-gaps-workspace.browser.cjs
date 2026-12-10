@@ -88,6 +88,18 @@ async function run(){
     assert.deepEqual(await timeline.locator('.ct-drop').allTextContents(),['−10.0 pp','−15.0 pp','−15.0 pp']);
     assert.equal(await timeline.locator('.ct-fall').count(),3);
     assert.equal(await timeline.locator('.ct-ring').count(),3);
+    const gains=timeline.locator('.ct-gain');
+    assert.equal(await gains.count(),2);
+    assert.match(await gains.nth(0).innerText(),/\+30\.0 pp/);
+    assert.match(await gains.nth(1).innerText(),/\+20\.0 pp/);
+    assert.equal(await timeline.locator('.ct-rise').count(),2);
+    assert.equal(await timeline.locator('.ct-burst').count(),2);
+    const wins=timeline.locator('.ct-win');
+    // Both gains reach a new window high. Only the first crosses the goal.
+    assert.deepEqual(await wins.first().locator('.ct-awards span').allTextContents(),['Goal met','New high']);
+    assert.deepEqual(await wins.last().locator('.ct-awards span').allTextContents(),['New high']);
+    assert.match(await wins.first().getAttribute('aria-label'),/Reached goal.*Highest measured/);
+    assert.doesNotMatch(await wins.last().getAttribute('aria-label'),/Reached goal/);
     assert.equal(await timeline.locator('.ct-arrive').count(),0);
     assert.equal(await timeline.locator('.ct-drop').first().evaluate(el=>
       el.getAnimations({subtree:true}).filter(a=>a.playState==='running').length),0);
@@ -98,6 +110,20 @@ async function run(){
     assert.match(await page.locator('.recentTrendDialog').innerText(),/Wipers/i);
     await page.keyboard.press('Escape');
     assert.ok(await page.locator('.recentTrendChart').isHidden());
+    await page.click('[data-preset=callQuality]');
+    const busy=timeline.locator('.weekOrbCol').filter({has:page.locator('.weekOrb.coaching')});
+    const icons=busy.locator('.weekOrb');
+    assert.equal(await icons.count(),3);
+    const col=await busy.boundingBox();
+    for(const icon of await icons.all()){
+      const rect=await icon.boundingBox();
+      assert.ok(rect.width>=38&&rect.height>=38);
+      assert.ok(rect.x>=col.x&&rect.x+rect.width<=col.x+col.width);
+      await icon.click();
+      assert.ok(await page.locator('#itemModalOverlay').isVisible());
+      await page.click('#itemModalClose');
+    }
+    await page.click('[data-preset=cash]');
     const week=page.locator('[data-cd-week="2026-10-18"]');
     assert.match(await week.getAttribute('title'),/-10\.67 pp/);
     await week.press('Enter');

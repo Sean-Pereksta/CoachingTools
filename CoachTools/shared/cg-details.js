@@ -9,8 +9,13 @@
   const finite = Number.isFinite;
   const number = n => finite(n) ? n.toLocaleString('en-US',{maximumFractionDigits:2}) : '—';
   const rate = (n,digits=1) => finite(n) ? (n*100).toFixed(digits)+'%' : 'Unavailable';
-  const signed = n => finite(n) ? (n>0?'+':'')+(n*100).toFixed(2)+' pp' : 'Unavailable';
-  const tone = n => n>0?'cd-pos':n<0?'cd-neg':'';
+  // Keep the sign and color consistent with the displayed precision.
+  const points = n => finite(n) ? Number((n*100).toFixed(2)) : null;
+  const signed = n => {
+    const v=points(n);
+    return v===null?'Unavailable':(v>0?'+':'')+v.toFixed(2)+' pp';
+  };
+  const tone = n => points(n)>0?'cd-pos':points(n)<0?'cd-neg':'';
   const date = (d,year=true) => d ? new Date(d+'T12:00:00').toLocaleDateString('en-US',
     {month:'short',day:'numeric',year:year?'numeric':undefined}) : '—';
   const range = (a,b) => date(a,a?.slice(0,4)!==b?.slice(0,4))+' – '+date(b);

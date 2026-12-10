@@ -55,3 +55,54 @@
   #repList .recentAlertTip{left:0;right:auto;max-width:65vw}
 }
 @media print{.ct-plot *,.ct-drop{animation:none!important;print-color-adjust:exact}}
+.ct-key-gain{color:#006a4e;font-weight:750}
+.ct-rise{fill:none;stroke:#00946c;stroke-width:4;stroke-linecap:round}
+.ct-burst:before,.ct-burst:after{content:'';position:absolute;pointer-events:none;border-radius:50%}
+.ct-burst:before{inset:-7px;border:2px solid #e9a60d;box-shadow:0 0 0 3px #ffd04f36}
+.ct-burst:after{inset:1px;background:transparent;opacity:0;box-shadow:0 -16px #e7a500,11px -11px #009776,16px 0 #ebaa08,11px 11px #009776,0 16px #d59604,-11px 11px #009776,-16px 0 #e7a500,-11px -11px #009776}
+.ct-win,.ct-awards{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:5px}
+.ct-win{flex-direction:column;width:100%}
+.ct-gain{display:inline-flex;align-items:center;gap:3px;border-radius:8px;padding:4px 6px;font-size:11px;background:linear-gradient(115deg,#005742,#008063);color:#fff;white-space:nowrap}
+.ct-gain svg{width:15px;height:14px;fill:none;stroke:#ffdd72;stroke-width:2.8;stroke-linejoin:round;stroke-linecap:round}
+.ct-awards{gap:3px}
+.ct-awards span{display:inline-flex;align-items:center;gap:3px;background:#fff6d8;border:1px solid #edc75b;border-radius:6px;color:#644209;padding:2px 4px;font-size:10px;font-weight:750}
+.ct-awards svg{width:13px;height:13px;fill:#ffcb38;stroke:#754808;stroke-width:1.8;stroke-linejoin:round}
+@media (prefers-reduced-motion:no-preference){
+  .ct-rise.ct-arrive{animation:ct-trace .68s ease-out}
+  .ct-burst.ct-arrive:after{animation:ct-sparks 1.15s .44s ease-out}
+  .ct-burst.ct-arrive:before{animation:ct-glow 1.15s .44s ease-out}
+  .ct-gain.ct-arrive svg{animation:ct-lift .64s .46s ease-out 2}
+}
+@keyframes ct-sparks{0%{opacity:0;transform:scale(.38) rotate(-16deg)}25%{opacity:1}100%{opacity:0;transform:scale(1.8) rotate(28deg)}}
+@keyframes ct-glow{35%{box-shadow:0 0 0 7px #ffca4666,0 0 17px #f5aa1e}}
+@keyframes ct-lift{0%,100%{transform:none}50%{transform:translate(2px,-3px)}}
+/* Center a single event on its date. Busy weeks grow vertically inside their own column. */
+.timelineScroller .weekOrbs{min-height:0;margin:0 0 4px;align-items:stretch}
+.timelineScroller .weekOrbCol{
+  display:flex;flex-wrap:wrap;align-items:center;align-content:flex-end;justify-content:center;
+  min-height:0;gap:6px;padding:7px 3px;box-sizing:border-box;transform:none;
+  box-shadow:inset 1px 0 #dce7f2;background:linear-gradient(#f6faff,#fff)
+}
+.timelineScroller .weekOrbCol:first-child{box-shadow:none}
+.timelineScroller .weekOrb{
+  --rim:#72a9ec;--tint:#dceeff;
+  position:relative;width:38px;height:38px;box-sizing:border-box;flex:none;transform:none;
+  border:1.5px solid var(--rim);border-radius:12px;background:linear-gradient(145deg,#fff,var(--tint) 70%);
+  box-shadow:inset 0 0 0 2px #ffffffa8,0 3px 5px #1e405526
+}
+.timelineScroller .weekOrb .weekIcon{width:28px;height:28px}
+.timelineScroller .weekOrb:has(.checklist){--rim:#d59a2c;--tint:#ffedb4}
+.timelineScroller .weekOrb:has(.corrective,.monitorUnread){--rim:#e05f6c;--tint:#ffe0e4}
+.timelineScroller .weekOrb:has(.monitorReviewed){--rim:#26966d;--tint:#ccf5e3}
+.timelineScroller .weekOrb:has(.monitorUnknown){--rim:#8c9bab;--tint:#e5ebf2}
+.timelineScroller .weekOrb.hasSla:after{width:9px;height:9px;border:2px solid white;box-shadow:0 0 0 1px #29436344}
+.timelineScroller .weekOrb:is(:hover,:focus-visible){
+  transform:translateY(-2px) scale(1.06);box-shadow:0 0 0 3px var(--rim),0 4px 10px #20305033
+}
+#repTimelineHead .timelineLegend{gap:8px 15px}
+#repTimelineHead .legendItem{font-size:12px}
+#repTimelineHead .weekIcon{width:22px;height:22px}
+@media(prefers-reduced-motion:reduce){
+  .timelineScroller .weekOrb:is(:hover,:focus-visible){transform:none}
+  .ct-burst:after,.ct-burst:before{animation:none}
+}
