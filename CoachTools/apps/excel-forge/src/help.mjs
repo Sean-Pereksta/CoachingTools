@@ -92,12 +92,20 @@ export const helpTopics = [
     intro: 'Use the timeline to choose where a step or a copy of an existing flow goes.',
     sections: [
       {
-        title: 'Choose what happens next',
+        title: 'Build an If / Then / Else decision',
         steps: [
-          'Add Ask a Question and list the answers. Choose Use the answer to choose what happens next to create paths named after those answers.',
-          'Use Add Step inside a path for the work specific to that answer. Add shared steps after the paths, such as Save the Excel File.',
-          'To check an earlier result, add Choose what happens next. Select the answer or result and the comparison, then add as many paths as needed. The first matching path runs. Otherwise handles answers that match none of the paths.',
+          'Add If / Then / Else and choose Edit rule. Use a preset for a Yes answer, missing data, a number threshold, a date window, a text match, or a list of choices.',
+          'Choose the earlier answer or result to check. Fill in any values, then choose whether all or any rules must match.',
+          'Use Add Step inside the first path for what happens when the rule matches. Add Else If to check more rules in order. Else handles every remaining result.',
           'Test Flow shows the path that ran and the rule that selected it.',
+        ],
+      },
+      {
+        title: 'Route a single value with a Switch',
+        steps: [
+          'Use Switch on a Value to pick one answer or result and create a case for each exact value you want to handle.',
+          'For a multiple-choice or Yes/No question, select Create a switch from the answers to insert its cases automatically.',
+          'Add the work for each case. Default runs for unmatched values. Add shared steps after the switch, such as Save the Excel File.',
         ],
       },
       {

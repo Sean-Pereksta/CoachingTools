@@ -2,6 +2,9 @@ import {
   branchConditionSummary, branchPathLabel, branchQuestionOptions, branchStepValues, branchValuesAt,
   conditionOperators, guidedConditionExpression, guidedConditionFor, indexControls, operatorsForCondition,
 } from './flow.mjs';
+import { decisionRulePresets, loadDecisionRulePreset } from './decision-presets.mjs';
+import { createSwitchCase, switchSourceFor, switchSources } from './switch-decision.mjs';
+import { renderSwitchCaseEditor } from './switch-decision-editor.mjs';
 
 const newRule = () => ({ source: '', type: 'text', operator: 'is', value: '', label: '' });
 const newGuidance = () => ({ mode: 'all', rules: [newRule()] });
@@ -27,7 +30,10 @@ export function createDecisionSteps(makeId, questionStep) {
     guidance: { mode: 'all', rules: [{ source: choice.source, label: choice.label, type: choice.type, operator: 'is', value }] },
     previous: questionStep,
   }));
-  if (!paths.length) paths.push(marker(makeId, 'if', { guidance: newGuidance(), previous: questionStep }));
+  if (!paths.length) paths.push(
+    marker(makeId, 'if', { guidance: newGuidance(), previous: questionStep }),
+    marker(makeId, 'else', { name: 'Else', previous: questionStep }),
+  );
   return [...paths, marker(makeId, 'end-if', { previous: questionStep })];
 }
 
@@ -41,7 +47,7 @@ function decisionAt(steps, index, links) {
     paths.push({ step: steps[start], start, end });
     start = end;
   }
-  return { index, endIndex, paths };
+  return { index, endIndex, paths, isSwitch: steps[endIndex].params?.decisionType === 'switch' };
 }
 
 function replacePaths(steps, decision, paths) {
@@ -128,15 +134,17 @@ export function renderBranchTimeline({
   }
 
   function decisionNode(decision) {
-    const { paths, endIndex } = decision;
+    const { paths, endIndex, isSwitch } = decision;
     const first = paths[0].step;
     const hasOtherwise = paths.at(-1).step.action === 'else';
     const conditionalCount = paths.length - Number(hasOtherwise);
-    const box = el('section', 'forge-decision', el('h3', 'decision-heading', 'Choose what happens next'));
-    box.append(el('p', 'decision-order', 'The first path that matches runs.'));
+    const shared = isSwitch ? switchSourceFor(paths.map(path => path.step), branchValuesAt(steps, decision.index)) : null;
+    const box = el('section', 'forge-decision', el('h3', 'decision-heading', isSwitch ? `Switch${shared ? ` on ${shared.label}` : ''}` : 'If / Then / Else'));
+    box.append(el('p', 'decision-order', isSwitch ? 'Run the case for one answer or result. Default catches unmatched values.' : 'The first path that matches runs.'));
 
     function addPath(action) {
-      const step = marker(makeId, action, { guidance: action === 'else-if' ? newGuidance() : undefined, previous: first });
+      const step = isSwitch && action === 'else-if' ? createSwitchCase(makeId, shared, undefined, action, first) :
+        marker(makeId, action, { ...(action === 'else-if' && { guidance: newGuidance() }), ...(isSwitch && { name: 'Default' }), previous: first });
       const index = hasOtherwise ? paths.at(-1).start : endIndex;
       mutate(() => steps.splice(index, 0, step));
       if (action === 'else-if') activateStep(step.id);
@@ -157,7 +165,7 @@ export function renderBranchTimeline({
         if (details.open) closedPaths.delete(step.id);
         else closedPaths.add(step.id);
       });
-      const controls = el('div', 'decision-controls', button(otherwise ? 'Edit path' : 'Edit rule', () => activateStep(step.id)));
+      const controls = el('div', 'decision-controls', button(otherwise ? 'Edit path' : isSwitch ? 'Edit case' : 'Edit rule', () => activateStep(step.id)));
       if (!otherwise && conditionalCount > 1) {
         const move = offset => mutate(() => {
           const reordered = [...paths];
@@ -174,8 +182,8 @@ export function renderBranchTimeline({
       box.append(details);
     }
 
-    box.append(el('div', 'decision-controls', button('Add another path', () => addPath('else-if')),
-      button('Add otherwise', () => addPath('else'), { disabled: hasOtherwise }),
+    box.append(el('div', 'decision-controls', button(isSwitch ? 'Add a case' : 'Add else if', () => addPath('else-if')),
+      button(isSwitch ? 'Add default' : 'Add else', () => addPath('else'), { disabled: hasOtherwise }),
       button('Remove decision and its steps', () => mutate(() => steps.splice(decision.index, endIndex - decision.index + 1)))),
     el('div', 'decision-continue', 'After these paths'));
     return box;
@@ -184,23 +192,89 @@ export function renderBranchTimeline({
   return sequence(0, steps.length);
 }
 
+function ruleStarter(sources, setGuidance) {
+  const description = el('p', 'muted', 'Load an editable example into this path.');
+  const apply = button('Use this preset', () => {
+    const preset = loadDecisionRulePreset(picker.value, sources);
+    if (preset) setGuidance(preset);
+  }, { disabled: true });
+  const picker = select([['', 'Choose a starting rule'], ...decisionRulePresets.map(preset => [preset.id, preset.label])], '', value => {
+    const preset = decisionRulePresets.find(item => item.id === value);
+    apply.disabled = !preset;
+    description.textContent = preset?.description || 'Load an editable example into this path.';
+  });
+  const section = el('div', 'decision-rule-starter', field('Start from a preset', picker), description, apply);
+  return section;
+}
+
+function valueInput(rule, source, change) {
+  if (rule.type === 'boolean') {
+    return select([['', 'Choose Yes or No'], ['true', 'Yes'], ['false', 'No']], rule.value,
+      value => change(value === '' ? '' : value === 'true'));
+  }
+  if (source?.options?.length) {
+    const choices = [['', 'Choose an answer'], ...source.options.map(value => [value, value])];
+    if (rule.value && !source.options.includes(rule.value)) choices.push([rule.value, `${rule.value} (unavailable)`]);
+    return select(choices, rule.value, change);
+  }
+  return input(rule.value, change, { type: ['number', 'date'].includes(rule.type) ? rule.type : 'text' });
+}
+
+function listInput(rule, source, change) {
+  const selected = new Set(rule.values || []);
+  if (!source?.options?.length) return field('Values to match', input([...selected].join('\n'), value => {
+    change(value.split(/\r?\n/).map(item => item.trim()).filter(Boolean));
+  }, { multiline: true, placeholder: 'Enter one value per line' }));
+  const checks = el('fieldset', 'decision-checks', el('legend', '', 'Answers to match'));
+  for (const option of new Set([...source.options, ...selected])) {
+    const control = el('input', 'forge-checkbox');
+    control.type = 'checkbox';
+    control.checked = selected.has(option);
+    control.addEventListener('change', () => {
+      if (control.checked) selected.add(option);
+      else selected.delete(option);
+      change([...selected]);
+    });
+    checks.append(el('label', 'check-inline', control, source.options.includes(option) ? option : `${option} (unavailable)`));
+  }
+  return checks;
+}
+
 export function renderBranchCondition({ steps, step, mutate }) {
   if (!['if', 'else-if', 'else'].includes(step.action)) return null;
   const params = step.params;
   const panel = el('div', 'decision-condition');
+  const index = steps.indexOf(step);
+  const { links } = indexControls(steps);
+  const head = links.get(index)?.head;
+  const decision = head == null ? null : decisionAt(steps, head, links);
+  if (decision?.isSwitch) panel.dataset.decisionType = 'switch';
   const updateName = value => mutate(() => { params.pathLabel = value; updatePathCard(step); }, { repaint: false });
-  panel.append(field('Path name', input(params.pathLabel || step.title, updateName, { placeholder: branchPathLabel(step, 1) })));
+  panel.append(field(decision?.isSwitch ? 'Case name' : 'Path name',
+    input(params.pathLabel || step.title, updateName, { placeholder: branchPathLabel(step, 1) })));
   if (step.action === 'else') {
-    panel.append(el('p', '', 'This path runs when none of the other rules match.'));
+    panel.append(el('p', '', decision?.isSwitch ? 'This case runs when the value does not match another case.' : 'This path runs when none of the other rules match.'));
+    return panel;
+  }
+  const sources = branchValuesAt(steps, index);
+  if (decision?.isSwitch) {
+    panel.append(renderSwitchCaseEditor({ steps, step, paths: decision.paths, sources: switchSources(sources), mutate, updatePathCard, el, field, select, input }));
     return panel;
   }
 
   const guidance = guidedConditionFor(params);
+  const preview = el('p', 'decision-preview');
+  const refreshPreview = () => {
+    const summary = branchConditionSummary(params);
+    preview.textContent = summary ? `Then run this path when ${summary}.` : 'Complete the rule to see when this path will run.';
+  };
   const setGuidance = (next, repaint = true) => mutate(() => {
     params.guidedCondition = next;
     params.condition = guidedConditionExpression(next);
-    if (!repaint) updatePathCard(step);
+    if (!repaint) { updatePathCard(step); refreshPreview(); }
   }, { repaint });
+
+  panel.append(ruleStarter(sources, setGuidance));
 
   const advanced = el('details', 'decision-advanced', el('summary', '', 'Advanced rule'));
   advanced.open = !guidance;
@@ -213,7 +287,9 @@ export function renderBranchCondition({ steps, step, mutate }) {
     return panel;
   }
 
-  const sources = branchValuesAt(steps, steps.indexOf(step));
+  refreshPreview();
+  panel.append(preview);
+
   if (!sources.length) panel.append(el('p', '', 'Add a question or a lookup before this decision to choose an answer or result.'));
   function updateRule(index, update, repaint = true) {
     const current = params.guidedCondition;
@@ -229,28 +305,28 @@ export function renderBranchCondition({ steps, step, mutate }) {
     const source = sources.find(item => item.source === rule.source);
     const sourceOptions = [['', 'Choose an answer or result'], ...sources.map(item => [item.source, item.context ? `${item.label} (${item.context})` : item.label])];
     if (!source && rule.source) sourceOptions.push([rule.source, `${rule.label || rule.source} (unavailable here)`]);
-    const row = el('div', 'decision-rule', field('Check', select(sourceOptions, rule.source, selected => {
+    const row = el('div', 'decision-rule', field('Check this answer or result', select(sourceOptions, rule.source, selected => {
       const picked = sources.find(item => item.source === selected);
-      updateRule(index, picked ? { ...newRule(), source: picked.source, type: picked.type, label: picked.label, operator: operatorsForCondition(picked.type)[0] } : newRule());
+      if (!picked) return updateRule(index, { source: '', label: '' });
+      const valid = operatorsForCondition(picked.type);
+      const compatible = picked.type === rule.type && valid.includes(rule.operator);
+      updateRule(index, {
+        ...(!compatible && { value: '', secondValue: '', values: [] }),
+        source: picked.source, type: picked.type, label: picked.label, operator: valid.includes(rule.operator) ? rule.operator : valid[0],
+      });
     })));
 
     if (rule.source) {
       const choices = operatorsForCondition(rule.type).map(operator => [operator, conditionOperators[operator].label]);
-      row.append(field('Rule', select(choices, rule.operator, operator => updateRule(index, { operator }))));
-      if (!conditionOperators[rule.operator]?.unary) {
-        const changeValue = value => updateRule(index, { value }, false);
-        let valueControl;
-        if (rule.type === 'boolean') {
-          valueControl = select([['', 'Choose Yes or No'], ['true', 'Yes'], ['false', 'No']], rule.value,
-            value => changeValue(value === '' ? '' : value === 'true'));
-        } else if (source?.options?.length) {
-          const choices = [['', 'Choose an answer'], ...source.options.map(value => [value, value])];
-          if (rule.value && !source.options.includes(rule.value)) choices.push([rule.value, `${rule.value} (unavailable)`]);
-          valueControl = select(choices, rule.value, changeValue);
-        } else {
-          valueControl = input(rule.value, changeValue, { type: ['number', 'date'].includes(rule.type) ? rule.type : 'text' });
-        }
-        row.append(field('Compare with', valueControl));
+      row.append(field('Compare', select(choices, rule.operator, operator => updateRule(index, { operator }))));
+      const operator = conditionOperators[rule.operator];
+      if (operator?.input === 'list') {
+        row.append(listInput(rule, source, values => updateRule(index, { values }, false)));
+      } else if (!operator?.unary) {
+        const isRange = operator?.input === 'range';
+        row.append(field(isRange ? 'From' : 'Compare with', valueInput(rule, source, value => updateRule(index, { value }, false))));
+        if (isRange) row.append(field('Through', valueInput({ ...rule, value: rule.secondValue }, source,
+          secondValue => updateRule(index, { secondValue }, false))));
       }
     }
     if (guidance.rules.length > 1) row.append(button('Remove rule', () => {

@@ -122,7 +122,9 @@ export const coreActions = [
     if (p.valueType === 'empty') value = null;
     ctx.vars[variableKey(p.variable)] = value;
   }),
-  control('if', 'Choose What Happens Next', 'Add different paths based on an earlier answer or result.', [text('condition', 'Condition', '', 'Example: reportType = "Retail" AND opportunities >= 20')]),
+  { ...control('if', 'If / Then / Else', 'Add paths based on an earlier answer or result.',
+    [text('condition', 'Condition', '', 'Example: reportType = "Retail" AND opportunities >= 20')]),
+  aliases: ['choose what happens next', 'conditional branch', 'decision'] },
   control('else-if', 'Else if', 'Check another condition when the earlier branch did not run.', [text('condition', 'Condition')]),
   control('else', 'Else', 'Run these steps when no earlier branch matched.'),
   control('end-if', 'End if', 'Close the current conditional block.'),
