@@ -40,6 +40,16 @@ function settingsObject(value) {
   return Object.fromEntries(Object.entries(value).filter(([key]) => !['__proto__', 'prototype', 'constructor'].includes(key)));
 }
 
+export function flowGroupLineage(value) {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set();
+  return value.flatMap(group => {
+    if (typeof group?.id !== 'string' || !group.id || typeof group.name !== 'string' || !group.name.trim() || seen.has(group.id)) return [];
+    seen.add(group.id);
+    return [{ id: group.id, name: group.name.trim() }];
+  });
+}
+
 export function normalizeFlow(raw, { importFlow = false } = {}) {
   const original = raw?.flow ?? raw;
   if (!original || typeof original !== 'object' || !Array.isArray(original.steps)) throw new Error('This JSON file does not contain an Excel Forge flow.');
@@ -64,6 +74,8 @@ export function normalizeFlow(raw, { importFlow = false } = {}) {
     }
     if (typeof rawStep.breakpoint === 'boolean') step.breakpoint = rawStep.breakpoint;
     if (Array.isArray(rawStep.dependsOn)) step.dependsOn = rawStep.dependsOn.filter(value => typeof value === 'string');
+    const groups = flowGroupLineage(rawStep.importGroups);
+    if (groups.length) step.importGroups = groups;
     return step;
   });
   return flow;

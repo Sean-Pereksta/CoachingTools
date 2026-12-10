@@ -21,6 +21,61 @@ async function run(sheets, steps, answer = () => { throw new Error('Unexpected p
   return { result, workbook: await readWorkbook(output.bytes, output.name) };
 }
 
+test('formatting follows a named column when inputs rearrange columns and can include its heading', async () => {
+  const heading = 'Build | Complete';
+  const rangePicker = { mode: 'header', header: heading, headerRow: 2 };
+  const { result, workbook } = await run({
+    First: [['Plan'], ['Task', heading], ['A', 0.6], ['B', 0.35]],
+    Second: [['Plan'], [heading, 'Task'], [0.7, 'C'], [0.8, 'D']],
+  }, [
+    ['format-borders', { book: 'Input', sheet: '*', rangePicker: { ...rangePicker, includeHeader: true } }],
+    ['conditional-data-bar', { book: 'Input', sheet: 'Second', rangePicker }],
+  ]);
+  assert.equal(result.status, 'completed', result.message);
+  const first = workbook.getWorksheet('First');
+  const second = workbook.getWorksheet('Second');
+  assert.equal(first.getCell('B2').border.top.style, 'thin');
+  assert.equal(first.getCell('B4').border.bottom.style, 'thin');
+  assert.equal(first.getCell('A3').border, undefined);
+  assert.equal(second.getCell('A2').border.top.style, 'thin');
+  assert.equal(second.getCell('B3').border, undefined);
+  assert.equal(second.conditionalFormattings[0].ref, 'A3:A4');
+});
+
+test('formatting shows a useful error for duplicate headings even if they look like Excel addresses', async () => {
+  const { result } = await run({ Tasks: [['QA', 'Name', ' qa '], [100, 'Mia', 89]] }, [
+    ['format-fill', { book: 'Input', rangePicker: { mode: 'header', header: 'QA' } }],
+  ]);
+  assert.equal(result.status, 'failed');
+  assert.match(result.message, /QA.+is ambiguous/);
+});
+
+test('a task tracker keeps reusable styling, native rules, and row trends in a one-sheet export', async () => {
+  const { result, workbook } = await run({ Tasks: [
+    ['Task', 'Status', 'Completion %', 'Last week', 'This week'],
+    ['Onboarding', 'Overdue', 0.6, 3, 5], ['Stock check', 'Complete', 1, 8, 8],
+  ] }, [
+    ['sheet-style', { book: 'Input', sheet: 'Tasks', headerFill: '#203A60' }],
+    ['conditional-data-bar', { book: 'Input', sheet: 'Tasks', barScale: 'percentage',
+      rangePicker: { mode: 'header', header: 'Completion %' } }],
+    ['conditional-color-scale', { book: 'Input', sheet: 'Tasks', range: 'E2:E3', colorScale: 'bands', middleStarts: '5', highStarts: '8' }],
+    ['conditional-row-highlight', { book: 'Input', sheet: 'Tasks', range: 'A1:B3', checkColumn: 'Status', matchValue: 'Overdue' }],
+    ['add-sparklines', { book: 'Input', sheet: 'Tasks', range: 'D2:E3', destination: 'F' }],
+    ['export-worksheet', { book: 'Input', sheet: 'Tasks', name: 'Formatted Tasks' }],
+  ]);
+  assert.equal(result.status, 'completed', result.message);
+  const sheet = workbook.getWorksheet('Tasks');
+  assert.equal(sheet.getCell('A1').fill.fgColor.argb, 'FF203A60');
+  assert.equal(sheet.views[0].ySplit, 1);
+  assert.equal(sheet.getCell('C2').value, 0.6);
+  const [bars, bands, wholeRows] = sheet.conditionalFormattings;
+  assert.equal(bars.ref, 'C2:C3');
+  assert.equal(bars.rules[0].cfvo[1].value, '1');
+  assert.equal(bands.rules.length, 3);
+  assert.match(wholeRows.rules[0].formulae[0], /\$B2="Overdue"/);
+  assert.deepEqual(sheet.sparklineGroups.flatMap(group => group.sparklines.map(item => item.destination)), ['F2', 'F3']);
+});
+
 test('an inline wording search creates a native Excel table at an offset and stops at the first blank', async () => {
   const { result, workbook } = await run({ Report: [
     ['Weekly report'], [], ['Team Results', 'Representative', 'Score'],

@@ -104,9 +104,11 @@ test('keeps editable native tables and conditional rules through the workbook ad
   const book = new Workbook();
   const sheet = book.addWorksheet('Retail');
   sheet.addRows([['Name', 'Rate'], ['Alex', 0], ['Jordan', 1]]);
-  for (const action of structuredActions.filter(item => item.id !== 'remove-native-table')) {
+  const legacyActions = ['native-table', 'conditional-rule', 'conditional-color-scale', 'conditional-data-bar', 'conditional-icon-set'];
+  for (const id of legacyActions) {
+    const action = structuredActions.find(item => item.id === id);
     const settings = Object.fromEntries(action.fields.map(item => [item.key, item.default]));
-    action.run({ sheet: () => sheet, record() {} }, { ...settings, range: action.id === 'native-table' ? 'A1:B3' : 'B2:B3' });
+    action.run({ sheet: () => sheet, record() {} }, { ...settings, range: id === 'native-table' ? 'A1:B3' : 'B2:B3' });
   }
   const bytes = await book.xlsx.writeBuffer();
   const archive = new XlsxArchive(bytes);

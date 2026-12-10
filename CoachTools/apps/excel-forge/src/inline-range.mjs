@@ -1,25 +1,26 @@
 import { interpolate, variableKey } from './flow.mjs';
 import { findCellRangeAction, includesRectangle, resolveCellRange } from './range-finder.mjs';
-import { parseRange } from './workbooks.mjs';
+import { colByHeader, parseRange, usedBounds } from './workbooks.mjs';
 import { addressOf, rangeOf } from './xlsx-address.mjs';
 import { atDestination, destinationFields } from './destination.mjs';
 
 const rectangleActions = new Set([
   'native-table', 'copy-range', 'copy-values', 'copy-formulas', 'copy-formatting', 'copy-visible', 'transpose-range',
-  'format-header', 'conditional-rule', 'conditional-color-scale', 'conditional-data-bar', 'conditional-icon-set',
+  'format-header', 'conditional-rule', 'conditional-color-scale', 'conditional-data-bar', 'conditional-icon-set', 'conditional-row-highlight',
   'append-range', 'remove-duplicates', 'remove-blank-rows', 'remove-blank-cells', 'extract-unique',
-  'sort-data', 'create-pivot-table',
+  'sort-data', 'create-pivot-table', 'sheet-style', 'add-sparklines',
 ]);
+const namedColumnRules = new Set(['conditional-rule', 'conditional-color-scale', 'conditional-data-bar', 'conditional-icon-set']);
 
 export const inlineRangeFields = findCellRangeAction.fields.filter(field => !['book', 'sheet', 'store'].includes(field.key));
 
 export function hasInlineRange(action, p) {
-  return Boolean(action.inlineRangeKey) && !usesFirstCell(action, p) && ['find', 'saved'].includes(p.rangePicker?.mode);
+  return Boolean(action.inlineRangeKey) && !usesFirstCell(action, p) && ['find', 'saved', 'header'].includes(p.rangePicker?.mode);
 }
 
 const usesFirstCell = (action, p) => action.id === 'extract-unique' && p.setupMode === 'columns';
 
-function validatePicker(picker) {
+function validatePicker(picker, supportsHeaderTarget) {
   if (picker == null) return [];
   if (typeof picker !== 'object' || Array.isArray(picker)) return ['Choose how to select the range.'];
   if (picker.mode === 'address') return [];
@@ -28,7 +29,10 @@ function validatePicker(picker) {
     variableKey(picker.selection);
     return [];
   }
-  return ['Choose an address, an inline range search, or a saved range selection.'];
+  if (picker.mode === 'header' && supportsHeaderTarget) {
+    return String(picker.header ?? '').trim() ? [] : ['Enter the column heading to format.'];
+  }
+  return ['Choose a supported way to select cells for this step.'];
 }
 
 function searchSettings(picker, vars) {
@@ -52,6 +56,18 @@ function savedRange(ctx, sheet, name) {
   const originalBounds = ctx.vars[`${name}Bounds`];
   const area = typeof originalBounds === 'string' && originalBounds ? parseRange(sheet, originalBounds) : rectangles[0];
   return { rectangles, area };
+}
+
+function headedColumn(sheet, picker, vars) {
+  const header = String(interpolate(picker.header, vars) ?? '').trim();
+  if (!header) throw new Error('Enter the column heading to format.');
+  const headerRow = Number(interpolate(picker.headerRow ?? 1, vars));
+  const column = colByHeader(sheet, header, headerRow, true, false);
+  const top = headerRow + Number(!picker.includeHeader);
+  const bottom = usedBounds(sheet).bottom;
+  if (bottom < top) throw new Error(`No data rows were found under "${header}" in "${sheet.name}".`);
+  const area = { top, bottom, left: column, right: column };
+  return { rectangles: [area], area };
 }
 
 async function chooseRectangle(ctx, action, sheet, { rectangles }) {
@@ -80,7 +96,9 @@ async function runPicker(action, ctx, p, rangeKey) {
   const name = mode === 'saved' ? variableKey(selection) : '';
   const settings = mode === 'find' ? searchSettings(p.rangePicker, ctx.vars) : null;
   const worksheets = action.acceptsRangeUnion ? ctx.sheets(p.book, p.sheet) : [ctx.sheet(p.book, p.sheet)];
-  const ranges = new Map(worksheets.map(sheet => [sheet, settings ? resolveCellRange(ctx, sheet, settings) : savedRange(ctx, sheet, name)]));
+  const resolve = mode === 'header' ? sheet => headedColumn(sheet, p.rangePicker, ctx.vars) :
+    settings ? sheet => resolveCellRange(ctx, sheet, settings) : sheet => savedRange(ctx, sheet, name);
+  const ranges = new Map(worksheets.map(sheet => [sheet, resolve(sheet)]));
   if (action.acceptsRangeUnion) return action.run({ ...ctx, inlineSelection: sheet => ranges.get(sheet) }, p);
 
   const sheet = worksheets[0];
@@ -93,6 +111,7 @@ async function runPicker(action, ctx, p, rangeKey) {
 export function withInlineRange(action) {
   const formula = action.id === 'formula.apply';
   if (!formula && !action.acceptsRangeUnion && !rectangleActions.has(action.id)) return action;
+  const supportsHeaderTarget = namedColumnRules.has(action.id) || action.category === 'Formatting' && Boolean(action.acceptsRangeUnion);
   const rangeKey = formula ? 'target' : 'range';
   const placement = formula ? [
     { key: 'destinationSheet', label: 'Destination worksheet (optional)', type: 'text', default: '', section: 'Destination',
@@ -104,9 +123,10 @@ export function withInlineRange(action) {
   return {
     ...action,
     inlineRangeKey: rangeKey,
+    supportsHeaderTarget,
     fields: [...action.fields, ...placement, { key: 'rangePicker', label: 'Select a range', type: 'range-picker' }],
     validate(p) {
-      const issues = usesFirstCell(action, p) ? [] : validatePicker(p.rangePicker);
+      const issues = usesFirstCell(action, p) ? [] : validatePicker(p.rangePicker, supportsHeaderTarget);
       if (formula && hasInlineRange(this, p) && p.scope && p.scope !== 'range') issues.push('Use the Range target shape for an inline or saved selection.');
       return [...issues, ...(action.validate?.(p) || [])];
     },

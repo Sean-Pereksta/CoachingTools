@@ -112,7 +112,153 @@ export function compileCondition(expression) {
   return variables => Boolean(condition(variables));
 }
 
+export const conditionOperators = {
+  is: { label: 'is', syntax: '=' },
+  isNot: { label: 'is not', syntax: '!=' },
+  greater: { label: 'is greater than', syntax: '>' },
+  atLeast: { label: 'is at least', syntax: '>=' },
+  less: { label: 'is less than', syntax: '<' },
+  atMost: { label: 'is at most', syntax: '<=' },
+  after: { label: 'is after', syntax: '>' },
+  before: { label: 'is before', syntax: '<' },
+  contains: { label: 'contains', syntax: 'CONTAINS' },
+  blank: { label: 'is blank', unary: true },
+  present: { label: 'has a value', unary: true },
+};
+
+const operatorsByType = {
+  number: ['is', 'isNot', 'greater', 'atLeast', 'less', 'atMost', 'blank', 'present'],
+  date: ['is', 'isNot', 'after', 'before', 'blank', 'present'],
+  boolean: ['is', 'isNot', 'blank', 'present'],
+  choice: ['is', 'isNot', 'blank', 'present'],
+  list: ['contains'],
+  record: ['blank', 'present'],
+  text: ['is', 'isNot', 'contains', 'blank', 'present'],
+};
+
+export const operatorsForCondition = type => Object.hasOwn(operatorsByType, type) ? operatorsByType[type] : operatorsByType.text;
+
+export function guidedConditionExpression(guidance) {
+  if (!Array.isArray(guidance?.rules) || !guidance.rules.length) return '';
+  const expressions = [];
+  for (const rule of guidance.rules) {
+    if (!rule?.source || !operatorsForCondition(rule.type).includes(rule.operator)) return '';
+    let source;
+    try { source = `{{${variableKey(rule.source)}}}`; }
+    catch { return ''; }
+    const operator = conditionOperators[rule.operator];
+    if (operator.unary) {
+      const check = ['text', 'date', 'choice'].includes(rule.type) ? `(${source} = EMPTY OR ${source} = "")` : `${source} = EMPTY`;
+      expressions.push(rule.operator === 'blank' ? check : `NOT ${check}`);
+      continue;
+    }
+    const value = rule.value;
+    if (value == null || value === '') return '';
+    let literal;
+    if (rule.type === 'number') {
+      if (!String(value).trim() || !Number.isFinite(Number(value))) return '';
+      literal = String(Number(value));
+    } else if (rule.type === 'boolean') {
+      if (typeof value !== 'boolean') return '';
+      literal = value ? 'TRUE' : 'FALSE';
+    } else {
+      literal = `"${String(value).replace(/[\\"]/g, '\\$&')}"`;
+    }
+    expressions.push(`${source} ${operator.syntax} ${literal}`);
+  }
+  return expressions.join(guidance.mode === 'any' ? ' OR ' : ' AND ');
+}
+
+export function guidedConditionFor(params) {
+  const guidance = params?.guidedCondition;
+  if (!Array.isArray(guidance?.rules)) return null;
+  return guidedConditionExpression(guidance) === (params.condition || '') ? guidance : null;
+}
+
+export function branchConditionSummary(params) {
+  const guidance = guidedConditionFor(params);
+  if (!guidance) return String(params?.condition || '').trim();
+  if (!params.condition) return '';
+  return guidance.rules.map(rule => {
+    const operator = conditionOperators[rule.operator];
+    const value = typeof rule.value === 'boolean' ? (rule.value ? 'Yes' : 'No') : String(rule.value ?? '');
+    return `${rule.label || rule.source} ${operator.label}${operator.unary ? '' : ` ${value}`}`;
+  }).join(guidance.mode === 'any' ? ' or ' : ' and ');
+}
+
+export function branchPathLabel(step, number) {
+  return step.params?.pathLabel || step.title || (step.action === 'else' ? 'Otherwise' : `Path ${number}`);
+}
+
 export const controlActions = new Set(['if', 'else-if', 'else', 'end-if', 'repeat', 'end-repeat', 'for-each', 'end-for-each']);
+
+function stepScopes(steps) {
+  let scope = { opener: '', parent: null };
+  const scopes = [];
+  for (const step of steps) {
+    const action = step?.enabled === false ? '' : step?.action;
+    if (scope.opener === 'if' && ['else-if', 'else', 'end-if'].includes(action)) scope = scope.parent;
+    else if (scope.opener && action === `end-${scope.opener}`) scope = scope.parent;
+    scopes.push(scope);
+    if (['if', 'else-if', 'else', 'repeat', 'for-each'].includes(action)) {
+      scope = { opener: action === 'else-if' || action === 'else' ? 'if' : action, parent: scope };
+    }
+  }
+  scopes.push(scope);
+  return scopes;
+}
+
+export function stepsAvailableAt(steps, index, scopes = stepScopes(steps)) {
+  const visibleScopes = new Set();
+  for (let scope = scopes[index]; scope; scope = scope.parent) visibleScopes.add(scope);
+  return steps.slice(0, index).filter((step, earlier) => step && step.enabled !== false && !step.runWhen && !controlActions.has(step.action) && visibleScopes.has(scopes[earlier]));
+}
+
+const answerTypes = {
+  'choose-option': ['choice', 'Question'],
+  'choose-options': ['list', 'Multiple-choice question'],
+  confirm: ['boolean', 'Yes/No question'],
+  'enter-text': ['text', 'Text question'],
+  'enter-number': ['number', 'Number question'],
+  'enter-date': ['date', 'Date question'],
+  'enter-date-range': ['record', 'Date range question'],
+  'select-columns': ['list', 'Selected columns'],
+  'select-worksheet': ['text', 'Selected sheet'],
+  'request-output-name': ['text', 'Output name'],
+  'set-variable': ['text', 'Saved value'],
+};
+
+const matchResultLabels = {
+  total: 'Names checked', matched: 'Names matched', unmatched: 'Names with no match',
+  ambiguous: 'Names without a unique match', duplicates: 'Names with repeat matches', invalid: 'Names with unavailable calculations',
+};
+
+export const branchQuestionOptions = step => [...new Set(String(step?.params?.options ?? '').split(/\r?\n/).map(value => value.trim()).filter(Boolean))];
+
+export function branchStepValues(step) {
+  const params = step?.params || {};
+  if (step?.action === 'match-bring-columns' && params.setupMode === 'guided') {
+    const root = params.matchResult || 'matchResult';
+    return Object.entries(matchResultLabels).map(([name, label]) => ({ source: `${root}.${name}`, type: 'number', label, context: step.title || root }));
+  }
+  if (!Object.hasOwn(answerTypes, step?.action)) return [];
+  const [type, fallback] = answerTypes[step.action];
+  const source = params.variable || 'answer';
+  const label = params.title || step.title || fallback;
+  if (step.action === 'enter-date-range' && !params.optional) {
+    return ['start', 'end'].map(part => ({ source: `${source}.${part}`, type: 'date', label: `${label} (${part} date)` }));
+  }
+  const outputType = step.action === 'set-variable' && ['number', 'boolean', 'list'].includes(params.valueType) ? params.valueType : type;
+  return [{ source, type: outputType, label, options: branchQuestionOptions(step) }];
+}
+
+export function branchValuesAt(steps, index, scopes) {
+  const values = new Map();
+  for (const step of stepsAvailableAt(steps, index, scopes)) {
+    for (const value of branchStepValues(step)) values.set(value.source, value);
+  }
+  return [...values.values()];
+}
 
 export function indexControls(steps) {
   const links = new Map();
@@ -140,7 +286,10 @@ export function indexControls(steps) {
       return;
     }
     stack.pop();
-    block.branches.forEach((branch, position) => links.set(branch, { head: block.head, next: block.branches[position + 1] ?? index, end: index }));
+    block.branches.forEach((branch, position) => links.set(branch, {
+      head: block.head, next: block.branches[position + 1] ?? index, end: index,
+      ordinal: position + 1, pathCount: block.branches.length,
+    }));
     links.set(index, { head: block.head, end: index });
   });
   for (const block of stack) issue(steps[block.head], `Add the matching End ${block.id === 'for-each' ? 'For Each' : block.id} action.`);
@@ -159,6 +308,7 @@ export function checkFlow(flow, registry, through = Infinity) {
   if (flow.steps.length > 5000) add(null, 'A workflow may contain at most 5,000 steps.');
   if (!flow.steps.some(step => step?.enabled !== false && step?.action)) add(null, 'Add at least one enabled step.');
   const ids = new Set();
+  const scopes = stepScopes(flow.steps);
   for (const [index, step] of flow.steps.entries()) {
     if (typeof step?.id !== 'string' || !step.id || ids.has(step.id)) {
       add(step?.id ?? null, 'Every step needs a distinct ID.');
@@ -181,7 +331,21 @@ export function checkFlow(flow, registry, through = Infinity) {
         if (controlActions.has(step.action)) throw new Error('Put the condition in the branch action itself.');
         compileCondition(step.runWhen);
       }
-      if (step.action === 'if' || step.action === 'else-if') compileCondition(step.params?.condition);
+      if (step.action === 'if' || step.action === 'else-if') {
+        const setup = guidedConditionFor(step.params);
+        if (setup && !step.params.condition) throw new Error('Choose what to check and complete each rule for this path.');
+        compileCondition(step.params?.condition);
+        if (setup) {
+          const choices = new Map(branchValuesAt(flow.steps, index, scopes).map(value => [value.source, value]));
+          for (const rule of setup.rules) {
+            const choice = choices.get(rule.source);
+            if (!choice || choice.type !== rule.type) throw new Error(`“${rule.label || rule.source}” is unavailable here. Choose an answer or result from an earlier step on this path.`);
+            if (choice.type === 'choice' && !conditionOperators[rule.operator].unary && !choice.options.includes(rule.value)) {
+              throw new Error(`“${rule.value}” is unavailable as a choice for “${choice.label}”. Select one of its current answers.`);
+            }
+          }
+        }
+      }
       if (action.validate) for (const error of action.validate(step.params || {}) || []) add(step.id, error);
     } catch (error) { add(step.id, error.message); }
   }

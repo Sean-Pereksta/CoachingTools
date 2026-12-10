@@ -201,6 +201,7 @@ class Worksheet {
     this.views = options.views || [];
     this.autoFilter = options.autoFilter;
     this.conditionalFormattings = [];
+    this.sparklineGroups = [];
     this.tables = [];
     this.dataValidations = { model: {}, add: (range, options) => { this.dataValidations.model[range] = options; } };
   }

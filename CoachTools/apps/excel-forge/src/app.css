@@ -246,11 +246,10 @@ tr:hover td { background: var(--surface); }
 .step-labels [data-step-brief] { white-space: normal; overflow-wrap: anywhere; }
 .step-flags { display: flex; align-items: flex-end; flex-direction: column; gap: 2px; }
 .step-flags .badge { font-size: .66rem; min-height: 15px; padding: 1px 4px; }
-.drop-zone { height: 15px; display: flex; align-items: center; justify-content: flex-start; padding: 0 0 0 12px; position: relative; }
-.drop-zone > .btn { border-radius: 20px; font-size: 12px; position: relative; width: 15px; height: 15px; min-height: 14px; padding: 0; opacity: .4; }
-.drop-zone > .btn:hover, .drop-zone > .btn:focus-visible, .drop-zone.insert-active > .btn { opacity: 1; }
-.drop-zone.insert-active { height: 29px; }
-.drop-zone.insert-active > .btn { width: auto; height: 22px; padding: 0 8px; color: var(--accent-ink); background: var(--accent-soft); }
+.drop-zone { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 9px; padding: 3px 9px; position: relative; }
+.drop-zone > .btn { font-size: .78rem; min-height: 23px; padding: 1px 5px; }
+.drop-zone > .btn:first-child { color: var(--accent-ink); font-weight: 700; }
+.drop-zone > .btn + .btn { color: var(--muted); }
 .drop-zone.drop-active { background: var(--accent-soft); border: 1px dashed var(--accent); border-radius: 5px; }
 .branch-node { margin-left: calc(var(--branch-depth) * 14px); position: relative; }
 .branch-node::before { content: ''; position: absolute; left: -6px; height: calc(100% + 15px); width: 1px; background: var(--border); }
@@ -295,6 +294,31 @@ tr:hover td { background: var(--surface); }
 .editor-dialog { max-height: calc(100dvh - 30px); overflow: auto; }
 .editor-dialog > h2 { margin-bottom: 12px; }
 .editor-dialog-content > .btn { justify-self: end; }
+.step-picker-common, .step-picker-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.step-picker-common h3 { width: 100%; margin: 2px 0 0; font-size: .86rem; }
+.step-picker-list { max-height: 45dvh; overflow: auto; border-top: 1px solid var(--border); padding-top: 8px; }
+.saved-flow-shelf { border-top: 1px solid var(--border); padding: 7px 10px; flex: none; }
+.saved-flow-shelf > summary { cursor: pointer; font-size: .82rem; font-weight: 650; }
+.saved-flow-drags { display: grid; gap: 4px; max-height: 140px; overflow: auto; margin-top: 6px; }
+.saved-flow-drags > button { min-height: 31px; cursor: grab; overflow-wrap: anywhere; }
+.inserted-flow, .forge-decision { min-width: 0; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); }
+.inserted-flow { border-inline-start: 3px solid var(--accent); }
+.inserted-flow > summary { padding: 8px 10px; font-weight: 700; color: var(--accent-ink); cursor: pointer; overflow-wrap: anywhere; }
+.inserted-flow-steps { padding: 0 7px 5px; }
+.flow-insert-editor, .flow-insert-settings, .lookup-guided, .decision-condition { display: grid; gap: 10px; min-width: 0; }
+.forge-decision { display: grid; gap: 8px; padding: 9px; }
+.decision-heading { font-size: .98rem; margin: 0; }
+.decision-order, .decision-path-rule { color: var(--muted); font-size: .8rem; margin: 0; }
+.decision-path { background: var(--surface); border: 1px solid var(--border); border-radius: 6px; }
+.decision-path[data-active-step='true'] { border-color: var(--accent); }
+.decision-path-heading { display: list-item; padding: 7px 9px; cursor: pointer; overflow-wrap: anywhere; }
+.decision-path-title { margin-right: 8px; }
+.decision-path-body { padding: 0 6px 5px; }
+.decision-controls { display: flex; flex-wrap: wrap; gap: 4px; }
+.decision-controls > .btn { min-height: 24px; font-size: .76rem; padding: 2px 7px; }
+.decision-continue { border-top: 1px solid var(--border); padding: 5px 4px 0; font-weight: 700; font-size: .82rem; color: var(--accent-ink); }
+.decision-rule { display: grid; gap: 6px; border: 1px solid var(--border); border-radius: 5px; padding: 6px; min-width: 0; }
+.decision-advanced summary { cursor: pointer; }
 .preset-create { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
 .preset-create > .forge-field { flex: 1 1 200px; }
 .preset-list-item { padding: 9px; border: 1px solid var(--border); border-radius: 7px; }

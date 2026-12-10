@@ -5,7 +5,7 @@ import { findCellRangeAction } from './range-finder.mjs';
 import { hasInlineRange, withInlineRange } from './inline-range.mjs';
 import { structuredActions } from './structured-actions.mjs';
 import { workbookActions, createWorkbook, writeWorkbook } from './workbooks.mjs';
-import { checkFlow, compileCondition, controlActions, indexControls, interpolate, variableKey } from './flow.mjs';
+import { branchConditionSummary, branchPathLabel, checkFlow, compileCondition, controlActions, indexControls, interpolate, variableKey } from './flow.mjs';
 import { reportPreparationActions } from './prepare-match.mjs';
 import { reportAnalyticsActions } from './report-analytics.mjs';
 import { reportOutputActions } from './report-output.mjs';
@@ -14,11 +14,14 @@ import { withTableDestination } from './destination.mjs';
 import { pivotAction } from './pivot-action.mjs';
 import { scorecardAction, configureWorksheetScoring } from './worksheet-scores.mjs';
 import { savedDataAction } from './saved-data-action.mjs';
+import { sheetStyleAction } from './sheet-style-action.mjs';
+import { sparklineAction } from './sparkline-action.mjs';
 
 export { formulaCatalog };
 export const actions = [
   ...coreActions, ...reportPreparationActions, ...reportAnalyticsActions, scorecardAction, ...reportOutputActions,
   ...workbookActions, findCellRangeAction, ...relationalActions, pivotAction, ...formulaActions, ...structuredActions, savedDataAction,
+  sheetStyleAction, sparklineAction,
 ].map(configureWorkflowFields).map(withTableDestination).map(configureWorksheetScoring).map(withInlineRange);
 const registry = new Map(actions.map(action => [action.id, action]));
 if (registry.size !== actions.length) throw new Error('Workflow action IDs must be unique.');
@@ -80,7 +83,7 @@ function getParams(step, settings, variables) {
   const pickerActive = hasInlineRange(action, params);
   const resolved = Object.fromEntries(Object.entries(params).map(([key, value]) => {
     if (action.inlineRangeKey && (key === 'rangePicker' || (pickerActive && key === action.inlineRangeKey))) return [key, value];
-    const handlesVariables = rawFields.has(key) || key === 'condition' || key === 'expression' || (step.action === 'formula.apply' && key === 'formula');
+    const handlesVariables = rawFields.has(key) || ['condition', 'guidedCondition', 'pathLabel', 'expression'].includes(key) || (step.action === 'formula.apply' && key === 'formula');
     return [key, handlesVariables ? value : interpolate(value, variables)];
   }));
   if (!Object.hasOwn(step.params || {}, 'safeCSV') && Object.hasOwn(resolved, 'safeCSV')) resolved.safeCSV = settings.safeCSV !== false;
@@ -104,6 +107,8 @@ export async function executeFlow(flow, config = {}, hooks = {}) {
   const outputs = [];
   const log = [];
   const snapshots = [];
+  const branchSelections = [];
+  let branchSelectionCount = 0;
   const requestInput = hooks.prompt || (() => { throw new Error('This workflow requires interactive input.'); });
   const startedAt = new Date().toISOString();
   const start = performance.now();
@@ -274,14 +279,34 @@ export async function executeFlow(flow, config = {}, hooks = {}) {
     vars[`${frame.variable}_index`] = frame.index + 1;
   }
 
+  function reportBranch(step, link, matched) {
+    const fallback = step.action === 'else';
+    const detail = {
+      decisionId: steps[link.head].id,
+      pathId: matched ? step.id : null,
+      label: matched ? branchPathLabel(step, link.ordinal) : 'No path matched',
+      reason: matched && !fallback ? branchConditionSummary(step.params) : 'None of the rules matched.',
+      skipped: link.pathCount - Number(matched),
+    };
+    branchSelectionCount++;
+    if (branchSelections.length < 200) branchSelections.push(detail);
+    send({ type: 'branch', ...detail });
+  }
+
   function runControl(step, p) {
     const id = step.action;
-    const { head, next, end } = links.get(position);
+    const link = links.get(position);
+    const { head, next, end } = link;
     if (id === 'end-if') { branches.delete(head); return position + 1; }
     if (id === 'if' || id === 'else-if' || id === 'else') {
       if (branches.get(head)) return end;
       const matched = id === 'else' || ctx.condition(p.condition);
-      if (matched) { branches.set(head, true); return position + 1; }
+      if (matched) {
+        branches.set(head, true);
+        reportBranch(step, link, true);
+        return position + 1;
+      }
+      if (next === end) reportBranch(step, link, false);
       return next;
     }
     if (id === 'repeat' || id === 'for-each') {
@@ -359,6 +384,6 @@ export async function executeFlow(flow, config = {}, hooks = {}) {
   return {
     status, flowName: flow.name, flowId: flow.id, startedAt, finishedAt: new Date().toISOString(),
     elapsed: Math.round(performance.now() - start), ...totals(), steps: log, outputs, message: completionMessage,
-    variables: finalInspector.variables, inspector: { ...finalInspector, snapshots },
+    variables: finalInspector.variables, inspector: { ...finalInspector, snapshots }, branchSelections, branchSelectionCount,
   };
 }

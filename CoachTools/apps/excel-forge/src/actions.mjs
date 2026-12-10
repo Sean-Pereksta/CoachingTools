@@ -66,14 +66,14 @@ export const coreActions = [
   entry('instructions', 'Interactions', 'Display instructions', 'Pause to show what the person running the flow needs to know.', prompts, async (ctx, p) => {
     await ctx.prompt({ kind: 'message', title: labelFor(p, 'Instructions'), description: p.message, image: p.image });
   }),
-  fileRequest('request-file', 'Request file', 'Request an XLSX, CSV, or TSV workbook at this point in the flow.', false),
+  fileRequest('request-file', 'Ask for a File', 'Request an Excel workbook, CSV file, or TSV file when the flow reaches this step.', false),
   fileRequest('request-files', 'Request multiple files', 'Request a set of workbooks and store their aliases for a later loop.', true),
   fileRequest('request-folder', 'Request folder', 'Import supported reports from a selected folder.', true, true),
   ask('enter-text', 'Enter text', 'Ask for a name, title or another text value.', 'text', [text('value', 'Default value')]),
   ask('enter-number', 'Enter number', 'Ask for a numeric value such as a goal or minimum sample size.', 'number', [number('value', 'Default number'), number('minimum', 'Minimum'), number('maximum', 'Maximum')]),
   ask('enter-date', 'Select date', 'Collect a reporting date as a YYYY-MM-DD value.', 'date', [text('value', 'Default date')]),
   ask('enter-date-range', 'Select date range', 'Store both dates using the variable’s .start and .end fields.', 'date-range'),
-  ask('choose-option', 'Choose option', 'Choose one value from a configurable list.', 'select', [multiline('options', 'Choices (one per line)')]),
+  ask('choose-option', 'Ask a Question', 'Let the person running the flow choose one answer from a list.', 'select', [multiline('options', 'Answers (one per line)')]),
   ask('choose-options', 'Select multiple options', 'Store a list of checked values for a later step or loop.', 'checklist', [multiline('options', 'Choices (one per line)')]),
   ask('request-output-name', 'Request output name', 'Use a custom name in later export actions.', 'text', [text('value', 'Default filename', 'Report')]),
   entry('select-worksheet', 'Interactions', 'Select worksheet', 'Let the person running the flow select a sheet from an imported workbook.', [book, ...prompts, variable, optional], async (ctx, p) => {
@@ -94,7 +94,7 @@ export const coreActions = [
     const answer = await ctx.prompt({ kind: 'form', title: labelFor(p, 'Select columns'), description: p.message, image: p.image, optional: p.optional, fields: [{ key: 'value', label: 'Columns', type: 'checklist', options, required: true }] });
     ctx.vars[variableKey(p.variable)] = answer?.value ?? [];
   }),
-  entry('confirm', 'Interactions', 'Confirm decision', 'Ask a yes/no question and store the answer for a branch.', [...prompts, variable], async (ctx, p) => {
+  entry('confirm', 'Interactions', 'Ask a Yes/No Question', 'Ask for confirmation or use the answer to choose what happens next.', [...prompts, variable], async (ctx, p) => {
     ctx.vars[variableKey(p.variable)] = await ctx.prompt({ kind: 'confirm', title: labelFor(p, 'Continue?'), description: p.message, image: p.image });
   }),
   entry('review-data', 'Interactions', 'Review data', 'Show a sample of an intermediate worksheet and pause for approval.', [book, sheet, ...prompts], async (ctx, p) => {
@@ -122,7 +122,7 @@ export const coreActions = [
     if (p.valueType === 'empty') value = null;
     ctx.vars[variableKey(p.variable)] = value;
   }),
-  control('if', 'If', 'Run the following steps when a condition is met.', [text('condition', 'Condition', '', 'Example: reportType = "Retail" AND opportunities >= 20')]),
+  control('if', 'Choose What Happens Next', 'Add different paths based on an earlier answer or result.', [text('condition', 'Condition', '', 'Example: reportType = "Retail" AND opportunities >= 20')]),
   control('else-if', 'Else if', 'Check another condition when the earlier branch did not run.', [text('condition', 'Condition')]),
   control('else', 'Else', 'Run these steps when no earlier branch matched.'),
   control('end-if', 'End if', 'Close the current conditional block.'),

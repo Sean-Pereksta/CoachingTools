@@ -10,6 +10,9 @@
 .run-progress::-moz-progress-bar { background: #229c86; }
 .run-panel, .run-log { border: 1px solid var(--border, #cbd9db); border-radius: 13px; padding: 22px; background: var(--panel, #fff); }
 .run-panel h2 { margin: 0 0 6px; font-size: 1.28rem; }
+.run-branch-details { margin-block: 12px; border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; }
+.run-branch-details > summary { font-weight: 700; cursor: pointer; }
+.run-branch-list { display: grid; gap: 6px; margin: 8px 0 0; padding-inline-start: 20px; }
 .run-panel h3 { margin: 16px 0 6px; }
 .run-log { margin-top: 13px; padding: 12px 18px; }
 .run-log summary { cursor: pointer; font-weight: 700; }

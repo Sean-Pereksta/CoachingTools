@@ -104,6 +104,7 @@ export function actionSummary(step, action) {
   const range = picker?.mode === 'find' ? (picker.anchor === 'fixed-cell' ? 'from ' + (picker.cell || 'A1') :
     picker.anchor === 'cell-text' || !picker.anchor ? 'near “' + (picker.text || 'enter wording') + '”' : 'using a worksheet boundary') :
     picker?.mode === 'saved' ? 'using ' + (picker.selection || 'a saved selection') :
+    picker?.mode === 'header' ? 'in the ' + (picker.header || 'selected') + ' column' :
     p.range || (step.action === 'formula.apply' ? p.target : '');
   switch (step.action) {
     case 'request-file': return p.alias ? 'Load a workbook as ' + p.alias : 'Ask for one workbook';

@@ -1,4 +1,5 @@
 import { writeCells } from './destination.mjs';
+import { guidedLookupDefaults, guidedLookupSummary, runGuidedLookup, validateGuidedLookup } from './guided-lookup.mjs';
 import { dataValue, emitTable, employeeName, field, numeric, options, outputFields, toggle } from './relational.mjs';
 import { rankValues } from './report-analytics.mjs';
 import { usedBounds } from './workbooks.mjs';
@@ -345,8 +346,8 @@ const basic = {
     summarize: p => p.firstValue ? `Extract unique values from ${p.firstValue}` : '',
   },
   'match-bring-columns': {
-    description: 'Match names in two worksheets and bring selected columns into the name list.',
-    newStepParams: { setupMode: 'columns', book: '', columnsToBring: [{ start: '', heading: '' }] },
+    description: 'Fill columns in your report by matching names or IDs to another sheet or saved stats.',
+    newStepParams: { ...guidedLookupDefaults, book: '', columnsToBring: [{ start: '', heading: '' }] },
     shared: ['book', 'sheet', 'rightSheet', 'ambiguity', 'replaceFields'],
     fields: [
       cellField('namesStart', 'First name on the report sheet', 'A2', 'Enter the first data cell below the heading.', 'A2'),
@@ -393,22 +394,33 @@ export function configureWorksheetScoring(action) {
   }
   const config = basic[action.id];
   if (!config) return action;
+  const hasGuidedSetup = action.id === 'match-bring-columns';
   const simple = { setupMode: 'columns' };
   const advanced = { setupMode: 'advanced' };
   const existing = action.fields.map(spec => {
     if (config.shared.includes(spec.key) || (action.id === 'extract-unique' && (spec.section === 'Destination' || spec.key.startsWith('destination')))) {
-      return spec.key === 'rightSheet' ? { ...spec, label: 'Lookup worksheet' } : spec;
+      const shared = spec.key === 'rightSheet' ? { ...spec, label: 'Lookup worksheet' } : spec;
+      return hasGuidedSetup ? onlyWhen(shared, { setupMode: ['columns', 'advanced'] }) : shared;
     }
     return onlyWhen(spec, advanced);
   });
   const simpleLabel = action.id === 'extract-unique' ? 'Row, column, or first cell' : 'Column letters and first cells';
-  const mode = options('setupMode', 'Set up using', [['columns', simpleLabel], ['advanced', 'Advanced settings']], 'advanced');
+  const modes = [['columns', simpleLabel], ['advanced', 'Advanced settings']];
+  if (hasGuidedSetup) modes.unshift(['guided', 'Guided setup']);
+  const mode = options('setupMode', 'Set up using', modes, 'advanced');
   const primaryKeys = ['book', 'sheet', 'rightSheet'];
   return {
-    ...action, description: config.description, newStepParams: config.newStepParams,
+    ...action, ...(hasGuidedSetup ? {
+      label: 'Add columns from another report',
+      aliases: [...action.aliases || [], 'Match & Bring Columns', 'VLOOKUP', 'XLOOKUP', 'lookup', 'copy columns', 'agent names'],
+      validate: p => [...action.validate?.(p) || [], ...validateGuidedLookup(p)],
+    } : {}), description: config.description, newStepParams: config.newStepParams,
     fields: [mode, ...existing.filter(spec => primaryKeys.includes(spec.key)),
-      ...config.fields.map(spec => ({ ...spec, showWhen: simple })), ...existing.filter(spec => !primaryKeys.includes(spec.key))],
-    summarize: p => p.setupMode === simple.setupMode ? config.summarize(p) : action.summarize?.(p),
-    run: (ctx, p) => p.setupMode === simple.setupMode ? config.run(ctx, p, action.run) : action.run(ctx, p),
+      ...config.fields.map(spec => ({ ...spec, showWhen: simple })), ...existing.filter(spec => !primaryKeys.includes(spec.key)),
+      ...(hasGuidedSetup ? [{ key: 'outputs', raw: true, showWhen: () => false }] : [])],
+    summarize: p => hasGuidedSetup && p.setupMode === 'guided' ? guidedLookupSummary(p)
+      : p.setupMode === simple.setupMode ? config.summarize(p) : action.summarize?.(p),
+    run: (ctx, p) => hasGuidedSetup && p.setupMode === 'guided' ? runGuidedLookup(ctx, p)
+      : p.setupMode === simple.setupMode ? config.run(ctx, p, action.run) : action.run(ctx, p),
   };
 }

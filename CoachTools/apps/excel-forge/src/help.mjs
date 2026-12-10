@@ -50,9 +50,18 @@ export const helpTopics = [
   },
   {
     id: 'worksheet-scores',
-    title: 'Bring worksheet stats together and rank them',
-    intro: 'Use Build Scorecard to start with a name list and collect score or rank columns from any number of worksheets.',
+    title: 'Add report columns and rank scores',
+    intro: 'Use Add Columns from Another Report to fill in stats next to your names. Use Build Scorecard to combine and rank several metrics.',
     sections: [
+      {
+        title: 'Add columns from another report',
+        steps: [
+          'Choose the report you want to fill and its Agent Name or Agent ID column. Choose the stats sheet or a saved CoachingTools report, then pick the column with the same names or IDs.',
+          'Use Copy a column to bring a stat over as it appears. Use Calculate a value to divide Cash Appointments by Consumer Opportunities and display the result as a percentage.',
+          'Choose a starting column or add the columns to the right. Use Check matches to test the step and see missing names, repeat matches and unavailable calculations before writing.',
+          'For weekly results, use a date column to set a date range or rolling window. Choose the latest matching row or combine matching weeks. Combined rates total the counts before dividing.',
+        ],
+      },
       {
         title: 'Build a scorecard on one worksheet',
         steps: [
@@ -71,9 +80,59 @@ export const helpTopics = [
         title: 'Use the individual actions',
         paragraphs: [
           'In Extract Unique Values, enter the first name cell, such as C4. To paste to Data!A1, choose Fixed cell and set the destination worksheet and cell.',
-          'In Match & Bring Columns, enter the first name cell on both sheets, add the lookup columns, and choose the first output cell. A blank output cell setting places the columns to the right of the report.',
-          'In Rank Records, enter the score column and choose whether the highest or lowest score places first. The ranks follow the original row order.',
+          'In Rank by a Column, choose the score column and whether the highest or lowest score places first. Ranks follow the original row order.',
           'Choose Advanced settings to work with saved ranges, additional matching rules, grouping, or ranking tie-break columns.',
+        ],
+      },
+    ],
+  },
+  {
+    id: 'building-paths',
+    title: 'Build paths and combine flows',
+    intro: 'Use the timeline to choose where a step or a copy of an existing flow goes.',
+    sections: [
+      {
+        title: 'Choose what happens next',
+        steps: [
+          'Add Ask a Question and list the answers. Choose Use the answer to choose what happens next to create paths named after those answers.',
+          'Use Add Step inside a path for the work specific to that answer. Add shared steps after the paths, such as Save the Excel File.',
+          'To check an earlier result, add Choose what happens next. Select the answer or result and the comparison, then add as many paths as needed. The first matching path runs. Otherwise handles answers that match none of the paths.',
+          'Test Flow shows the path that ran and the rule that selected it.',
+        ],
+      },
+      {
+        title: 'Add an existing flow',
+        steps: [
+          'Use Add an Existing Flow where you want its steps, then choose a saved flow or open a flow JSON file. You can also drag a saved flow from the Step Library to a drop area.',
+          'Review any file or answer connections, then insert the copy. Open the named group to edit its steps. Use Undo to remove the whole insertion.',
+        ],
+      },
+    ],
+  },
+  {
+    id: 'visual-formatting',
+    title: 'Format an Excel sheet',
+    intro: 'Add a step from Formatting before saving the Excel file. Use XLSX to keep the formatting editable in Excel.',
+    sections: [
+      {
+        title: 'Compare values to targets',
+        paragraphs: [
+          'In Apply data bars, set a fixed percentage scale so 60% fills 60% of the cell. Choose custom bounds for a measure such as 0 to 200 calls.',
+          'In Apply color scale, choose fixed goal values to compare the same thresholds across different sheets. Use a gradient for gradual changes or three bands for distinct colors.',
+          'Use Highlight full rows to shade a row when a column meets a text or number rule. For example, test whether Status equals Overdue.',
+        ],
+      },
+      {
+        title: 'Reuse styles and target changing columns',
+        paragraphs: [
+          'For supported actions, choose Choose a column by heading in Range selection, enter a heading such as Completion %, and specify the row that contains it. The step finds the column even if it moves.',
+          'Use Style a Sheet to set headers, font, banded rows, column widths, and frozen rows in one step. Open Saved sheet styles to save your settings or reuse a style on another range.',
+        ],
+      },
+      {
+        title: 'Show a trend in one cell',
+        paragraphs: [
+          'Use Add mini trend charts (sparklines) to select a block such as B2:I20 with one period per column. Choose where to place the charts. Forge puts one chart beside each row of values.',
         ],
       },
     ],
@@ -238,7 +297,7 @@ export const helpTopics = [
         title: 'Prepare input files and join the roster',
         paragraphs: [
           'Use Prepare Report to detect headers and skip repeated headings. Add the columns you want and use | between alternate names. Pick Text or ID for rep IDs with leading zeroes. Clear Keep other columns if the result should contain just the configured columns.',
-          'Use Match & Bring Columns to compare Rep ID first and normalized name second. Add Supervisor, Team, and each metric you want to bring in. Set a population column and allowed values on a field to limit that metric to the intended reps. Use the combined review to inspect duplicate, ambiguous, and unmatched rows.',
+          'Under Add Columns from Another Report, choose the advanced matching setup to compare Rep ID first and name second. Add Supervisor, Team, and each metric you want to bring in. Set a population column and allowed values to limit a metric to the intended reps. Review duplicate, ambiguous, and missing matches together.',
         ],
         examples: [{ caption: 'Three headings for the same ID column', value: 'Rep ID|Employee ID|Agent ID' }],
       },
@@ -309,6 +368,8 @@ const reportActions = new Set([
 
 export function helpTopicFor(actionId) {
   if (actionId === 'storage.lookup') return 'saved-data';
+  if (['conditional-color-scale', 'conditional-data-bar', 'conditional-row-highlight', 'sheet-style', 'add-sparklines'].includes(actionId)) return 'visual-formatting';
+  if (['choose-option', 'confirm', 'if', 'else-if', 'else'].includes(actionId)) return 'building-paths';
   if (['extract-unique', 'match-bring-columns', 'rank', 'build-scorecard'].includes(actionId)) return 'worksheet-scores';
   if (actionId === 'formula.apply') return 'formulas';
   if (actionId === 'find-cell-range') return 'ranges';
