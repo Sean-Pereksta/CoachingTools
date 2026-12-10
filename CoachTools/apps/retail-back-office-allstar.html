@@ -5,13 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="coachtools-id" content="retail-back-office-allstar">
 <meta name="coachtools-name" content="Retail Back Office Allstar Report">
-<meta name="coachtools-description" content="Build and run reusable team rosters, scorecards, and All Star rankings.">
+<meta name="coachtools-description" content="Build scoring rules, save them locally, and run team All Star rankings.">
 <meta name="coachtools-icon" content="icons/horizon/retail-back-office-allstar.png">
 <meta name="coachtools-initials" content="RB">
 <meta name="coachtools-category" content="All Star Tools">
 <meta name="coachtools-keywords" content="retail, back office, all star, roster, scorecard, rankings, winners">
 <meta name="coachtools-order" content="16">
-<meta name="coachtools-version" content="1.0">
+<meta name="coachtools-version" content="1.1">
 <title>Retail Back Office Allstar Report</title>
 <link rel="stylesheet" href="../shared/retail-back-office-allstar.css">
 <script src="../vendor/lz-string.min.js" defer></script>
@@ -20,6 +20,7 @@
 <script src="../shared/coachtools-app-data.js" defer></script>
 <script src="../shared/coachtools-shell.js" defer></script>
 <script src="../shared/retail-back-office-core.js" defer></script>
+<script src="../shared/retail-back-office-rule-library.js" defer></script>
 <script src="../shared/retail-back-office-sources.js" defer></script>
 <script src="../shared/retail-back-office-editor.js" defer></script>
 <script src="../shared/retail-back-office-allstar.js" defer></script>
@@ -33,50 +34,92 @@
   <span class="rbo-local">Workbooks processed on this device</span>
 </header>
 <main class="rbo-main">
-  <section class="rbo-intro">
-    <h1>Retail Back Office Allstar Report</h1>
-    <p>Build a scorecard from team rosters, uploaded workbooks, and saved CoachTools data.</p>
+  <section id="rbo-home" aria-labelledby="rbo-home-heading">
+    <div class="rbo-intro">
+      <h1 id="rbo-home-heading" tabindex="-1">Retail Back Office All Star Report</h1>
+      <p>Set up how each team is scored, then reuse those rules to rank your teams each reporting period.</p>
+      <div id="rbo-home-status" class="rbo-note" role="status"></div>
+    </div>
+    <div class="rbo-home-actions">
+      <button type="button" class="rbo-choice rbo-choice-build" id="rbo-open-build">
+        <span class="rbo-choice-title">Build Rules</span>
+        <span class="rbo-choice-description">Set up team rosters, choose what to score, and save a rule set on this device.</span>
+      </button>
+      <button type="button" class="rbo-choice rbo-choice-run" id="rbo-open-run">
+        <span class="rbo-choice-title">Run Rules</span>
+        <span class="rbo-choice-description">Choose a saved rule set, add this period’s data, and see the rankings.</span>
+      </button>
+    </div>
   </section>
 
-  <section class="rbo-card" aria-labelledby="rbo-library-heading">
+  <nav class="rbo-workspace-nav" id="rbo-workspace-nav" aria-label="Retail Back Office report" hidden>
+    <button type="button" id="rbo-open-home">Main menu</button>
+    <button type="button" id="rbo-nav-build">Build Rules</button>
+    <button type="button" id="rbo-nav-run">Run Rules</button>
+  </nav>
+
+  <section class="rbo-card" id="rbo-build-panel" aria-labelledby="rbo-build-heading" hidden>
     <div class="rbo-heading">
       <div>
-        <h2 id="rbo-library-heading">Report library</h2>
-        <p class="rbo-muted">Save team mappings and scoring rules to reuse each reporting period.</p>
+        <h1 id="rbo-build-heading" tabindex="-1">Build Rules</h1>
+        <p class="rbo-muted">Start a new rule set or open one from this device’s library.</p>
       </div>
-      <div class="rbo-actions rbo-library-actions">
-        <button type="button" id="rbo-new">New report</button>
-        <button type="button" id="rbo-import-button">Import JSON</button>
-        <input type="file" id="rbo-import" accept=".json,application/json" hidden>
-        <button type="button" id="rbo-export-config">Export JSON</button>
-        <button type="button" id="rbo-save" class="rbo-primary">Save report</button>
+      <div class="rbo-actions">
+        <button type="button" id="rbo-new">New rule set</button>
+        <button type="button" id="rbo-save" class="rbo-primary">Save rule set</button>
       </div>
     </div>
     <div class="rbo-grid rbo-library-grid">
-      <label class="rbo-field">Saved reports<select id="rbo-library"></select></label>
-      <label class="rbo-field">Report name<input id="rbo-name" type="text" placeholder="Monthly Back Office All Stars" maxlength="120"></label>
+      <label class="rbo-field">Saved rule sets<select id="rbo-library"></select></label>
+      <label class="rbo-field">Rule set name<input id="rbo-name" type="text" placeholder="Monthly Back Office All Stars" maxlength="120"></label>
     </div>
-    <div id="rbo-library-status" class="rbo-muted rbo-note" role="status"></div>
+    <details class="rbo-library-options">
+      <summary>Rule set options</summary>
+      <div class="rbo-actions">
+        <button type="button" id="rbo-duplicate">Make a copy</button>
+        <button type="button" id="rbo-import-button">Import rule set</button>
+        <input type="file" id="rbo-import" accept=".json,application/json" hidden>
+        <button type="button" id="rbo-export-config">Export rule set</button>
+        <button type="button" id="rbo-delete" class="rbo-destructive">Delete saved rule set</button>
+      </div>
+    </details>
+    <div id="rbo-library-status" class="rbo-muted rbo-note" role="status" tabindex="-1"></div>
+    <ul id="rbo-build-issues" class="rbo-build-issues" aria-label="Remaining rule set setup" hidden></ul>
   </section>
 
-  <section class="rbo-card" id="rbo-files-panel" aria-labelledby="rbo-files-heading">
+  <section class="rbo-card" id="rbo-run-picker" aria-labelledby="rbo-run-picker-heading" hidden>
+    <div class="rbo-heading">
+      <div>
+        <h1 id="rbo-run-picker-heading" tabindex="-1">Run Rules</h1>
+        <p class="rbo-muted">Choose a saved rule set for this reporting period.</p>
+      </div>
+      <button type="button" id="rbo-edit-selected">Edit selected rule set</button>
+    </div>
+    <div class="rbo-grid rbo-library-grid">
+      <label class="rbo-field">Rule set to run<select id="rbo-run-library" aria-describedby="rbo-run-selection-status"></select></label>
+    </div>
+    <div id="rbo-run-selection-status" class="rbo-muted rbo-note" role="status"></div>
+  </section>
+
+  <section class="rbo-card" id="rbo-files-panel" aria-labelledby="rbo-files-heading" hidden>
     <div class="rbo-heading">
       <div>
         <h2 id="rbo-files-heading">Workbooks for this run</h2>
-        <p class="rbo-muted">Add all Excel files together or add them one at a time. Saved rules find the files by name.</p>
+        <p id="rbo-files-description" class="rbo-muted"></p>
       </div>
       <button type="button" id="rbo-add-files">Add workbooks</button>
       <input type="file" id="rbo-files" accept=".xlsx,.xls,.xlsm,.xlsb,.csv" multiple hidden>
     </div>
     <ul class="rbo-file-list" id="rbo-file-list" aria-label="Uploaded workbooks"></ul>
+    <ul id="rbo-workbook-needs" class="rbo-workbook-needs" aria-label="Workbooks needed for these rules" hidden></ul>
+    <div id="rbo-files-status" class="rbo-note" role="status"></div>
   </section>
 
-  <details class="rbo-card rbo-setup" id="rbo-setup" open>
-    <summary><span>Report setup</span><small id="rbo-setup-summary"></small></summary>
+  <section class="rbo-card rbo-setup" id="rbo-setup" aria-label="Rule set editor" hidden>
     <div id="rbo-editor"></div>
-  </details>
+  </section>
 
-  <section class="rbo-card rbo-run" aria-labelledby="rbo-run-heading">
+  <section class="rbo-card rbo-run" id="rbo-run-panel" aria-labelledby="rbo-run-heading" hidden>
     <div class="rbo-heading">
       <div>
         <h2 id="rbo-run-heading">Run report</h2>

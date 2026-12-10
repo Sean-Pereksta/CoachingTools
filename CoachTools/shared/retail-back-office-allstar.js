@@ -4,7 +4,7 @@
   const core = root.RetailBackOfficeCore;
   const sources = root.RetailBackOfficeSources;
   const editor = root.RetailBackOfficeEditor;
-  const libraryKey = 'coachtools.retailBackOfficeAllstar.library.v1';
+  const ruleLibrary = root.RetailBackOfficeRuleLibrary;
   const reviewPageSize = 25;
   const $ = id => document.getElementById('rbo-' + id);
   const number = new Intl.NumberFormat(undefined, { maximumFractionDigits: 4 });
@@ -28,15 +28,21 @@
     }
   }
 
-  if (!core || !sources || !editor) {
-    status('run', 'Report components could not load.', ['Reopen this report from All Star Tools.']);
-    $('run').disabled = true;
+  if (!core || !sources || !editor || !ruleLibrary) {
+    status('home', 'Report components could not load.', ['Reopen this report from All Star Tools.']);
+    $('open-build').disabled = true;
+    $('open-run').disabled = true;
     return;
   }
 
+  const library = ruleLibrary.createLibrary();
   const state = {
-    config: core.createConfig(),
+    view: 'home',
+    config: newRuleSet(),
     library: [],
+    runId: '',
+    runConfig: null,
+    samples: [],
     workbooks: [],
     stored: Object.create(null),
     busy: false,
@@ -54,80 +60,115 @@
       : [error?.message || String(error)];
   }
 
-  function persistedConfig(raw) {
-    if (!raw || raw.version !== 1 || !Array.isArray(raw.teams) || !Array.isArray(raw.stats)) {
-      throw Error('Choose a Retail Back Office report JSON exported from this tool.');
-    }
-    return core.normalizeConfig(raw);
+  function newRuleSet() {
+    return { ...core.createConfig(), name: '' };
   }
 
   function initializeLibrary() {
     try {
-      const saved = root.localStorage.getItem(libraryKey);
-      if (!saved) return;
-      const parsed = JSON.parse(saved);
-      if (!Array.isArray(parsed.reports)) throw Error('Invalid report library.');
-      state.library = parsed.reports.map(persistedConfig);
-      const selected = state.library.find(report => report.id === parsed.selectedId);
+      const { reports, selectedId } = library.read();
+      state.library = reports;
+      const selected = reports.find(report => report.id === selectedId) ?? reports[0];
+      const runnable = selected && !core.validateConfig(selected).length
+        ? selected : reports.find(report => !core.validateConfig(report).length);
       if (selected) state.config = structuredClone(selected);
+      state.runId = (runnable ?? selected)?.id ?? '';
     } catch (error) {
-      status('library', 'The saved report library could not load.', errorDetails(error));
+      const message = 'The saved rule sets could not load.';
+      status('home', message, errorDetails(error));
+      status('library', message, errorDetails(error));
     }
   }
 
-  function showLibrary() {
-    const select = $('library');
-    select.replaceChildren();
-    const selected = state.library.some(report => report.id === state.config.id);
-    const draft = element('option', 'Unsaved report');
-    draft.value = '';
-    draft.hidden = selected;
-    select.append(draft);
+  function fillRuleSets(select, placeholder, selectedId, annotateDrafts = false) {
+    const option = element('option', placeholder);
+    option.value = '';
+    option.disabled = true;
+    select.replaceChildren(option);
     for (const report of state.library) {
-      const option = element('option', report.name);
-      option.value = report.id;
-      select.append(option);
+      const suffix = annotateDrafts && core.validateConfig(report).length ? ' (needs setup)' : '';
+      const entry = element('option', report.name + suffix);
+      entry.value = report.id;
+      select.append(entry);
     }
-    select.value = selected ? state.config.id : '';
+    select.value = selectedId;
+  }
+
+  function showLibrary() {
+    const saved = state.library.some(report => report.id === state.config.id);
+    if (!state.library.some(report => report.id === state.runId)) state.runId = '';
+    fillRuleSets($('library'), state.library.length ? 'New rule set' : 'No saved rule sets', saved ? state.config.id : '');
+    fillRuleSets($('run-library'), state.library.length ? 'Choose a saved rule set' : 'No saved rule sets', state.runId, true);
     $('name').value = state.config.name;
+    refreshView();
   }
 
   function saveLibrary() {
     if (!state.config.name.trim()) {
-      status('library', 'Enter a report name to save it.', ['Report name is required.']);
+      status('library', 'Enter a name before saving this rule set.');
       $('name').focus();
       return;
     }
     try {
-      const report = persistedConfig({ ...state.config, name: state.config.name.trim() });
-      const nextLibrary = [...state.library];
-      const index = nextLibrary.findIndex(saved => saved.id === report.id);
-      if (index < 0) nextLibrary.push(report);
-      else nextLibrary[index] = report;
-      root.localStorage.setItem(libraryKey, JSON.stringify({ reports: nextLibrary, selectedId: report.id }));
-      state.library = nextLibrary;
+      const { reports, selectedId } = library.save(state.config);
+      const report = reports.find(saved => saved.id === selectedId);
+      state.library = reports;
       state.config = structuredClone(report);
       state.dirty = false;
+      state.runId = report.id;
+      clearOutcome();
       showLibrary();
-      status('library', 'Saved ' + report.name + '.');
+      const issues = core.validateConfig(report);
+      status('library', 'Saved ' + report.name + (issues.length ? ' as a draft. Finish setup before running.' : '. Ready to run.'));
+      showBuildIssues(issues);
+      return true;
     } catch (error) {
-      status('library', 'The report could not be saved on this device.', errorDetails(error));
+      status('library', 'The rule set could not be saved on this device.', errorDetails(error));
     }
   }
 
   function mayReplaceDraft() {
-    return !state.dirty || root.confirm('Leave this report and discard its unsaved setup changes?');
+    return !state.dirty || root.confirm('Discard the unsaved changes to this rule set?');
   }
 
-  function changeReport(config, message) {
+  function showBuildIssues(issues = []) {
+    $('build-issues').replaceChildren(...issues.map(issue => element('li', issue)));
+    $('build-issues').hidden = !issues.length;
+  }
+
+  function markDirty() {
+    if (state.dirty) return;
+    state.dirty = true;
+    showBuildIssues();
+    status('library', 'Unsaved changes.');
+  }
+
+  function changeReport(config, message, dirty = false) {
     state.config = structuredClone(config);
-    state.dirty = false;
-    clearOutcome();
+    state.dirty = dirty;
     showLibrary();
     mountEditor();
-    updateRunSettings();
-    $('setup').open = true;
+    showBuildIssues();
     status('library', message);
+  }
+
+  function loadForEditing(id) {
+    if (id === state.config.id) return true;
+    if (!mayReplaceDraft()) {
+      $('library').value = state.library.some(report => report.id === state.config.id) ? state.config.id : '';
+      return false;
+    }
+    try {
+      const saved = library.select(id);
+      state.library = saved.reports;
+      const report = saved.reports.find(item => item.id === id);
+      changeReport(report, 'Opened ' + report.name + '.');
+      return true;
+    } catch (error) {
+      showLibrary();
+      status(state.view === 'run' ? 'run-selection' : 'library', 'The saved rule set could not be opened.', errorDetails(error));
+      return false;
+    }
   }
 
   function fileStem(name) {
@@ -138,7 +179,7 @@
 
   function downloadConfig() {
     try {
-      const report = persistedConfig(state.config);
+      const report = ruleLibrary.normalizeReport(state.config);
       const data = new Blob([JSON.stringify(report, null, 2) + '\n'], { type: 'application/json' });
       const href = URL.createObjectURL(data);
       const link = element('a');
@@ -148,9 +189,9 @@
       link.click();
       link.remove();
       root.setTimeout(() => URL.revokeObjectURL(href), 1000);
-      status('library', 'Report setup exported.');
+      status('library', 'Rule set exported.');
     } catch (error) {
-      status('library', 'Report setup could not be exported.', errorDetails(error));
+      status('library', 'The rule set could not be exported.', errorDetails(error));
     }
   }
 
@@ -158,21 +199,21 @@
     if (!file || state.busy || !mayReplaceDraft()) return;
     setBusy(true);
     try {
-      const config = persistedConfig(JSON.parse(await file.text()));
+      const config = ruleLibrary.normalizeReport(JSON.parse(await file.text()));
       config.id = core.createConfig().id;
-      changeReport(config, 'Imported ' + config.name + '. Save it to add it to the report library.');
-      state.dirty = true;
+      changeReport(config, 'Imported ' + config.name + '. Save it to add it to the library.', true);
     } catch (error) {
-      status('library', 'Report setup could not be imported.', errorDetails(error));
+      status('library', 'The rule set could not be imported.', errorDetails(error));
     } finally {
       setBusy(false);
     }
   }
 
   function clearOutcome() {
-    if (state.prepared || state.report) status('run', '');
+    status('run', '');
     state.prepared = null;
     state.report = null;
+    state.runConfig = null;
     $('review').hidden = true;
     $('results').hidden = true;
   }
@@ -182,18 +223,101 @@
     return config.stats.filter(stat => assigned.has(stat.id));
   }
 
-  function updateRunSettings() {
-    const teams = state.config.teams.length;
-    const stats = state.config.stats.length;
-    $('setup-summary').textContent = teams + (teams === 1 ? ' team' : ' teams') + ' · ' + stats + (stats === 1 ? ' stat' : ' stats');
-    $('run-dates').hidden = !activeStats(state.config).some(stat => stat.dateMode === 'run');
+  function selectedRuleSet() {
+    return state.library.find(report => report.id === state.runId);
+  }
+
+  function workbookNeeds(config) {
+    const routes = new Map();
+    function add(source, name) {
+      if (source.kind !== 'workbook') return;
+      const key = JSON.stringify([source.workbookContains.toLowerCase(), source.sheetName.toLowerCase(), source.sheetMode]);
+      if (!routes.has(key)) routes.set(key, { source, names: [] });
+      routes.get(key).names.push(name);
+    }
+    for (const team of config.teams) add(team.source, team.name + ' roster');
+    if (config.authority) add(config.authority, 'Preferred roster names');
+    for (const stat of activeStats(config)) add(stat.source, stat.name);
+    return Array.from(routes.values(), ({ source, names }) => {
+      try {
+        const { workbookName, name } = sources.resolveSheet(state.workbooks, source);
+        return { names, detail: workbookName + ' / ' + name, ready: true };
+      } catch (error) {
+        const sheet = source.sheetMode === 'contains' ? 'Worksheet contains “' : 'Worksheet “';
+        return { names, detail: sheet + source.sheetName + '”. ' + error.message, ready: false };
+      }
+    });
+  }
+
+  function refreshView() {
+    const build = state.view === 'build';
+    const run = state.view === 'run';
+    const selected = selectedRuleSet();
+    const issues = selected ? core.validateConfig(selected) : [];
+    const ready = !!selected && !issues.length;
+    $('home').hidden = build || run;
+    $('workspace-nav').hidden = !build && !run;
+    $('build-panel').hidden = $('setup').hidden = !build;
+    $('run-picker').hidden = !run;
+    $('run-panel').hidden = !run || !ready;
+    $('files-panel').hidden = !build && (!run || !ready);
+    $('review').hidden = !run || !state.prepared?.reviews.length || !!state.report;
+    $('results').hidden = !run || !state.report;
+    for (const view of ['build', 'run']) {
+      const button = $('nav-' + view);
+      if (state.view === view) button.setAttribute('aria-current', 'page');
+      else button.removeAttribute('aria-current');
+    }
+    $('edit-selected').hidden = !selected;
+    $('run-library').disabled = state.busy || !state.library.length;
+    const editingSaved = state.library.some(report => report.id === state.config.id);
+    $('delete').disabled = state.busy || !editingSaved;
+    $('duplicate').disabled = state.busy || !editingSaved;
+    if (run) {
+      if (!selected) {
+        status('run-selection', state.library.length ? 'Choose a rule set to see what you need.' : 'Open Build Rules to create your first rule set.');
+      } else if (issues.length) {
+        status('run-selection', 'Edit this rule set to finish setup before running.', issues);
+      } else {
+        const teams = selected.teams.length;
+        const rules = activeStats(selected).length;
+        status('run-selection', teams + (teams === 1 ? ' team' : ' teams') + ' · ' + rules + (rules === 1 ? ' scoring rule' : ' scoring rules'));
+      }
+    }
+    const needs = run && ready ? workbookNeeds(selected) : [];
+    $('workbook-needs').hidden = !needs.length;
+    $('workbook-needs').replaceChildren(...needs.map(({ names, detail, ready }) => {
+      const row = element('li');
+      const label = element('div');
+      label.append(element('strong', names.join(', ')), element('small', detail));
+      row.append(label, element('span', ready ? 'Ready' : 'Needs workbook', ready ? 'rbo-ready' : 'rbo-needed'));
+      return row;
+    }));
+    $('files-heading').textContent = build ? 'Sample workbooks' : 'Workbooks for this run';
+    $('files-description').textContent = build ? 'Optional. Add a sample to pick cells and worksheet names while building.'
+      : needs.length ? 'Add this period’s roster and report files. Each matching worksheet shows as ready.'
+        : 'This rule set uses saved CoachTools data.';
+    $('run-dates').hidden = !ready || !activeStats(selected).some(stat => stat.dateMode === 'run');
+    $('run').disabled = state.busy || !ready || needs.some(need => !need.ready);
+  }
+
+  function setView(view) {
+    if (state.busy) return;
+    if (state.view !== view) status('files', '');
+    state.view = view;
+    refreshView();
+    renderFiles();
+    $(view === 'run' ? 'run-picker-heading' : view + '-heading').focus();
   }
 
   function mountEditor() {
     editor.mount($('editor'), {
       config: structuredClone(state.config),
-      workbooks: state.workbooks,
+      workbooks: state.samples,
       stored: state.stored,
+      onSave() {
+        if (saveLibrary()) $('library-status').focus();
+      },
       async onLoadStored(dataset) {
         const sheets = await sources.loadStored(dataset, { history: false });
         state.stored[dataset] = sheets;
@@ -201,21 +325,21 @@
       },
       onChange(config) {
         state.config = { ...config, id: state.config.id, name: $('name').value };
-        state.dirty = true;
-        clearOutcome();
-        updateRunSettings();
+        markDirty();
       }
     });
   }
 
   function renderFiles() {
     const list = $('file-list');
+    const build = state.view === 'build';
+    const collection = build ? 'samples' : 'workbooks';
     list.replaceChildren();
-    if (!state.workbooks.length) {
-      list.append(element('li', 'Add sample workbooks to pick roster and stat cells during setup.', 'rbo-muted'));
+    if (!state[collection].length) {
+      if (build) list.append(element('li', 'No sample workbooks added.', 'rbo-muted'));
       return;
     }
-    for (const book of state.workbooks) {
+    for (const book of state[collection]) {
       const row = element('li', null, 'rbo-file');
       const summary = element('div');
       const count = book.sheets.length;
@@ -225,10 +349,12 @@
       remove.disabled = state.busy;
       remove.setAttribute('aria-label', 'Remove ' + book.name);
       remove.addEventListener('click', () => {
-        state.workbooks = state.workbooks.filter(item => item !== book);
-        clearOutcome();
+        state[collection] = state[collection].filter(item => item !== book);
+        if (build) mountEditor();
+        else clearOutcome();
+        status('files', '');
         renderFiles();
-        mountEditor();
+        refreshView();
         $('add-files').focus();
       });
       row.append(summary, remove);
@@ -238,11 +364,13 @@
 
   function setBusy(busy) {
     state.busy = busy;
-    for (const id of ['new', 'library', 'name', 'import-button', 'export-config', 'save', 'add-files', 'run', 'start', 'end']) {
+    for (const id of ['new', 'library', 'name', 'import-button', 'export-config', 'save', 'add-files', 'start', 'end',
+      'open-home', 'nav-build', 'nav-run', 'edit-selected']) {
       $(id).disabled = busy;
     }
     $('editor').inert = busy;
     $('run').setAttribute('aria-busy', String(busy));
+    refreshView();
     renderFiles();
   }
 
@@ -252,27 +380,29 @@
 
   async function addWorkbooks(files) {
     if (!files.length || state.busy) return;
-    clearOutcome();
+    const build = state.view === 'build';
+    const collection = build ? 'samples' : 'workbooks';
+    if (!build) clearOutcome();
     setBusy(true);
     const errors = [];
     let added = 0;
     try {
       for (const file of files) {
-        status('run', 'Reading ' + file.name + '…');
+        status('files', 'Reading ' + file.name + '…');
         await settle();
         try {
           const workbook = await sources.parseWorkbook(file);
-          const index = state.workbooks.findIndex(book => book.name.toLowerCase() === workbook.name.toLowerCase());
-          if (index === -1) state.workbooks.push(workbook);
-          else state.workbooks[index] = workbook;
+          const index = state[collection].findIndex(book => book.name.toLowerCase() === workbook.name.toLowerCase());
+          if (index === -1) state[collection].push(workbook);
+          else state[collection][index] = workbook;
           added += 1;
         } catch (error) {
-          state.workbooks = state.workbooks.filter(book => book.name.toLowerCase() !== file.name.toLowerCase());
+          state[collection] = state[collection].filter(book => book.name.toLowerCase() !== file.name.toLowerCase());
           errors.push(file.name + ' — ' + (error?.message || String(error)));
         }
       }
-      mountEditor();
-      status('run', added + (added === 1 ? ' workbook ready.' : ' workbooks ready.'), errors);
+      if (build) mountEditor();
+      status('files', added + (added === 1 ? ' workbook added.' : ' workbooks added.'), errors);
     } finally {
       setBusy(false);
     }
@@ -295,21 +425,9 @@
   }
 
   async function runReport() {
-    if (state.busy) return;
+    const config = selectedRuleSet();
+    if (state.view !== 'run' || $('run').disabled || !config) return;
     clearOutcome();
-    let config;
-    try {
-      config = core.normalizeConfig(state.config);
-      const errors = core.validateConfig(config);
-      if (errors.length) {
-        $('setup').open = true;
-        status('run', 'Complete the report setup before running.', errors);
-        return;
-      }
-    } catch (error) {
-      status('run', 'The report setup could not be read.', errorDetails(error));
-      return;
-    }
     const dates = { start: $('start').value, end: $('end').value };
     const stats = activeStats(config);
     if (stats.some(stat => stat.dateMode === 'run') && (!dates.start || !dates.end || dates.start > dates.end)) {
@@ -336,6 +454,7 @@
       await settle();
       const prepared = core.prepareRun(config, { ...input, dates });
       state.prepared = prepared;
+      state.runConfig = config;
       state.runDates = stats.some(stat => stat.dateMode === 'run') ? dates : null;
       state.decisions = new Map();
       state.edits = new Map();
@@ -479,7 +598,6 @@
     try {
       const report = core.buildReport(state.prepared, Object.fromEntries(state.decisions));
       state.report = report;
-      $('setup').open = false;
       $('review').hidden = true;
       renderResults(report);
       $('results').hidden = false;
@@ -574,7 +692,7 @@
 
   function renderResults(report) {
     const rosterCount = report.teams.reduce((sum, team) => sum + team.rows.length, 0);
-    $('result-summary').textContent = state.config.name + ' · ' + rosterCount + ' roster entries across ' + report.teams.length + (report.teams.length === 1 ? ' team' : ' teams');
+    $('result-summary').textContent = state.runConfig.name + ' · ' + rosterCount + ' roster entries across ' + report.teams.length + (report.teams.length === 1 ? ' team' : ' teams');
     $('winners').replaceChildren(...report.teams.map(winnerCard));
     $('rankings').replaceChildren(...report.teams.map(teamRanking));
     $('diagnostics').hidden = !report.diagnostics?.length;
@@ -604,7 +722,7 @@
           }
         }
       }
-      const context = [['Report', state.config.name]];
+      const context = [['Report', state.runConfig.name]];
       if (state.runDates) context.push(['Run start date', state.runDates.start], ['Run end date', state.runDates.end]);
       for (const issue of report.diagnostics || []) context.push(['Run note', diagnosticText(issue)]);
       const book = xlsx.utils.book_new();
@@ -619,34 +737,65 @@
         }
         xlsx.utils.book_append_sheet(book, sheet, title);
       }
-      xlsx.writeFile(book, fileStem(state.config.name) + '.xlsx');
+      xlsx.writeFile(book, fileStem(state.runConfig.name) + '.xlsx');
     } catch (error) {
       status('run', 'Rankings could not be exported.', errorDetails(error));
     }
   }
 
+  $('open-build').addEventListener('click', () => setView('build'));
+  $('open-run').addEventListener('click', () => setView('run'));
+  $('open-home').addEventListener('click', () => setView('home'));
+  $('nav-build').addEventListener('click', () => setView('build'));
+  $('nav-run').addEventListener('click', () => setView('run'));
+  $('edit-selected').addEventListener('click', () => {
+    if (state.runId && loadForEditing(state.runId)) setView('build');
+  });
   $('name').addEventListener('input', () => {
     state.config.name = $('name').value;
-    state.dirty = true;
-    clearOutcome();
+    markDirty();
   });
   $('save').addEventListener('click', saveLibrary);
   $('new').addEventListener('click', () => {
     if (!mayReplaceDraft()) return;
-    changeReport(core.createConfig(), 'New report setup.');
+    changeReport(newRuleSet(), '');
     $('name').focus();
   });
+  $('duplicate').addEventListener('click', () => {
+    const saved = state.library.find(report => report.id === state.config.id);
+    if (!saved) return;
+    const config = structuredClone(state.config);
+    config.id = newRuleSet().id;
+    config.name = (config.name.trim() || saved.name).slice(0, 113) + ' (copy)';
+    changeReport(config, 'Save this copy to add it as a separate rule set.', true);
+    $('name').focus();
+  });
+  $('delete').addEventListener('click', () => {
+    const saved = state.library.find(report => report.id === state.config.id);
+    if (!saved || !root.confirm('Delete “' + saved.name + '” from this device’s rule-set library?')) return;
+    try {
+      state.library = library.remove(saved.id).reports;
+      if (state.runId === saved.id) clearOutcome();
+      changeReport(newRuleSet(), 'Deleted ' + saved.name + '.');
+      $('name').focus();
+    } catch (error) {
+      status('library', 'The rule set could not be deleted.', errorDetails(error));
+    }
+  });
   $('library').addEventListener('change', () => {
-    const config = state.library.find(report => report.id === $('library').value);
-    if (config && mayReplaceDraft()) {
-      changeReport(config, 'Loaded ' + config.name + '.');
-      try {
-        root.localStorage.setItem(libraryKey, JSON.stringify({ reports: state.library, selectedId: config.id }));
-      } catch (error) {
-        status('library', 'Loaded the report for this session.', errorDetails(error));
-      }
-    } else {
+    if ($('library').value) loadForEditing($('library').value);
+  });
+  $('run-library').addEventListener('change', () => {
+    const id = $('run-library').value;
+    if (!id || id === state.runId) return;
+    try {
+      state.library = library.select(id).reports;
+      state.runId = id;
+      clearOutcome();
       showLibrary();
+    } catch (error) {
+      $('run-library').value = state.runId;
+      status('run-selection', 'The saved rule set could not be selected.', errorDetails(error));
     }
   });
   $('import-button').addEventListener('click', () => $('import').click());
@@ -690,6 +839,4 @@
   showLibrary();
   setDefaultDates();
   mountEditor();
-  updateRunSettings();
-  renderFiles();
 })(globalThis);

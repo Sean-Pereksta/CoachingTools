@@ -3,6 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const core = require('../shared/retail-back-office-core.js');
+const { createLibrary } = require('../shared/retail-back-office-rule-library.js');
 
 const workbook = {
   kind: 'workbook', workbookContains: 'Roster', sheetName: 'Lane', sheetMode: 'contains',
@@ -18,6 +19,40 @@ const allFields = {
 const stat = (id, options = {}) => ({ ...core.createStat(allFields), id, name: id, ...options });
 const team = (id, stats) => ({ ...core.createTeam(workbook), id, name: id, statIds: stats });
 const named = names => names.map(name => ({ name }));
+
+test('reopens earlier saved reports as rule sets and stores settings without source rows', () => {
+  const original = core.normalizeConfig({
+    ...core.createConfig(), name: 'Monthly Back Office', teams: [team('East', ['Quality'])], stats: [stat('Quality')]
+  });
+  const key = 'coachtools.retailBackOfficeAllstar.library.v1';
+  const data = new Map([[key, JSON.stringify({ reports: [original], selectedId: original.id })]]);
+  const storage = { getItem: name => data.get(name) ?? null, setItem: (name, value) => data.set(name, value) };
+  const library = createLibrary(() => storage);
+  assert.deepEqual(library.read(), { reports: [original], selectedId: original.id });
+
+  const draft = { ...core.createConfig(), name: 'Draft', uploadedRows: [{ name: 'Example person' }] };
+  assert.equal(library.save(draft).selectedId, draft.id);
+  const reopened = createLibrary(() => storage);
+  assert.equal(reopened.read().reports.length, 2);
+  assert.equal(data.get(key).includes('Example person'), false);
+
+  reopened.save({ ...original, name: 'Updated Back Office', stats: [stat('Quality', { rankMultiplier: 2 })] });
+  assert.equal(library.select(draft.id).reports.find(report => report.id === original.id).stats[0].rankMultiplier, 2);
+  assert.equal(library.remove(draft.id).selectedId, '');
+  assert.equal(reopened.read().reports[0].name, 'Updated Back Office');
+});
+
+test('a rule library write failure leaves the previously saved profiles available', () => {
+  const original = core.createConfig();
+  const saved = JSON.stringify({ reports: [original], selectedId: original.id });
+  const storage = {
+    getItem: () => saved,
+    setItem() { throw new Error('Storage is full'); }
+  };
+  const library = createLibrary(() => storage);
+  assert.throws(() => library.save({ ...original, name: 'Unsaved update' }), /Storage is full/);
+  assert.deepEqual(library.read(), { reports: [original], selectedId: original.id });
+});
 
 test('saves the mapping and preserves incomplete drafts without retaining source data', () => {
   const source = {

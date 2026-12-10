@@ -66,7 +66,7 @@ window.COACHTOOLS_MANIFEST = {
     {
       "id": "retail-back-office-allstar",
       "name": "Retail Back Office Allstar Report",
-      "description": "Build and run reusable team rosters, scorecards, and All Star rankings.",
+      "description": "Build scoring rules, save them locally, and run team All Star rankings.",
       "file": "apps/retail-back-office-allstar.html",
       "icon": "icons/horizon/retail-back-office-allstar.png",
       "initials": "RB",
@@ -85,7 +85,7 @@ window.COACHTOOLS_MANIFEST = {
       "featured": false,
       "preload": false,
       "order": 16,
-      "version": "1.0",
+      "version": "1.1",
       "enabled": true
     },
     {
@@ -118,9 +118,9 @@ window.COACHTOOLS_MANIFEST = {
       "name": "Excel Forge",
       "description": "Build reusable Excel reports from uploaded workbooks and saved CoachTools data.",
       "file": "apps/excel-forge.html",
-      "icon": "icons/horizon/excel-forge.svg",
+      "icon": "icons/horizon/excel-forge.png",
       "initials": "EF",
-      "category": "Data",
+      "category": "Data Building",
       "keywords": [
         "excel",
         "workbook",

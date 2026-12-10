@@ -10,11 +10,6 @@ const systems = ['coachtools-home', 'start', 'shared-data', 'backup-restore', 's
 const paths = new Set([...manifest.apps.map(a => a.icon), ...folderIcons, ...systems.map(id => `icons/horizon/${id}.png`)]);
 assert.equal(paths.size, 35, 'All app, folder, system, data-action, and feedback roles have Horizon artwork.');
 for (const file of paths) {
-  if (file === 'icons/horizon/excel-forge.svg') {
-    const svg = fs.readFileSync(path.join(root, file), 'utf8');
-    assert.match(svg, /^<svg\b[^>]*viewBox="0 0 64 64"/, 'Excel Forge has a square vector icon.');
-    continue;
-  }
   assert.match(file, /^icons\/horizon\/[\w-]+\.png$/);
   const png = fs.readFileSync(path.join(root, file));
   assert.equal(png.subarray(1,4).toString(), 'PNG', `${file} is an actual PNG image.`);

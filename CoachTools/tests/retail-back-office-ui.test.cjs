@@ -10,7 +10,7 @@ const core = require('../shared/retail-back-office-core.js');
 
 const app = path.join(__dirname, '..');
 const html = fs.readFileSync(path.join(app, 'apps/retail-back-office-allstar.html'), 'utf8');
-const scripts = ['core', 'sources', 'editor', 'allstar'].map(name =>
+const scripts = ['core', 'rule-library', 'sources', 'editor', 'allstar'].map(name =>
   fs.readFileSync(path.join(app, 'shared/retail-back-office-' + name + '.js'), 'utf8')
 );
 const libraryKey = 'coachtools.retailBackOfficeAllstar.library.v1';
@@ -52,9 +52,10 @@ function fixture() {
   };
 }
 
-function browser(config = fixture()) {
+function browser(config = fixture(), savedReports = config ? [config] : []) {
   const { window, document } = parseHTML(html);
-  const storage = new Map([[libraryKey, JSON.stringify({ reports: [config], selectedId: config.id })]]);
+  const storage = new Map();
+  if (savedReports.length) storage.set(libraryKey, JSON.stringify({ reports: savedReports, selectedId: config?.id }));
   const downloads = [];
   const exports = [];
   const books = [
@@ -91,7 +92,7 @@ function browser(config = fixture()) {
     document, setTimeout: (callback, delay) => setTimeout(callback, Math.min(delay, 1)),
     structuredClone, Blob, Intl, confirm: () => true,
     URL: { createObjectURL(blob) { exports.push(blob); return 'blob:report'; }, revokeObjectURL() {} },
-    localStorage: { getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value) },
+    localStorage: { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value) },
     CoachToolsAppData: {
       get: async () => { throw Error('Run should stream the saved dataset.'); },
       getVersion: () => ({ datasetId: 'saved-checklist' }),
@@ -139,9 +140,29 @@ async function waitFor(condition, reason) {
 const sample = (name, index) => ({ name, arrayBuffer: async () => Uint8Array.of(index).buffer });
 
 test('runs routed workbooks and dated shared stats after approving a suggested match', async () => {
-  const app = browser();
+  const original = fixture();
+  const alternate = { ...fixture(), id: 'alternate', name: 'Back Office Service' };
+  const app = browser(original, [original, alternate]);
+  assert.equal(app.get('home').hidden, false);
+  assert.equal(app.get('build-panel').hidden, true);
+  assert.equal(app.get('run-picker').hidden, true);
+  app.event('open-build', 'click');
+  app.get('name').value = 'Unsaved name';
+  app.event('name', 'input');
   app.upload('files', [sample('Rosters November.xlsx', 0)]);
-  await waitFor(() => !app.get('run').disabled, 'roster upload finished');
+  await waitFor(() => !app.get('add-files').disabled, 'sample upload finished');
+  app.event('nav-run', 'click');
+  assert.equal(app.get('build-panel').hidden, true);
+  assert.equal(app.get('run-library').value, 'saved-report');
+  app.get('run-library').value = alternate.id;
+  app.event('run-library', 'change');
+  assert.equal(JSON.parse(app.storage.get(libraryKey)).selectedId, alternate.id);
+  assert.equal(app.get('run').disabled, true);
+  assert.equal(app.get('file-list').children.length, 0);
+  assert.match(app.get('workbook-needs').textContent, /Rosters.*Needs workbook/);
+  app.upload('files', [sample('Rosters November.xlsx', 0)]);
+  await waitFor(() => !app.get('add-files').disabled, 'roster upload finished');
+  assert.equal(app.get('run').disabled, true);
   app.upload('files', [sample('Monthly KPIs November.xlsx', 1)]);
   await waitFor(() => !app.get('run').disabled, 'KPI upload finished');
   assert.match(app.get('file-list').textContent, /Rosters November/);
@@ -171,17 +192,23 @@ test('runs routed workbooks and dated shared stats after approving a suggested m
   assert.match(app.get('issues').textContent, /outside its date range/);
 
   app.event('export-results', 'click');
-  assert.equal(app.downloads[0].filename, 'back-office-november.xlsx');
+  assert.equal(app.downloads[0].filename, 'back-office-service.xlsx');
   assert.equal(app.downloads[0].book.Winners.rows.length, 3);
   assert.equal(app.downloads[0].book['Stat Detail'].rows.length, 7);
+  app.event('nav-build', 'click');
+  assert.equal(app.get('name').value, 'Unsaved name');
+  assert.equal(app.get('results').hidden, true);
+  app.event('nav-run', 'click');
+  assert.equal(app.get('results').hidden, false);
 });
 
 test('picks an actual roster cell, persists its mapping, and round-trips report JSON', async () => {
   const config = fixture();
   config.teams[0].source.fields.name = { mode: 'cell', cell: 'A1', stop: 'blank' };
   const app = browser(config);
+  app.event('open-build', 'click');
   app.upload('files', [sample('Rosters November.xlsx', 0)]);
-  await waitFor(() => !app.get('run').disabled, 'roster upload finished');
+  await waitFor(() => !app.get('add-files').disabled, 'roster upload finished');
   const firstRule = app.get('editor').querySelector('.rbo-rule');
   const picker = [...firstRule.querySelectorAll('button')].find(button => button.textContent === 'Pick cell');
   picker.dispatchEvent(new app.window.Event('click'));
@@ -197,10 +224,42 @@ test('picks an actual roster cell, persists its mapping, and round-trips report 
   const exported = await app.exports[0].text();
   assert.deepEqual(JSON.parse(exported), core.normalizeConfig(saved));
   app.upload('import', [{ text: async () => exported }]);
-  await waitFor(() => !app.get('run').disabled, 'report import finished');
+  await waitFor(() => !app.get('add-files').disabled, 'report import finished');
   app.event('save', 'click');
   const reports = JSON.parse(app.storage.get(libraryKey)).reports;
   assert.equal(reports.length, 2);
   assert.notEqual(reports[0].id, reports[1].id);
   assert.deepEqual(reports[0].teams, reports[1].teams);
+});
+
+test('keeps drafts in the rule library and guides rule assignment before running', () => {
+  const app = browser(null);
+  app.event('open-run', 'click');
+  assert.match(app.get('run-selection-status').textContent, /create your first rule set/);
+  app.event('nav-build', 'click');
+  app.get('name').value = 'Weekend Back Office';
+  app.event('name', 'input');
+  app.event('save', 'click');
+  const draft = JSON.parse(app.storage.get(libraryKey)).reports[0];
+  assert.equal(draft.name, 'Weekend Back Office');
+  assert.match(app.get('build-issues').textContent, /Add at least one team roster/);
+  app.event('nav-run', 'click');
+  assert.match(app.get('run-selection-status').textContent, /Add at least one team roster/);
+  assert.equal(app.get('run').disabled, true);
+  app.event('edit-selected', 'click');
+  assert.equal(app.get('build-panel').hidden, false);
+
+  const saved = browser();
+  saved.event('open-build', 'click');
+  saved.event('editor-scoring', 'click');
+  assert.equal(saved.get('editor-scoring').getAttribute('aria-current'), 'step');
+  saved.event('editor-assign', 'click');
+  const rule = saved.get('editor').querySelector('input[aria-label="Apply Correctives to Service"]');
+  assert.equal(rule.checked, true);
+  rule.checked = false;
+  rule.dispatchEvent(new saved.window.Event('change', { bubbles: true }));
+  saved.event('editor-save', 'click');
+  const report = JSON.parse(saved.storage.get(libraryKey)).reports[0];
+  assert.deepEqual(report.teams[0].statIds, ['cash']);
+  assert.equal(report.stats.length, 3);
 });
