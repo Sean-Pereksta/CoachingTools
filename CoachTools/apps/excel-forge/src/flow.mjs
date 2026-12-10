@@ -77,6 +77,9 @@ export function compileCondition(expression) {
     '>=': (left, right) => left != null && right != null && left >= right,
     '<=': (left, right) => left != null && right != null && left <= right,
     CONTAINS: (left, right) => Array.isArray(left) ? left.includes(right) : String(left ?? '').includes(String(right ?? '')),
+    STARTSWITH: (left, right) => typeof left === 'string' && typeof right === 'string' && left.startsWith(right),
+    ENDSWITH: (left, right) => typeof left === 'string' && typeof right === 'string' && left.endsWith(right),
+    DOESNOTCONTAIN: (left, right) => typeof left === 'string' && left !== '' && typeof right === 'string' && !left.includes(right),
   };
   function atom(depth) {
     if (depth > 45) throw new Error('The condition contains too many nested expressions.');
@@ -96,8 +99,12 @@ export function compileCondition(expression) {
       return vars => !inner(vars);
     }
     const left = atom(depth);
-    const compareValues = Object.hasOwn(comparisons, tokens[index]?.[0]) ? comparisons[tokens[index++][0]] : null;
+    const token = tokens[index];
+    // New text operators are interpreted only between operands, so their names can still be variables.
+    const key = token?.[0] === 'variable' ? token[1].toUpperCase() : token?.[0];
+    const compareValues = Object.hasOwn(comparisons, key) ? comparisons[key] : null;
     if (!compareValues) return left;
+    index++;
     const right = atom(depth);
     return vars => compareValues(left(vars), right(vars));
   }
@@ -122,21 +129,68 @@ export const conditionOperators = {
   after: { label: 'is after', syntax: '>' },
   before: { label: 'is before', syntax: '<' },
   contains: { label: 'contains', syntax: 'CONTAINS' },
+  startsWith: { label: 'starts with', syntax: 'STARTSWITH' },
+  endsWith: { label: 'ends with', syntax: 'ENDSWITH' },
+  doesNotContain: { label: 'does not contain', syntax: 'DOESNOTCONTAIN' },
+  between: { label: 'is between', input: 'range' },
+  oneOf: { label: 'is one of', input: 'list' },
+  notOneOf: { label: 'is outside this list', input: 'list' },
   blank: { label: 'is blank', unary: true },
   present: { label: 'has a value', unary: true },
 };
 
 const operatorsByType = {
-  number: ['is', 'isNot', 'greater', 'atLeast', 'less', 'atMost', 'blank', 'present'],
-  date: ['is', 'isNot', 'after', 'before', 'blank', 'present'],
+  number: ['is', 'isNot', 'greater', 'atLeast', 'less', 'atMost', 'between', 'oneOf', 'notOneOf', 'blank', 'present'],
+  date: ['is', 'isNot', 'after', 'before', 'between', 'blank', 'present'],
   boolean: ['is', 'isNot', 'blank', 'present'],
-  choice: ['is', 'isNot', 'blank', 'present'],
+  choice: ['is', 'isNot', 'oneOf', 'notOneOf', 'blank', 'present'],
   list: ['contains'],
   record: ['blank', 'present'],
-  text: ['is', 'isNot', 'contains', 'blank', 'present'],
+  text: ['is', 'isNot', 'contains', 'doesNotContain', 'startsWith', 'endsWith', 'oneOf', 'notOneOf', 'blank', 'present'],
 };
 
 export const operatorsForCondition = type => Object.hasOwn(operatorsByType, type) ? operatorsByType[type] : operatorsByType.text;
+
+function conditionLiteral(value, type) {
+  if (value == null || value === '') return '';
+  if (type === 'number') {
+    if (!String(value).trim() || !Number.isFinite(Number(value))) return '';
+    return String(Number(value));
+  }
+  if (type === 'boolean') return typeof value === 'boolean' ? value ? 'TRUE' : 'FALSE' : '';
+  return '"' + String(value).replace(/[\\"]/g, '\\$&') + '"';
+}
+
+function validDateLiteral(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(value + 'T00:00:00Z');
+  return Number.isFinite(+date) && date.toISOString().slice(0, 10) === value;
+}
+
+function validConditionOperand(value, type) {
+  if (type === 'date') return validDateLiteral(value);
+  if (type === 'number') return typeof value === 'number' || typeof value === 'string' && Boolean(value.trim());
+  return typeof value === 'string' && Boolean(value.trim());
+}
+
+function rangeExpression(source, rule) {
+  const { type, value, secondValue } = rule;
+  if (![value, secondValue].every(bound => validConditionOperand(bound, type))) return '';
+  const lower = conditionLiteral(value, type);
+  const upper = conditionLiteral(secondValue, type);
+  if (!lower || !upper || (type === 'number' ? Number(value) > Number(secondValue) : value > secondValue)) return '';
+  return '(' + source + ' >= ' + lower + ' AND ' + source + ' <= ' + upper + ')';
+}
+
+function listExpression(source, rule) {
+  if (!Array.isArray(rule.values) || !rule.values.length) return '';
+  if (!rule.values.every(value => validConditionOperand(value, rule.type))) return '';
+  const literals = rule.values.map(value => conditionLiteral(value, rule.type));
+  if (literals.some(literal => !literal)) return '';
+  const matches = [...new Set(literals)].map(literal => source + ' = ' + literal).join(' OR ');
+  if (rule.operator === 'oneOf') return '(' + matches + ')';
+  return '(' + source + ' != EMPTY AND ' + source + ' != "" AND NOT (' + matches + '))';
+}
 
 export function guidedConditionExpression(guidance) {
   if (!Array.isArray(guidance?.rules) || !guidance.rules.length) return '';
@@ -152,19 +206,17 @@ export function guidedConditionExpression(guidance) {
       expressions.push(rule.operator === 'blank' ? check : `NOT ${check}`);
       continue;
     }
-    const value = rule.value;
-    if (value == null || value === '') return '';
-    let literal;
-    if (rule.type === 'number') {
-      if (!String(value).trim() || !Number.isFinite(Number(value))) return '';
-      literal = String(Number(value));
-    } else if (rule.type === 'boolean') {
-      if (typeof value !== 'boolean') return '';
-      literal = value ? 'TRUE' : 'FALSE';
-    } else {
-      literal = `"${String(value).replace(/[\\"]/g, '\\$&')}"`;
+    let expression;
+    if (operator.input === 'range') expression = rangeExpression(source, rule);
+    else if (operator.input === 'list') expression = listExpression(source, rule);
+    else if (['startsWith', 'endsWith', 'doesNotContain'].includes(rule.operator) && !validConditionOperand(rule.value, rule.type)) return '';
+    else {
+      const literal = conditionLiteral(rule.value, rule.type);
+      if (!literal) return '';
+      expression = source + ' ' + operator.syntax + ' ' + literal;
     }
-    expressions.push(`${source} ${operator.syntax} ${literal}`);
+    if (!expression) return '';
+    expressions.push(expression);
   }
   return expressions.join(guidance.mode === 'any' ? ' OR ' : ' AND ');
 }
@@ -182,7 +234,9 @@ export function branchConditionSummary(params) {
   return guidance.rules.map(rule => {
     const operator = conditionOperators[rule.operator];
     const value = typeof rule.value === 'boolean' ? (rule.value ? 'Yes' : 'No') : String(rule.value ?? '');
-    return `${rule.label || rule.source} ${operator.label}${operator.unary ? '' : ` ${value}`}`;
+    const values = operator.input === 'range' ? value + ' and ' + rule.secondValue
+      : operator.input === 'list' ? rule.values.join(', ') : value;
+    return (rule.label || rule.source) + ' ' + operator.label + (operator.unary ? '' : ' ' + values);
   }).join(guidance.mode === 'any' ? ' or ' : ' and ');
 }
 
@@ -233,10 +287,16 @@ const matchResultLabels = {
   ambiguous: 'Names without a unique match', duplicates: 'Names with repeat matches', invalid: 'Names with unavailable calculations',
 };
 
+const countResultLabels = { 'count-cells': 'Cell count', 'count-if': 'Count matching one condition', 'count-ifs': 'Count matching conditions' };
+
 export const branchQuestionOptions = step => [...new Set(String(step?.params?.options ?? '').split(/\r?\n/).map(value => value.trim()).filter(Boolean))];
 
 export function branchStepValues(step) {
   const params = step?.params || {};
+  if (Object.hasOwn(countResultLabels, step?.action) && typeof params.store === 'string' && params.store.trim()) {
+    const source = params.store.trim();
+    return [{ source, type: 'number', label: step.title || `${countResultLabels[step.action]} (${source})` }];
+  }
   if (step?.action === 'match-bring-columns' && params.setupMode === 'guided') {
     const root = params.matchResult || 'matchResult';
     return Object.entries(matchResultLabels).map(([name, label]) => ({ source: `${root}.${name}`, type: 'number', label, context: step.title || root }));
@@ -309,6 +369,8 @@ export function checkFlow(flow, registry, through = Infinity) {
   if (!flow.steps.some(step => step?.enabled !== false && step?.action)) add(null, 'Add at least one enabled step.');
   const ids = new Set();
   const scopes = stepScopes(flow.steps);
+  const controls = flow.steps.every(step => step && typeof step === 'object') ? indexControls(flow.steps) : { links: new Map(), errors: [] };
+  const switches = new Map();
   for (const [index, step] of flow.steps.entries()) {
     if (typeof step?.id !== 'string' || !step.id || ids.has(step.id)) {
       add(step?.id ?? null, 'Every step needs a distinct ID.');
@@ -333,6 +395,18 @@ export function checkFlow(flow, registry, through = Infinity) {
       }
       if (step.action === 'if' || step.action === 'else-if') {
         const setup = guidedConditionFor(step.params);
+        const link = controls.links.get(index);
+        if (flow.steps[link?.end]?.params?.decisionType === 'switch') {
+          const rule = setup?.rules?.[0];
+          if (setup?.rules?.length !== 1 || rule?.operator !== 'is' || !step.params.condition) {
+            throw new Error('Choose the value to switch on and one exact match for this case.');
+          }
+          const seen = switches.get(link.head) || { source: rule.source, type: rule.type, conditions: new Set() };
+          if (seen.source !== rule.source || seen.type !== rule.type) throw new Error('All cases in a switch must check the same answer or result.');
+          if (seen.conditions.has(step.params.condition)) throw new Error('This value already has a case in the switch.');
+          seen.conditions.add(step.params.condition);
+          switches.set(link.head, seen);
+        }
         if (setup && !step.params.condition) throw new Error('Choose what to check and complete each rule for this path.');
         compileCondition(step.params?.condition);
         if (setup) {
@@ -340,8 +414,11 @@ export function checkFlow(flow, registry, through = Infinity) {
           for (const rule of setup.rules) {
             const choice = choices.get(rule.source);
             if (!choice || choice.type !== rule.type) throw new Error(`“${rule.label || rule.source}” is unavailable here. Choose an answer or result from an earlier step on this path.`);
-            if (choice.type === 'choice' && !conditionOperators[rule.operator].unary && !choice.options.includes(rule.value)) {
-              throw new Error(`“${rule.value}” is unavailable as a choice for “${choice.label}”. Select one of its current answers.`);
+            const operator = conditionOperators[rule.operator];
+            if (choice.type === 'choice' && !operator.unary) {
+              const values = operator.input === 'list' ? rule.values : [rule.value];
+              const unavailable = values.find(value => !choice.options.includes(value));
+              if (unavailable !== undefined) throw new Error('"' + unavailable + '" is unavailable as a choice for "' + choice.label + '". Select one of its current answers.');
             }
           }
         }
@@ -359,7 +436,7 @@ export function checkFlow(flow, registry, through = Infinity) {
       }
     }
   }
-  if (flow.steps.every(step => step && typeof step === 'object')) errors.push(...indexControls(flow.steps).errors);
+  errors.push(...controls.errors);
   if (!flow.steps.some(step => step?.enabled !== false && typeof step?.action === 'string' && (step.action.includes('export') || step.action === 'group-workbooks' || step.action === 'package-outputs'))) {
     warnings.push({ stepId: null, message: 'This workflow has no configured file output.' });
   }

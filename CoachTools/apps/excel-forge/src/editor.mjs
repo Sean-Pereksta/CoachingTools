@@ -8,7 +8,8 @@ import { createDecisionSteps, renderBranchCondition, renderBranchTimeline } from
 import { flowInsertEditor } from './flow-insert-editor.mjs';
 import { reviewPathReferences } from './flow-insert.mjs';
 import { guidedLookupEditor } from './guided-lookup-editor.mjs';
-import { stepsAvailableAt } from './flow.mjs';
+import { branchStepValues, branchValuesAt, stepsAvailableAt } from './flow.mjs';
+import { createSwitchSteps, normalizeSwitchCaseValue, switchCaseOptions, switchSources } from './switch-decision.mjs';
 
 const pages = [['home', 'Overview'], ['editor', 'Flow Editor'], ['run', 'Run Flow'], ['library', 'Flow Library'], ['templates', 'Templates'], ['history', 'History'], ['settings', 'Settings'], ['help', 'Help']];
 const categoryColors = { files: 'blue', workbook: 'blue', workbooks: 'blue', worksheet: 'blue', worksheets: 'blue', rows: 'green', columns: 'green', cells: 'green', cleaning: 'green', data: 'green', transforms: 'green', formulas: 'purple', calculations: 'purple', interactive: 'orange', interactions: 'orange', input: 'orange', matching: 'teal', 'saved data': 'teal', analytics: 'gold', reports: 'gold', output: 'blue', outputs: 'blue', formatting: 'pink', validation: 'red', logic: 'slate', 'workflow logic': 'slate' };
@@ -19,7 +20,9 @@ const flowDrag = 'application/x-excel-forge-saved-flow';
 const branchMarkers = new Set(['else-if', 'else', 'end-if']);
 const decisionMarker = action => action === 'if' || branchMarkers.has(action);
 const questionSteps = new Set(['choose-option', 'confirm', 'enter-text', 'enter-number', 'enter-date', 'enter-date-range', 'choose-options', 'request-output-name', 'select-worksheet', 'select-columns']);
-const quickSteps = ['request-file', 'match-bring-columns', 'rank', 'choose-option', 'if', 'export-workbook'];
+const switchBuilder = { id: 'switch-cases', label: 'Switch on a Value', category: 'Workflow Logic',
+  description: 'Send one answer or result to different paths by matching its value.', aliases: ['switch case', 'select case', 'route by value'] };
+const quickSteps = ['request-file', 'match-bring-columns', 'rank', 'choose-option', 'if', switchBuilder.id, 'export-workbook'];
 const optionPair = option => Array.isArray(option) ? option : typeof option === 'object' ? [option.value, option.label] : [option, option];
 const valueText = value => value && typeof value === 'object' ? JSON.stringify(value) : value ?? '';
 const truncate = (value, size = 84) => String(value).length > size ? `${String(value).slice(0, size - 1)}…` : String(value);
@@ -109,10 +112,10 @@ function recordRun(result, flow, mode) {
 export function mountApp({ actions, templates = [], formulaCatalog = [], createRun, validateFlow, mountRunner, savedData, art = {} }) {
   const root = document.getElementById('app');
   const data = workspace();
-  const actionMap = new Map(actions.map(action => [action.id, action]));
+  const actionMap = new Map([...actions, switchBuilder].map(action => [action.id, action]));
   const savedDataProvider = typeof savedData?.catalog === 'function' ? savedData : null;
   const savedDataFields = createSavedDataFields(savedDataProvider, { node, btn, field, textControl });
-  const shelfActions = actions.filter(action => !branchMarkers.has(action.id) && (savedDataProvider || action.id !== 'storage.lookup'));
+  const shelfActions = [...actions, switchBuilder].filter(action => !branchMarkers.has(action.id) && (savedDataProvider || action.id !== 'storage.lookup'));
   const actionGroups = new Map();
   for (const action of shelfActions.slice().sort((a, b) => a.label.localeCompare(b.label))) {
     if (!actionGroups.has(action.category)) actionGroups.set(action.category, []);
@@ -604,6 +607,7 @@ export function mountApp({ actions, templates = [], formulaCatalog = [], createR
       layout = 'branch';
       return insertStepCopies(createDecisionSteps(id), location, placement.groups);
     }
+    if (action.id === switchBuilder.id) return openSwitchBuilder(location, placement.groups);
     const earlier = draft.steps.slice(0, location);
     const prior = priorInputContext(stepsAvailableAt(earlier, location), key => actionMap.get(key));
     const step = {
@@ -616,6 +620,59 @@ export function mountApp({ actions, templates = [], formulaCatalog = [], createR
     if (action.id === 'match-bring-columns') step.params.matchResult = uniqueResultName('matchResult', 'matchResult');
     if (questionSteps.has(action.id)) step.params.variable = uniqueResultName('variable', step.params.variable || 'answer');
     insertStepCopies([step], location, placement.groups);
+  }
+
+  function openSwitchBuilder(location, groups) {
+    const prior = draft.steps.slice(0, location);
+    const sources = switchSources(branchValuesAt(prior, location));
+    showEditorDialog('Switch on a Value', 'switch-dialog', (content, close) => {
+      const cases = node('div', { class: 'switch-case-picker' });
+      const fallback = node('input', { type: 'checkbox', class: 'forge-checkbox', checked: true });
+      const issue = node('p', { class: 'notice danger', role: 'status', hidden: true });
+      const source = node('select', { onchange: () => {
+        chosen = sources.find(item => item.source === source.value);
+        populate();
+      } }, node('option', { value: '' }, 'Choose an earlier answer or result'),
+      sources.map(item => node('option', { value: item.source, selected: sources.length === 1 },
+        item.context ? `${item.label} (${item.context})` : item.label)));
+      let chosen = sources.length === 1 ? sources[0] : undefined;
+      let selected = [];
+      let entered = '';
+      function populate() {
+        issue.hidden = true;
+        entered = '';
+        selected = switchCaseOptions(chosen);
+        if (!chosen) {
+          cases.replaceChildren(node('p', { class: 'muted' }, sources.length ? 'Choose a value to see its case options.' : 'Add a question or a step that provides a result before the switch. You can also add the switch now and choose its value later.'));
+          return;
+        }
+        if (!selected.length) {
+          const placeholder = { number: '0\n10\n25', date: '2026-01-01\n2026-02-01' }[chosen.type] || 'Retail\nReferral';
+          cases.replaceChildren(field('Case values', node('textarea', { rows: 3, placeholder, oninput: event => { entered = event.target.value; } }), 'Enter one exact value per line.'));
+          return;
+        }
+        const choices = [...selected];
+        cases.replaceChildren(node('fieldset', { class: 'decision-checks' }, node('legend', {}, 'Add cases for'),
+          choices.map(value => node('label', { class: 'check-inline' }, node('input', { type: 'checkbox', class: 'forge-checkbox', checked: true,
+            onchange: event => { selected = event.target.checked ? choices.filter(item => item === value || selected.includes(item)) : selected.filter(item => item !== value); },
+          }), typeof value === 'boolean' ? value ? 'Yes' : 'No' : value))));
+      }
+      content.append(field('Switch on', source), cases,
+        node('label', { class: 'check-inline' }, fallback, 'Include a default case for other values'), issue,
+        node('div', { class: 'button-row' }, btn('Cancel', close, { tone: 'subtle' }), btn('Add switch', () => {
+          const values = switchCaseOptions(chosen).length ? selected : entered.split(/\r?\n/).map(value => value.trim()).filter(Boolean);
+          const normalized = values.map(value => normalizeSwitchCaseValue(chosen, value));
+          if (normalized.some(value => value === undefined) || new Set(normalized).size !== values.length) {
+            issue.textContent = 'Enter a different, valid value for each case.';
+            issue.hidden = false;
+            return;
+          }
+          close();
+          layout = 'branch';
+          insertStepCopies(createSwitchSteps(id, chosen, normalized, fallback.checked), location, groups);
+        }, { tone: 'primary' })));
+      populate();
+    });
   }
 
   function insertStepCopies(steps, location, groups) {
@@ -1194,11 +1251,16 @@ export function mountApp({ actions, templates = [], formulaCatalog = [], createR
     const branchEditor = renderBranchCondition({ steps: draft.steps, step, mutate });
     if (branchEditor) settings.append(branchEditor);
     if (['choose-option', 'confirm'].includes(step.action)) {
-      settings.append(btn('Use the answer to choose what happens next', () => {
+      settings.append(btn('Create a switch from the answers', () => {
         try {
           const question = { ...step, params: editorParams(action, step.params) };
+          const answer = branchStepValues(question)[0];
+          const values = switchCaseOptions(answer);
+          if (!values.length) return notify('Add answer choices to the question before creating its switch.', 'danger');
+          const cases = createSwitchSteps(id, answer, values);
+          for (const path of cases) if (step.section) path.section = step.section;
           layout = 'branch';
-          insertStepCopies(createDecisionSteps(id, question), index + 1, step.importGroups || []);
+          insertStepCopies(cases, index + 1, step.importGroups || []);
         } catch (error) { notify(error.message, 'danger'); }
       }, { tone: 'subtle', disabled: draft.steps[index + 1]?.action === 'if' }));
     }
@@ -1307,7 +1369,7 @@ export function mountApp({ actions, templates = [], formulaCatalog = [], createR
       action?.description ? node('p', {}, action.description) : null,
       !action && node('p', { class: 'notice danger' }, 'This action is unavailable in this version. Disable or remove it before running the flow.')),
       ...issues.map(issue => node('p', { class: `notice ${issue.tone}` }, issue.message)),
-      action?.fields?.length > 0 && presetControl(step, action), nameSetting, settings);
+      action?.fields?.length > 0 && branchEditor?.dataset.decisionType !== 'switch' && presetControl(step, action), nameSetting, settings);
   }
 
   function restoreConfigDetails(previous, current) {

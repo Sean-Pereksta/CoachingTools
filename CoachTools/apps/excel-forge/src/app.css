@@ -318,6 +318,13 @@ tr:hover td { background: var(--surface); }
 .decision-controls > .btn { min-height: 24px; font-size: .76rem; padding: 2px 7px; }
 .decision-continue { border-top: 1px solid var(--border); padding: 5px 4px 0; font-weight: 700; font-size: .82rem; color: var(--accent-ink); }
 .decision-rule { display: grid; gap: 6px; border: 1px solid var(--border); border-radius: 5px; padding: 6px; min-width: 0; }
+.decision-rule-starter, .decision-checks { display: grid; gap: 6px; border: 1px solid var(--border); border-radius: 6px; padding: 8px; min-width: 0; margin: 0; }
+.decision-rule-starter { background: var(--surface); }
+.decision-rule-starter > .btn { justify-self: start; }
+.decision-rule-starter p, .decision-preview { margin: 0; font-size: .84rem; }
+.decision-preview { padding: 6px 8px; border-inline-start: 3px solid var(--accent); background: var(--accent-soft); color: var(--accent-ink); }
+.decision-checks legend { padding-inline: 4px; font-size: .84rem; font-weight: 700; }
+.switch-case-picker, .switch-case-editor { display: grid; gap: 6px; min-width: 0; }
 .decision-advanced summary { cursor: pointer; }
 .preset-create { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
 .preset-create > .forge-field { flex: 1 1 200px; }

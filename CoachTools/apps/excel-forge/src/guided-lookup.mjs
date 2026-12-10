@@ -44,7 +44,7 @@ function exactHeading(reference) {
   return reference.startsWith('header:') ? decoded(reference.slice(7)) : '';
 }
 
-function sheetColumn(sheet, value, headerRow, label, allowRange = false) {
+export function sheetColumn(sheet, value, headerRow, label, allowRange = false) {
   const reference = clean(value);
   if (!reference) throw new Error('Choose ' + label + '.');
   const explicitHeading = exactHeading(reference);
@@ -70,7 +70,7 @@ function sheetColumn(sheet, value, headerRow, label, allowRange = false) {
   return { column: columnNumber(letter), first, last };
 }
 
-function cellValue(row, column) {
+export function cellValue(row, column) {
   if (!column) return null;
   const cell = row?.findCell(column);
   return cell?.isMerged && cell.master !== cell ? null : rawValue(cell);

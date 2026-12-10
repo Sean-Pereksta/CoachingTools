@@ -1,11 +1,37 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createDecisionSteps, renderBranchTimeline } from '../src/branch-editor.mjs';
+import { createDecisionSteps, renderBranchCondition, renderBranchTimeline } from '../src/branch-editor.mjs';
 import { executeFlow, validateFlow } from '../src/engine.mjs';
 import { branchValuesAt, compileCondition, guidedConditionExpression, stepsAvailableAt } from '../src/flow.mjs';
 
 const step = (id, action, params, extras = {}) => ({ id, action, params, ...extras });
 const flow = steps => ({ schemaVersion: 1, name: 'Branch test', steps });
+
+test('a new If starts with an Else path and an editable preset can pick an earlier result', t => {
+  class Element {
+    constructor(tag) { this.tag = tag; this.children = []; this.dataset = {}; this.events = new Map(); }
+    append(...children) { this.children.push(...children); }
+    addEventListener(event, run) { this.events.set(event, run); }
+  }
+  const previous = globalThis.document;
+  globalThis.document = { createElement: tag => new Element(tag) };
+  t.after(() => { if (previous) globalThis.document = previous; else delete globalThis.document; });
+  let serial = 0;
+  const steps = [step('question', 'enter-number', { variable: 'volume' }), ...createDecisionSteps(() => `case-${++serial}`)];
+  assert.deepEqual(steps.slice(1).map(item => item.action), ['if', 'else', 'end-if']);
+  const panel = renderBranchCondition({ steps, step: steps[1], mutate: change => change() });
+  const starter = panel.children.find(child => child.className === 'decision-rule-starter');
+  const picker = starter.children[0].children[1];
+  const load = starter.children[2];
+  assert.equal(load.disabled, true);
+  picker.value = 'number-range';
+  picker.events.get('change')();
+  assert.equal(load.disabled, false);
+  load.events.get('click')();
+  assert.equal(steps[1].params.guidedCondition.rules[0].source, 'volume');
+  assert.equal(steps[1].params.guidedCondition.rules[0].operator, 'between');
+  assert.equal(steps[1].params.condition, '');
+});
 
 test('a question creates named paths with compatible workflow markers', async () => {
   let nextId = 0;

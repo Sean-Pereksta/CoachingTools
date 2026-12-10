@@ -8,7 +8,7 @@ const rectangleActions = new Set([
   'native-table', 'copy-range', 'copy-values', 'copy-formulas', 'copy-formatting', 'copy-visible', 'transpose-range',
   'format-header', 'conditional-rule', 'conditional-color-scale', 'conditional-data-bar', 'conditional-icon-set', 'conditional-row-highlight',
   'append-range', 'remove-duplicates', 'remove-blank-rows', 'remove-blank-cells', 'extract-unique',
-  'sort-data', 'create-pivot-table', 'sheet-style', 'add-sparklines',
+  'sort-data', 'create-pivot-table', 'sheet-style', 'add-sparklines', 'count-cells', 'count-if', 'count-ifs',
 ]);
 const namedColumnRules = new Set(['conditional-rule', 'conditional-color-scale', 'conditional-data-bar', 'conditional-icon-set']);
 

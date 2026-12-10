@@ -92,12 +92,20 @@ export const helpTopics = [
     intro: 'Use the timeline to choose where a step or a copy of an existing flow goes.',
     sections: [
       {
-        title: 'Choose what happens next',
+        title: 'Build an If / Then / Else decision',
         steps: [
-          'Add Ask a Question and list the answers. Choose Use the answer to choose what happens next to create paths named after those answers.',
-          'Use Add Step inside a path for the work specific to that answer. Add shared steps after the paths, such as Save the Excel File.',
-          'To check an earlier result, add Choose what happens next. Select the answer or result and the comparison, then add as many paths as needed. The first matching path runs. Otherwise handles answers that match none of the paths.',
+          'Add If / Then / Else and choose Edit rule. Use a preset for a Yes answer, missing data, a number threshold, a date window, a text match, or a list of choices.',
+          'Choose the earlier answer or result to check. Fill in any values, then choose whether all or any rules must match.',
+          'Use Add Step inside the first path for what happens when the rule matches. Add Else If to check more rules in order. Else handles every remaining result.',
           'Test Flow shows the path that ran and the rule that selected it.',
+        ],
+      },
+      {
+        title: 'Route a single value with a Switch',
+        steps: [
+          'Use Switch on a Value to pick one answer or result and create a case for each exact value you want to handle.',
+          'For a multiple-choice or Yes/No question, select Create a switch from the answers to insert its cases automatically.',
+          'Add the work for each case. Default runs for unmatched values. Add shared steps after the switch, such as Save the Excel File.',
         ],
       },
       {
@@ -105,6 +113,30 @@ export const helpTopics = [
         steps: [
           'Use Add an Existing Flow where you want its steps, then choose a saved flow or open a flow JSON file. You can also drag a saved flow from the Step Library to a drop area.',
           'Review any file or answer connections, then insert the copy. Open the named group to edit its steps. Use Undo to remove the whole insertion.',
+        ],
+      },
+    ],
+  },
+  {
+    id: 'native-counts',
+    title: 'Count cells and matching rows',
+    intro: 'Count steps calculate during the flow. A later step can read, sort, or rank the numeric results immediately.',
+    sections: [
+      {
+        title: 'Count coaching types per person',
+        steps: [
+          'Add Count Matching Rows. Choose the summary sheet and its name column, or paste one name per line.',
+          'Choose the source sheet. Enter Coach as the name column and Coaching Type as the category column if those are the headings in the log.',
+          'Add a count for Appointment Rate and a second count for Call Quality. Choose a starting output column or let Forge add the counts to the right.',
+          'Run the flow. Each summary row gets a separate number for each type. Names with no matches get zero.',
+        ],
+      },
+      {
+        title: 'Get one total',
+        paragraphs: [
+          'Use Count Cells to count numbers, filled or blank cells, distinct values, or nonempty rows in a range.',
+          'Use Count If for one condition such as Status is Complete. Use Count Ifs for several conditions and choose whether all or any of them must match the same row.',
+          'Choose a cell to receive the result, give the count a name to reuse it in later steps, or do both.',
         ],
       },
     ],
@@ -368,6 +400,7 @@ const reportActions = new Set([
 
 export function helpTopicFor(actionId) {
   if (actionId === 'storage.lookup') return 'saved-data';
+  if (['count-cells', 'count-if', 'count-ifs', 'count-matching-rows'].includes(actionId)) return 'native-counts';
   if (['conditional-color-scale', 'conditional-data-bar', 'conditional-row-highlight', 'sheet-style', 'add-sparklines'].includes(actionId)) return 'visual-formatting';
   if (['choose-option', 'confirm', 'if', 'else-if', 'else'].includes(actionId)) return 'building-paths';
   if (['extract-unique', 'match-bring-columns', 'rank', 'build-scorecard'].includes(actionId)) return 'worksheet-scores';

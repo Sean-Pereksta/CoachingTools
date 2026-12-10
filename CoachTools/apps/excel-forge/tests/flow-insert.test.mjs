@@ -12,6 +12,25 @@ const getAction = id => actionMap.get(id);
 const step = (id, action, params = {}, more = {}) => ({ id, action, params, ...more });
 const flow = (name, steps) => ({ schemaVersion: 1, name, steps });
 
+test('copied conditions preserve a new comparison and reconnect a variable with the same name', async () => {
+  const constant = (id, variable, value) => step(id, 'set-variable', { variable, valueType: 'text', value });
+  const target = flow('Host', [constant('host', 'STARTSWITH', 'Other')]);
+  const source = flow('Text decision', [
+    constant('prefix', 'STARTSWITH', 'Est'),
+    constant('site', 'site', 'Established'),
+    step('decision', 'if', { condition: '{{site}} STARTSWITH STARTSWITH' }),
+    constant('mark', 'matched', 'yes'),
+    step('end', 'end-if', {}),
+  ]);
+  const { steps, errors, issues } = prepareFlowInsertion(source, target, 1, { getAction });
+  assert.deepEqual(errors, []);
+  assert.equal(issues.some(issue => issue.type === 'connect'), false);
+  assert.equal(steps[2].params.condition, '{{site}} STARTSWITH STARTSWITH_2');
+  const result = await executeFlow(flow('Combined', [...target.steps, ...steps]));
+  assert.equal(result.status, 'completed', result.message);
+  assert.equal(result.variables.matched, 'yes');
+});
+
 test('copies and reconnects imported steps inside one answer path, then exports the shared workbook', async () => {
   const parent = flow('Scorecard', [
     step('file', 'create-workbook', { alias: 'Report', sheetName: 'Names' }),

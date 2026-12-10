@@ -149,6 +149,9 @@ function compileCondition(expression) {
     '>=': (left, right) => left != null && right != null && left >= right,
     '<=': (left, right) => left != null && right != null && left <= right,
     CONTAINS: (left, right) => Array.isArray(left) ? left.includes(right) : String(left ?? '').includes(String(right ?? '')),
+    STARTSWITH: (left, right) => typeof left === 'string' && typeof right === 'string' && left.startsWith(right),
+    ENDSWITH: (left, right) => typeof left === 'string' && typeof right === 'string' && left.endsWith(right),
+    DOESNOTCONTAIN: (left, right) => typeof left === 'string' && left !== '' && typeof right === 'string' && !left.includes(right),
   };
   function atom(depth) {
     if (depth > 45) throw new Error('The condition contains too many nested expressions.');
@@ -168,8 +171,12 @@ function compileCondition(expression) {
       return vars => !inner(vars);
     }
     const left = atom(depth);
-    const compareValues = Object.hasOwn(comparisons, tokens[index]?.[0]) ? comparisons[tokens[index++][0]] : null;
+    const token = tokens[index];
+    // New text operators are interpreted only between operands, so their names can still be variables.
+    const key = token?.[0] === 'variable' ? token[1].toUpperCase() : token?.[0];
+    const compareValues = Object.hasOwn(comparisons, key) ? comparisons[key] : null;
     if (!compareValues) return left;
+    index++;
     const right = atom(depth);
     return vars => compareValues(left(vars), right(vars));
   }
@@ -194,21 +201,68 @@ const conditionOperators = {
   after: { label: 'is after', syntax: '>' },
   before: { label: 'is before', syntax: '<' },
   contains: { label: 'contains', syntax: 'CONTAINS' },
+  startsWith: { label: 'starts with', syntax: 'STARTSWITH' },
+  endsWith: { label: 'ends with', syntax: 'ENDSWITH' },
+  doesNotContain: { label: 'does not contain', syntax: 'DOESNOTCONTAIN' },
+  between: { label: 'is between', input: 'range' },
+  oneOf: { label: 'is one of', input: 'list' },
+  notOneOf: { label: 'is outside this list', input: 'list' },
   blank: { label: 'is blank', unary: true },
   present: { label: 'has a value', unary: true },
 };
 
 const operatorsByType = {
-  number: ['is', 'isNot', 'greater', 'atLeast', 'less', 'atMost', 'blank', 'present'],
-  date: ['is', 'isNot', 'after', 'before', 'blank', 'present'],
+  number: ['is', 'isNot', 'greater', 'atLeast', 'less', 'atMost', 'between', 'oneOf', 'notOneOf', 'blank', 'present'],
+  date: ['is', 'isNot', 'after', 'before', 'between', 'blank', 'present'],
   boolean: ['is', 'isNot', 'blank', 'present'],
-  choice: ['is', 'isNot', 'blank', 'present'],
+  choice: ['is', 'isNot', 'oneOf', 'notOneOf', 'blank', 'present'],
   list: ['contains'],
   record: ['blank', 'present'],
-  text: ['is', 'isNot', 'contains', 'blank', 'present'],
+  text: ['is', 'isNot', 'contains', 'doesNotContain', 'startsWith', 'endsWith', 'oneOf', 'notOneOf', 'blank', 'present'],
 };
 
 const operatorsForCondition = type => Object.hasOwn(operatorsByType, type) ? operatorsByType[type] : operatorsByType.text;
+
+function conditionLiteral(value, type) {
+  if (value == null || value === '') return '';
+  if (type === 'number') {
+    if (!String(value).trim() || !Number.isFinite(Number(value))) return '';
+    return String(Number(value));
+  }
+  if (type === 'boolean') return typeof value === 'boolean' ? value ? 'TRUE' : 'FALSE' : '';
+  return '"' + String(value).replace(/[\\"]/g, '\\$&') + '"';
+}
+
+function validDateLiteral(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(value + 'T00:00:00Z');
+  return Number.isFinite(+date) && date.toISOString().slice(0, 10) === value;
+}
+
+function validConditionOperand(value, type) {
+  if (type === 'date') return validDateLiteral(value);
+  if (type === 'number') return typeof value === 'number' || typeof value === 'string' && Boolean(value.trim());
+  return typeof value === 'string' && Boolean(value.trim());
+}
+
+function rangeExpression(source, rule) {
+  const { type, value, secondValue } = rule;
+  if (![value, secondValue].every(bound => validConditionOperand(bound, type))) return '';
+  const lower = conditionLiteral(value, type);
+  const upper = conditionLiteral(secondValue, type);
+  if (!lower || !upper || (type === 'number' ? Number(value) > Number(secondValue) : value > secondValue)) return '';
+  return '(' + source + ' >= ' + lower + ' AND ' + source + ' <= ' + upper + ')';
+}
+
+function listExpression(source, rule) {
+  if (!Array.isArray(rule.values) || !rule.values.length) return '';
+  if (!rule.values.every(value => validConditionOperand(value, rule.type))) return '';
+  const literals = rule.values.map(value => conditionLiteral(value, rule.type));
+  if (literals.some(literal => !literal)) return '';
+  const matches = [...new Set(literals)].map(literal => source + ' = ' + literal).join(' OR ');
+  if (rule.operator === 'oneOf') return '(' + matches + ')';
+  return '(' + source + ' != EMPTY AND ' + source + ' != "" AND NOT (' + matches + '))';
+}
 
 function guidedConditionExpression(guidance) {
   if (!Array.isArray(guidance?.rules) || !guidance.rules.length) return '';
@@ -224,19 +278,17 @@ function guidedConditionExpression(guidance) {
       expressions.push(rule.operator === 'blank' ? check : `NOT ${check}`);
       continue;
     }
-    const value = rule.value;
-    if (value == null || value === '') return '';
-    let literal;
-    if (rule.type === 'number') {
-      if (!String(value).trim() || !Number.isFinite(Number(value))) return '';
-      literal = String(Number(value));
-    } else if (rule.type === 'boolean') {
-      if (typeof value !== 'boolean') return '';
-      literal = value ? 'TRUE' : 'FALSE';
-    } else {
-      literal = `"${String(value).replace(/[\\"]/g, '\\$&')}"`;
+    let expression;
+    if (operator.input === 'range') expression = rangeExpression(source, rule);
+    else if (operator.input === 'list') expression = listExpression(source, rule);
+    else if (['startsWith', 'endsWith', 'doesNotContain'].includes(rule.operator) && !validConditionOperand(rule.value, rule.type)) return '';
+    else {
+      const literal = conditionLiteral(rule.value, rule.type);
+      if (!literal) return '';
+      expression = source + ' ' + operator.syntax + ' ' + literal;
     }
-    expressions.push(`${source} ${operator.syntax} ${literal}`);
+    if (!expression) return '';
+    expressions.push(expression);
   }
   return expressions.join(guidance.mode === 'any' ? ' OR ' : ' AND ');
 }
@@ -254,7 +306,9 @@ function branchConditionSummary(params) {
   return guidance.rules.map(rule => {
     const operator = conditionOperators[rule.operator];
     const value = typeof rule.value === 'boolean' ? (rule.value ? 'Yes' : 'No') : String(rule.value ?? '');
-    return `${rule.label || rule.source} ${operator.label}${operator.unary ? '' : ` ${value}`}`;
+    const values = operator.input === 'range' ? value + ' and ' + rule.secondValue
+      : operator.input === 'list' ? rule.values.join(', ') : value;
+    return (rule.label || rule.source) + ' ' + operator.label + (operator.unary ? '' : ' ' + values);
   }).join(guidance.mode === 'any' ? ' or ' : ' and ');
 }
 
@@ -305,10 +359,16 @@ const matchResultLabels = {
   ambiguous: 'Names without a unique match', duplicates: 'Names with repeat matches', invalid: 'Names with unavailable calculations',
 };
 
+const countResultLabels = { 'count-cells': 'Cell count', 'count-if': 'Count matching one condition', 'count-ifs': 'Count matching conditions' };
+
 const branchQuestionOptions = step => [...new Set(String(step?.params?.options ?? '').split(/\r?\n/).map(value => value.trim()).filter(Boolean))];
 
 function branchStepValues(step) {
   const params = step?.params || {};
+  if (Object.hasOwn(countResultLabels, step?.action) && typeof params.store === 'string' && params.store.trim()) {
+    const source = params.store.trim();
+    return [{ source, type: 'number', label: step.title || `${countResultLabels[step.action]} (${source})` }];
+  }
   if (step?.action === 'match-bring-columns' && params.setupMode === 'guided') {
     const root = params.matchResult || 'matchResult';
     return Object.entries(matchResultLabels).map(([name, label]) => ({ source: `${root}.${name}`, type: 'number', label, context: step.title || root }));
@@ -381,6 +441,8 @@ function checkFlow(flow, registry, through = Infinity) {
   if (!flow.steps.some(step => step?.enabled !== false && step?.action)) add(null, 'Add at least one enabled step.');
   const ids = new Set();
   const scopes = stepScopes(flow.steps);
+  const controls = flow.steps.every(step => step && typeof step === 'object') ? indexControls(flow.steps) : { links: new Map(), errors: [] };
+  const switches = new Map();
   for (const [index, step] of flow.steps.entries()) {
     if (typeof step?.id !== 'string' || !step.id || ids.has(step.id)) {
       add(step?.id ?? null, 'Every step needs a distinct ID.');
@@ -405,6 +467,18 @@ function checkFlow(flow, registry, through = Infinity) {
       }
       if (step.action === 'if' || step.action === 'else-if') {
         const setup = guidedConditionFor(step.params);
+        const link = controls.links.get(index);
+        if (flow.steps[link?.end]?.params?.decisionType === 'switch') {
+          const rule = setup?.rules?.[0];
+          if (setup?.rules?.length !== 1 || rule?.operator !== 'is' || !step.params.condition) {
+            throw new Error('Choose the value to switch on and one exact match for this case.');
+          }
+          const seen = switches.get(link.head) || { source: rule.source, type: rule.type, conditions: new Set() };
+          if (seen.source !== rule.source || seen.type !== rule.type) throw new Error('All cases in a switch must check the same answer or result.');
+          if (seen.conditions.has(step.params.condition)) throw new Error('This value already has a case in the switch.');
+          seen.conditions.add(step.params.condition);
+          switches.set(link.head, seen);
+        }
         if (setup && !step.params.condition) throw new Error('Choose what to check and complete each rule for this path.');
         compileCondition(step.params?.condition);
         if (setup) {
@@ -412,8 +486,11 @@ function checkFlow(flow, registry, through = Infinity) {
           for (const rule of setup.rules) {
             const choice = choices.get(rule.source);
             if (!choice || choice.type !== rule.type) throw new Error(`“${rule.label || rule.source}” is unavailable here. Choose an answer or result from an earlier step on this path.`);
-            if (choice.type === 'choice' && !conditionOperators[rule.operator].unary && !choice.options.includes(rule.value)) {
-              throw new Error(`“${rule.value}” is unavailable as a choice for “${choice.label}”. Select one of its current answers.`);
+            const operator = conditionOperators[rule.operator];
+            if (choice.type === 'choice' && !operator.unary) {
+              const values = operator.input === 'list' ? rule.values : [rule.value];
+              const unavailable = values.find(value => !choice.options.includes(value));
+              if (unavailable !== undefined) throw new Error('"' + unavailable + '" is unavailable as a choice for "' + choice.label + '". Select one of its current answers.');
             }
           }
         }
@@ -431,7 +508,7 @@ function checkFlow(flow, registry, through = Infinity) {
       }
     }
   }
-  if (flow.steps.every(step => step && typeof step === 'object')) errors.push(...indexControls(flow.steps).errors);
+  errors.push(...controls.errors);
   if (!flow.steps.some(step => step?.enabled !== false && typeof step?.action === 'string' && (step.action.includes('export') || step.action === 'group-workbooks' || step.action === 'package-outputs'))) {
     warnings.push({ stepId: null, message: 'This workflow has no configured file output.' });
   }
@@ -6399,7 +6476,9 @@ const coreActions = [
     if (p.valueType === 'empty') value = null;
     ctx.vars[variableKey(p.variable)] = value;
   }),
-  control('if', 'Choose What Happens Next', 'Add different paths based on an earlier answer or result.', [text('condition', 'Condition', '', 'Example: reportType = "Retail" AND opportunities >= 20')]),
+  { ...control('if', 'If / Then / Else', 'Add paths based on an earlier answer or result.',
+    [text('condition', 'Condition', '', 'Example: reportType = "Retail" AND opportunities >= 20')]),
+  aliases: ['choose what happens next', 'conditional branch', 'decision'] },
   control('else-if', 'Else if', 'Check another condition when the earlier branch did not run.', [text('condition', 'Condition')]),
   control('else', 'Else', 'Run these steps when no earlier branch matched.'),
   control('end-if', 'End if', 'Close the current conditional block.'),
@@ -8478,7 +8557,7 @@ const rectangleActions = new Set([
   'native-table', 'copy-range', 'copy-values', 'copy-formulas', 'copy-formatting', 'copy-visible', 'transpose-range',
   'format-header', 'conditional-rule', 'conditional-color-scale', 'conditional-data-bar', 'conditional-icon-set', 'conditional-row-highlight',
   'append-range', 'remove-duplicates', 'remove-blank-rows', 'remove-blank-cells', 'extract-unique',
-  'sort-data', 'create-pivot-table', 'sheet-style', 'add-sparklines',
+  'sort-data', 'create-pivot-table', 'sheet-style', 'add-sparklines', 'count-cells', 'count-if', 'count-ifs',
 ]);
 const namedColumnRules = new Set(['conditional-rule', 'conditional-color-scale', 'conditional-data-bar', 'conditional-icon-set']);
 
@@ -11118,7 +11197,7 @@ async function runGuidedLookup(ctx, raw) {
 }
 
 
-return {"guidedLookupDefaults":guidedLookupDefaults,"pickedHeading":pickedHeading,"validateGuidedLookup":validateGuidedLookup,"guidedLookupSummary":guidedLookupSummary,"runGuidedLookup":runGuidedLookup};
+return {"guidedLookupDefaults":guidedLookupDefaults,"pickedHeading":pickedHeading,"sheetColumn":sheetColumn,"cellValue":cellValue,"validateGuidedLookup":validateGuidedLookup,"guidedLookupSummary":guidedLookupSummary,"runGuidedLookup":runGuidedLookup};
 })();
 __modules["worksheet-scores.mjs"] = (() => {
 const { writeCells } = __modules["destination.mjs"];
@@ -12122,6 +12201,389 @@ const sparklineAction = {
 
 return {"sparklineAction":sparklineAction};
 })();
+__modules["count-matching-ui.mjs"] = (() => {
+const blankCount = () => ({ value: '', heading: '' });
+const field = (key, label, type, defaultValue, extra = {}) => ({ key, label, type, default: defaultValue, ...extra });
+const summary = 'Names to count';
+const source = 'Rows to count';
+const destination = 'Where the counts go';
+
+const countMatchingNewStepParams = {
+  nameMode: 'column',
+  summaryHeaderRow: 1,
+  sourceHeaderRow: 1,
+  counts: [blankCount()],
+};
+
+const countMatchingFields = [
+  field('book', 'Summary file', 'text', '', { section: summary }),
+  field('sheet', 'Summary sheet', 'text', '', { section: summary, placeholder: 'Coaching summary', help: 'Choose the sheet that will receive the counts.' }),
+  field('nameMode', 'Where are the names to count?', 'select', 'column', {
+    section: summary,
+    options: [['column', 'Use names already on the summary sheet'], ['list', 'Type or paste names']],
+  }),
+  field('nameColumn', 'Column with names on the summary', 'text', '', {
+    section: summary, showWhen: { nameMode: 'column' }, placeholder: 'Coach',
+    help: 'Enter the column heading or the first name cell, such as A2.',
+  }),
+  field('names', 'Names to include', 'textarea', '', {
+    section: summary, showWhen: { nameMode: 'list' }, placeholder: 'John Doe\nSally Seashell',
+    help: 'Enter one name per line. Excel Forge writes the list beside the counts.',
+  }),
+  field('summaryHeaderRow', 'Summary header row', 'number', 1, { section: summary, min: 1, step: 1 }),
+  field('sourceBook', 'File with the coaching log or data', 'text', '', {
+    section: source, help: 'Leave blank to use the same file as the summary.',
+  }),
+  field('sourceSheet', 'Sheet with the coaching log or data', 'text', '', { section: source, placeholder: 'Coachings' }),
+  field('sourceHeaderRow', 'Source header row', 'number', 1, { section: source, min: 1, step: 1 }),
+  field('sourceNameColumn', 'Which column has the matching names?', 'text', '', {
+    section: source, placeholder: 'Coach', help: 'Use the column for the person you want to count, such as the coach who gave the coaching.',
+  }),
+  field('categoryColumn', 'Which column has the type or category?', 'text', '', {
+    section: source, placeholder: 'Coaching Type',
+  }),
+  field('counts', 'Counts to add', 'workflowRows', [blankCount()], {
+    section: 'What to count', itemLabel: 'count', ordered: true, newRow: blankCount(),
+    rowFields: [
+      field('value', 'Match this type or category', 'text', '', { placeholder: 'Appointment Rate' }),
+      field('heading', 'New column heading (optional)', 'text', '', {
+        placeholder: 'Appointment Rate count', help: 'Leave blank to use the category as the heading.',
+      }),
+    ],
+  }),
+  field('outputColumn', 'Start writing in column', 'text', '', {
+    section: destination, placeholder: 'D', help: 'Use a column letter. Leave blank to add the counts to the right of your existing data.',
+  }),
+  field('overwrite', 'Replace existing cells in the count area', 'checkbox', false, { section: destination }),
+];
+
+return {"countMatchingNewStepParams":countMatchingNewStepParams,"countMatchingFields":countMatchingFields};
+})();
+__modules["count-matching-action.mjs"] = (() => {
+const { countMatchingFields, countMatchingNewStepParams } = __modules["count-matching-ui.mjs"];
+
+const { writeCells } = __modules["destination.mjs"];
+
+const { cellValue, sheetColumn } = __modules["guided-lookup.mjs"];
+
+const { usedBounds } = __modules["workbooks.mjs"];
+
+const { addressOf, columnNumber, rowNumber } = __modules["xlsx-address.mjs"];
+
+
+const clean = value => String(value ?? '').trim();
+const keyOf = value => clean(value).normalize('NFKC').replace(/\s+/g, ' ').toLowerCase();
+const nameValues = value => (Array.isArray(value) ? value : String(value ?? '').split(/\r?\n/)).map(clean).filter(Boolean);
+
+function validate(p) {
+  const issues = [];
+  if (p.nameMode === 'list') {
+    if (!nameValues(p.names).length) issues.push('Enter at least one name to count.');
+  } else if (p.nameMode != null && p.nameMode !== 'column') issues.push('Choose where the names come from.');
+  else if (!clean(p.nameColumn)) issues.push('Choose the column with names on the summary.');
+  if (!clean(p.sourceNameColumn)) issues.push('Choose the source column with matching names.');
+  if (!clean(p.categoryColumn)) issues.push('Choose the source column with the type or category.');
+  if (!Array.isArray(p.counts) || !p.counts.length) issues.push('Add at least one count.');
+  else if (p.counts.some(item => !clean(item?.value))) issues.push('Enter the type or category to match for each count.');
+  return issues;
+}
+
+function namesFor(sheet, p, headerRow) {
+  if (p.nameMode === 'list') {
+    const distinct = new Map();
+    for (const name of nameValues(p.names)) {
+      const key = keyOf(name);
+      if (!distinct.has(key)) distinct.set(key, name);
+    }
+    const names = [...distinct].map(([key, name], index) => ({ key, name, row: headerRow + index + 1 }));
+    return { names };
+  }
+  const { column, first, last } = sheetColumn(sheet, p.nameColumn, headerRow, 'the summary name column', true);
+  if (first <= headerRow) throw new Error('Start reading names below the summary heading row.');
+  const names = [];
+  sheet.eachRow((row, number) => {
+    if (number < first || number > last) return;
+    const key = keyOf(cellValue(row, column));
+    if (key) names.push({ key, row: number });
+  });
+  return { names, column };
+}
+
+function configuredCounts(settings, listMode) {
+  const counts = settings.map(item => ({ key: keyOf(item.value), heading: clean(item.heading) || clean(item.value) }));
+  const headings = counts.map(item => keyOf(item.heading));
+  if (listMode) headings.push('name');
+  if (new Set(headings).size !== headings.length) throw new Error('Give each output column a different heading.');
+  return counts;
+}
+
+function runCountMatching(ctx, p) {
+  const issues = validate(p);
+  if (issues.length) throw new Error(issues[0]);
+  const report = ctx.sheet(p.book, p.sheet);
+  const source = ctx.sheet(clean(p.sourceBook) || p.book, p.sourceSheet);
+  const headerRow = rowNumber(p.summaryHeaderRow ?? 1);
+  const sourceHeader = rowNumber(p.sourceHeaderRow ?? 1);
+  const listMode = p.nameMode === 'list';
+  const { names, column } = namesFor(report, p, headerRow);
+  if (!names.length) throw new Error(`No names were found under the headings on ${report.name}.`);
+  const columns = configuredCounts(p.counts, listMode);
+  const outputWidth = columns.length + Number(listMode);
+  const left = clean(p.outputColumn) ? columnNumber(clean(p.outputColumn).replace(/^\$/, '')) : usedBounds(report).right + 1;
+  const right = left + outputWidth - 1;
+  if (column >= left && column <= right) throw new Error('Choose an output column beside the summary names.');
+  const lastOutputRow = names.at(-1).row;
+  addressOf(lastOutputRow, right);
+  const height = lastOutputRow - headerRow + 1;
+  if (height * outputWidth > 2_000_000) throw new Error('Use an output smaller than two million cells.');
+
+  const nameSource = sheetColumn(source, p.sourceNameColumn, sourceHeader, 'the source name column', true);
+  const categorySource = sheetColumn(source, p.categoryColumn, sourceHeader, 'the source category column', true);
+  const first = Math.max(sourceHeader + 1, nameSource.first, categorySource.first);
+  const last = Math.min(nameSource.last, categorySource.last);
+  const categories = new Set(columns.map(item => item.key));
+  const byName = new Map(names.map(person => [person.key, new Map()]));
+  let matched = 0;
+  source.eachRow((row, number) => {
+    if (number < first || number > last) return;
+    if (number % 5000 === 0) ctx.progress?.(number, Math.min(last, source.rowCount), 'Counting matching rows.');
+    const counts = byName.get(keyOf(cellValue(row, nameSource.column)));
+    if (!counts) return;
+    const category = keyOf(cellValue(row, categorySource.column));
+    if (!categories.has(category)) return;
+    counts.set(category, (counts.get(category) ?? 0) + 1);
+    matched++;
+  });
+
+  const output = Array(height).fill([]);
+  output[0] = [...(listMode ? ['Name'] : []), ...columns.map(item => item.heading)];
+  for (const person of names) {
+    const counts = byName.get(person.key);
+    output[person.row - headerRow] = [...(listMode ? [person.name] : []), ...columns.map(item => counts.get(item.key) ?? 0)];
+  }
+  writeCells(report, { top: headerRow, left }, output, {
+    formats: [...(listMode ? [null] : []), ...columns.map(() => '0')], overwrite: p.overwrite === true,
+  });
+  ctx.record(names.length);
+  return `Counted ${matched.toLocaleString()} matching source rows for ${names.length.toLocaleString()} summary rows at ${report.name}!${addressOf(headerRow, left)}.`;
+}
+
+const countMatchingAction = {
+  id: 'count-matching-rows', label: 'Count Matching Rows', category: 'Analytics',
+  aliases: ['count by name', 'count by category', 'count coaching by type', 'countifs by name'],
+  description: 'Count how often each name appears with the types you choose and write the counts beside the names during the run.',
+  fields: countMatchingFields, newStepParams: countMatchingNewStepParams, validate,
+  summarize(p) {
+    const counts = Array.isArray(p.counts) ? p.counts.map(item => clean(item?.value)).filter(Boolean) : [];
+    return counts.length ? `Count ${counts.join(', ')} per name${p.sourceSheet ? ` from ${p.sourceSheet}` : ''}.` : '';
+  },
+  run: runCountMatching,
+};
+
+return {"countMatchingAction":countMatchingAction};
+})();
+__modules["count-actions.mjs"] = (() => {
+const { writeCells } = __modules["destination.mjs"];
+
+const { variableKey } = __modules["flow.mjs"];
+
+const { compileSelectionRules, validateSelectionRules } = __modules["selection-rules.mjs"];
+
+const { colByHeader, parseRange, rawValue } = __modules["workbooks.mjs"];
+
+const { columnLetter, columnNumber, coord, rowNumber } = __modules["xlsx-address.mjs"];
+
+
+const text = value => String(value ?? '').trim();
+const blank = value => value == null || typeof value === 'string' && !value.trim();
+const dynamic = input => /\{\{\s*[\w.-]+\s*\}\}/.test(text(input));
+const field = (key, label, type, defaultValue, options = {}) => ({ key, label, type, default: defaultValue, ...options });
+
+const modes = [
+  ['numbers', 'Numeric cells (COUNT)'], ['filled', 'Filled cells (COUNTA)'], ['empty', 'Empty cells (COUNTBLANK)'],
+  ['unique', 'Unique filled values'], ['rows', 'Rows with data'],
+];
+const comparisons = [
+  ['equals', 'Equals'], ['not-equals', 'Does not equal'], ['contains', 'Contains text'], ['starts-with', 'Starts with'],
+  ['ends-with', 'Ends with'], ['greater-than', 'Greater than'], ['at-least', 'At least'], ['less-than', 'Less than'],
+  ['at-most', 'At most'], ['is-blank', 'Is blank'], ['is-filled', 'Is filled'],
+];
+const source = [
+  field('book', 'Workbook with the data', 'text', ''),
+  field('sheet', 'Worksheet with the data', 'text', '', { help: 'Leave blank to use the first worksheet.' }),
+  field('range', 'Area to count', 'text', 'used', { help: 'Use the worksheet’s used area or enter a range such as A2:E100.' }),
+];
+const placement = [
+  field('destinationBook', 'Workbook for the result (optional)', 'text', '', { section: 'Save the count', help: 'Leave blank to use the data workbook.' }),
+  field('destinationSheet', 'Worksheet for the result (optional)', 'text', '', { section: 'Save the count', help: 'Leave blank to use the data sheet or the first sheet in another workbook.' }),
+  field('destination', 'Write the count to this cell', 'text', '', { section: 'Save the count', placeholder: 'H2', help: 'Enter a cell, a variable name below, or both.' }),
+  field('store', 'Store the count as a variable', 'text', '', { section: 'Save the count', placeholder: 'matchingCount', help: 'Use this number in a later step.' }),
+  field('overwrite', 'Replace the existing result cell', 'checkbox', false, { section: 'Save the count' }),
+];
+const headerField = field('headerRow', 'Row with column headings', 'number', 1, {
+  min: 0, step: 1, help: 'Counting starts below this row. Use 0 for data without headings.',
+});
+const conditionFields = [
+  field('column', 'Column to check', 'text', '', { placeholder: 'Coaching Type', help: 'Use the column heading or a column letter. Use #D to force column D when headings repeat.' }),
+  field('operator', 'Comparison', 'select', 'equals', { options: comparisons }),
+  field('value', 'Value to match', 'text', '', {
+    placeholder: 'Appointment Rate', help: 'Enter text, a number, a percentage for numeric comparisons, or a date such as 2026-05-01.',
+    showWhen: { key: 'operator', values: comparisons.map(([key]) => key).filter(key => key !== 'is-blank' && key !== 'is-filled') },
+  }),
+];
+const firstCondition = { column: '', operator: 'equals', value: '' };
+
+function visibleValue(cell) {
+  if (cell?.isMerged && cell.master !== cell) return null;
+  return rawValue(cell);
+}
+
+function eachValue(row, area, visit) {
+  row.eachCell((cell, column) => {
+    if (column < area.left || column > area.right) return;
+    const value = visibleValue(cell);
+    if (!blank(value)) visit(value);
+  });
+}
+
+function distinctKey(value) {
+  if (value instanceof Date) return 'date:' + Number(value);
+  if (typeof value === 'string') return 'text:' + value.trim().toLowerCase();
+  return typeof value + ':' + String(value);
+}
+
+function countCells(sheet, area, mode) {
+  let count = 0;
+  const unique = mode === 'unique' ? new Set() : null;
+  sheet.eachRow((row, index) => {
+    if (index < area.top || index > area.bottom) return;
+    let filled = false;
+    eachValue(row, area, value => {
+      filled = true;
+      if (mode === 'filled' || mode === 'empty') count++;
+      else if (mode === 'numbers' && (Number.isFinite(value) || value instanceof Date && Number.isFinite(+value))) count++;
+      else unique?.add(distinctKey(value));
+    });
+    if (mode === 'rows' && filled) count++;
+  });
+  if (mode === 'unique') return unique.size;
+  if (mode === 'empty') {
+    const size = Math.max(0, area.bottom - area.top + 1) * Math.max(0, area.right - area.left + 1);
+    return size - count;
+  }
+  return count;
+}
+
+function rulesFor(p, multiple) {
+  const criteria = multiple ? p.conditions : [{ column: p.column, operator: p.operator ?? 'equals', value: p.value }];
+  if (!Array.isArray(criteria) || !criteria.length) throw new Error('Add at least one condition.');
+  return criteria.map(criterion => {
+    const operator = criterion?.operator ?? 'equals';
+    if (!comparisons.some(([key]) => key === operator)) throw new Error('Choose a supported comparison.');
+    const raw = text(criterion?.value);
+    const numericComparison = ['greater-than', 'at-least', 'less-than', 'at-most'].includes(operator);
+    const percent = numericComparison && /^([+-]?(?:\d+(?:\.\d*)?|\.\d+))\s*%$/.exec(raw);
+    return { source: 'column', column: text(criterion?.column), operator, value: percent ? Number(percent[1]) / 100 : criterion?.value };
+  });
+}
+
+function resolveColumn(sheet, column, header) {
+  if (column.startsWith('#')) return columnNumber(column.slice(1));
+  const found = header ? colByHeader(sheet, column, header, false, false) : null;
+  if (found) return found;
+  if (/^[a-z]{1,3}$/i.test(column)) return columnNumber(column);
+  if (!header) throw new Error('Use a column letter when there is no header row.');
+  return colByHeader(sheet, column, header, true, false);
+}
+
+function countRows(sheet, area, p, multiple) {
+  const header = text(p.headerRow) === '0' ? 0 : rowNumber(p.headerRow ?? 1);
+  const includeRules = rulesFor(p, multiple).map(rule => ({
+    ...rule, column: '#' + columnLetter(resolveColumn(sheet, rule.column, header)),
+  }));
+  const matches = compileSelectionRules(sheet, {
+    includeMode: multiple ? p.logic : 'all', includeRules, blankRule: 'formula-result',
+  });
+  let count = 0;
+  const first = Math.max(area.top, header + 1);
+  sheet.eachRow((row, index) => {
+    if (index < first || index > area.bottom || !matches(index, area.left)) return;
+    let filled = false;
+    eachValue(row, area, () => { filled = true; });
+    if (filled) count++;
+  });
+  return count;
+}
+
+function validate(p, kind) {
+  const issues = [];
+  if (!text(p.destination) && !text(p.store)) issues.push('Choose a result cell or a variable name for the count.');
+  if (text(p.destination) && !dynamic(p.destination)) {
+    try { coord(text(p.destination)); } catch { issues.push('Enter one result cell such as H2.'); }
+  }
+  if (text(p.store) && !dynamic(p.store)) {
+    try { variableKey(p.store); } catch (error) { issues.push(error.message); }
+  }
+  if (kind === 'cells') {
+    if (p.mode != null && !dynamic(p.mode) && !modes.some(([key]) => key === p.mode)) issues.push('Choose what to count.');
+    return issues;
+  }
+  if (p.headerRow != null && text(p.headerRow) !== '0' && !dynamic(p.headerRow)) {
+    try { rowNumber(p.headerRow); } catch { issues.push('Enter a valid header row or use 0 for data without headings.'); }
+  }
+  try {
+    const includeRules = rulesFor(p, kind === 'ifs');
+    issues.push(...validateSelectionRules({ includeRules, includeMode: kind === 'ifs' ? p.logic : 'all' })
+      .map(issue => issue.replace(/^Include rule /, 'Condition ')));
+  } catch (error) {
+    issues.push(error.message);
+  }
+  return issues;
+}
+
+function action(id, label, aliases, description, extra, kind) {
+  return {
+    id, label, aliases, category: 'Analytics', description, fields: [...source, ...extra, ...placement],
+    validate: p => validate(p, kind),
+    run(ctx, p) {
+      const issues = validate(p, kind);
+      if (issues.length) throw new Error(issues[0]);
+      const sheet = ctx.sheet(p.book, p.sheet);
+      const area = parseRange(sheet, p.range);
+      const result = kind === 'cells' ? countCells(sheet, area, p.mode ?? 'numbers') : countRows(sheet, area, p, kind === 'ifs');
+      if (text(p.destination)) {
+        const { row, col } = coord(text(p.destination));
+        const book = text(p.destinationBook);
+        const destination = text(p.destinationSheet);
+        const sameSheet = !destination && (!book || ctx.book(book) === sheet.workbook);
+        const target = sameSheet ? sheet : ctx.sheet(book || p.book, destination);
+        writeCells(target, { top: row, left: col }, [[result]], { overwrite: p.overwrite === true, formats: ['0'], header: false });
+      }
+      if (text(p.store)) ctx.vars[variableKey(p.store)] = result;
+      ctx.record(result);
+      return 'Counted ' + result.toLocaleString() + '.';
+    },
+  };
+}
+
+const countActions = [
+  action('count-cells', 'Count Cells', ['COUNT', 'COUNTA', 'COUNTBLANK', 'Count Unique', 'Count Rows'],
+    'Count numeric cells, filled cells, empty cells, unique values, or rows with data.',
+    [field('mode', 'What should count?', 'select', 'numbers', { options: modes })], 'cells'),
+  action('count-if', 'Count If', ['COUNTIF', 'Count by Condition'],
+    'Count rows where one column meets a condition.',
+    [headerField, ...conditionFields], 'if'),
+  action('count-ifs', 'Count Ifs', ['COUNTIFS', 'Count with Multiple Conditions'],
+    'Count rows where all or any of your conditions match.',
+    [headerField, field('logic', 'How should the conditions match?', 'select', 'all', {
+      options: [['all', 'Match every condition'], ['any', 'Match at least one condition']],
+    }), field('conditions', 'Conditions', 'workflowRows', [firstCondition], {
+      itemLabel: 'condition', newRow: firstCondition, rowFields: conditionFields,
+    })], 'ifs'),
+];
+
+return {"countActions":countActions};
+})();
 __modules["engine.mjs"] = (() => {
 const { coreActions } = __modules["actions.mjs"];
 
@@ -12159,12 +12621,16 @@ const { sheetStyleAction } = __modules["sheet-style-action.mjs"];
 
 const { sparklineAction } = __modules["sparkline-action.mjs"];
 
+const { countMatchingAction } = __modules["count-matching-action.mjs"];
+
+const { countActions } = __modules["count-actions.mjs"];
+
 
 
 const actions = [
   ...coreActions, ...reportPreparationActions, ...reportAnalyticsActions, scorecardAction, ...reportOutputActions,
   ...workbookActions, findCellRangeAction, ...relationalActions, pivotAction, ...formulaActions, ...structuredActions, savedDataAction,
-  sheetStyleAction, sparklineAction,
+  sheetStyleAction, sparklineAction, countMatchingAction, ...countActions,
 ].map(configureWorkflowFields).map(withTableDestination).map(configureWorksheetScoring).map(withInlineRange);
 const registry = new Map(actions.map(action => [action.id, action]));
 if (registry.size !== actions.length) throw new Error('Workflow action IDs must be unique.');
@@ -12931,12 +13397,20 @@ const helpTopics = [
     intro: 'Use the timeline to choose where a step or a copy of an existing flow goes.',
     sections: [
       {
-        title: 'Choose what happens next',
+        title: 'Build an If / Then / Else decision',
         steps: [
-          'Add Ask a Question and list the answers. Choose Use the answer to choose what happens next to create paths named after those answers.',
-          'Use Add Step inside a path for the work specific to that answer. Add shared steps after the paths, such as Save the Excel File.',
-          'To check an earlier result, add Choose what happens next. Select the answer or result and the comparison, then add as many paths as needed. The first matching path runs. Otherwise handles answers that match none of the paths.',
+          'Add If / Then / Else and choose Edit rule. Use a preset for a Yes answer, missing data, a number threshold, a date window, a text match, or a list of choices.',
+          'Choose the earlier answer or result to check. Fill in any values, then choose whether all or any rules must match.',
+          'Use Add Step inside the first path for what happens when the rule matches. Add Else If to check more rules in order. Else handles every remaining result.',
           'Test Flow shows the path that ran and the rule that selected it.',
+        ],
+      },
+      {
+        title: 'Route a single value with a Switch',
+        steps: [
+          'Use Switch on a Value to pick one answer or result and create a case for each exact value you want to handle.',
+          'For a multiple-choice or Yes/No question, select Create a switch from the answers to insert its cases automatically.',
+          'Add the work for each case. Default runs for unmatched values. Add shared steps after the switch, such as Save the Excel File.',
         ],
       },
       {
@@ -12944,6 +13418,30 @@ const helpTopics = [
         steps: [
           'Use Add an Existing Flow where you want its steps, then choose a saved flow or open a flow JSON file. You can also drag a saved flow from the Step Library to a drop area.',
           'Review any file or answer connections, then insert the copy. Open the named group to edit its steps. Use Undo to remove the whole insertion.',
+        ],
+      },
+    ],
+  },
+  {
+    id: 'native-counts',
+    title: 'Count cells and matching rows',
+    intro: 'Count steps calculate during the flow. A later step can read, sort, or rank the numeric results immediately.',
+    sections: [
+      {
+        title: 'Count coaching types per person',
+        steps: [
+          'Add Count Matching Rows. Choose the summary sheet and its name column, or paste one name per line.',
+          'Choose the source sheet. Enter Coach as the name column and Coaching Type as the category column if those are the headings in the log.',
+          'Add a count for Appointment Rate and a second count for Call Quality. Choose a starting output column or let Forge add the counts to the right.',
+          'Run the flow. Each summary row gets a separate number for each type. Names with no matches get zero.',
+        ],
+      },
+      {
+        title: 'Get one total',
+        paragraphs: [
+          'Use Count Cells to count numbers, filled or blank cells, distinct values, or nonempty rows in a range.',
+          'Use Count If for one condition such as Status is Complete. Use Count Ifs for several conditions and choose whether all or any of them must match the same row.',
+          'Choose a cell to receive the result, give the count a name to reuse it in later steps, or do both.',
         ],
       },
     ],
@@ -13207,6 +13705,7 @@ const reportActions = new Set([
 
 function helpTopicFor(actionId) {
   if (actionId === 'storage.lookup') return 'saved-data';
+  if (['count-cells', 'count-if', 'count-ifs', 'count-matching-rows'].includes(actionId)) return 'native-counts';
   if (['conditional-color-scale', 'conditional-data-bar', 'conditional-row-highlight', 'sheet-style', 'add-sparklines'].includes(actionId)) return 'visual-formatting';
   if (['choose-option', 'confirm', 'if', 'else-if', 'else'].includes(actionId)) return 'building-paths';
   if (['extract-unique', 'match-bring-columns', 'rank', 'build-scorecard'].includes(actionId)) return 'worksheet-scores';
@@ -13642,11 +14141,293 @@ function createSavedDataFields(provider, { node, btn, field, textControl }) {
 
 return {"createSavedDataFields":createSavedDataFields};
 })();
+__modules["decision-presets.mjs"] = (() => {
+const { operatorsForCondition } = __modules["flow.mjs"];
+
+
+const hasAnswer = { operator: 'present' };
+
+const recipes = [
+  {
+    id: 'has-answer',
+    label: 'Has an answer',
+    description: 'Run this path when an earlier answer or result has a value.',
+    rules: [hasAnswer],
+  },
+  {
+    id: 'missing-answer',
+    label: 'Answer is missing',
+    description: 'Run this path when an earlier answer or result is blank.',
+    rules: [{ operator: 'blank' }],
+  },
+  {
+    id: 'yes-answer',
+    label: 'Answer is Yes',
+    description: 'Run this path when someone answers Yes to a question.',
+    rules: [{ type: 'boolean', operator: 'is', value: true }],
+  },
+  {
+    id: 'number-threshold',
+    label: 'Number meets a threshold',
+    description: 'Run this path when a number reaches the minimum you enter.',
+    rules: [{ type: 'number', operator: 'atLeast' }],
+  },
+  {
+    id: 'number-range',
+    label: 'Between two numbers',
+    description: 'Run this path when a number is between the limits you enter. Both limits count.',
+    rules: [{ type: 'number', operator: 'between' }],
+  },
+  {
+    id: 'date-window',
+    label: 'Inside a date window',
+    description: 'Run this path on or between the start and end dates you enter.',
+    rules: [{ type: 'date', operator: 'between' }],
+  },
+  {
+    id: 'text-contains',
+    label: 'Text contains a phrase',
+    description: 'Run this path when a text answer contains the words you enter.',
+    rules: [{ type: 'text', operator: 'contains' }],
+  },
+  {
+    id: 'one-of-choices',
+    label: 'One of several answers',
+    description: 'Choose which answers to an earlier question should run this path.',
+    rules: [{ type: 'choice', operator: 'oneOf' }],
+  },
+  {
+    id: 'all-conditions',
+    label: 'All conditions match',
+    description: 'Start with two rules. Both must match for this path to run.',
+    rules: [hasAnswer, hasAnswer],
+  },
+  {
+    id: 'any-condition',
+    label: 'Any condition matches',
+    description: 'Start with two rules. Either can match for this path to run.',
+    mode: 'any',
+    rules: [hasAnswer, hasAnswer],
+  },
+];
+
+const decisionRulePresets = recipes.map(({ id, label, description }) => ({ id, label, description }));
+
+function loadDecisionRulePreset(presetId, sources = []) {
+  const recipe = recipes.find(item => item.id === presetId);
+  if (!recipe) return null;
+  const used = new Set();
+  const rules = recipe.rules.map(({ type, operator, value = '' }) => {
+    const picked = sources.find(item => item.source && !used.has(item.source) &&
+      (!type || type === item.type) && operatorsForCondition(item.type).includes(operator));
+    if (picked) used.add(picked.source);
+    return {
+      source: picked?.source || '', type: picked?.type || type || 'text', label: picked?.label || '',
+      operator, value,
+      ...(operator === 'between' ? { secondValue: '' } : {}),
+      ...(operator === 'oneOf' ? { values: [] } : {}),
+    };
+  });
+  return { mode: recipe.mode || 'all', rules };
+}
+
+return {"decisionRulePresets":decisionRulePresets,"loadDecisionRulePreset":loadDecisionRulePreset};
+})();
+__modules["switch-decision.mjs"] = (() => {
+const { guidedConditionExpression } = __modules["flow.mjs"];
+
+
+const switchTypes = new Set(['boolean', 'choice', 'date', 'number', 'text']);
+const isCase = step => step?.action === 'if' || step?.action === 'else-if';
+const trim = value => typeof value === 'string' ? value.trim() : '';
+
+function switchSources(sources) {
+  return sources.filter(input => switchTypes.has(input.type));
+}
+
+function normalizeSwitchCaseValue(input, value) {
+  if (input?.type === 'boolean') {
+    if (typeof value === 'boolean') return value;
+    const word = trim(value).toLowerCase();
+    if (word === 'true' || word === 'yes') return true;
+    if (word === 'false' || word === 'no') return false;
+    return undefined;
+  }
+  if (input?.type === 'number') {
+    if (typeof value === 'number') return Number.isFinite(value) ? value : undefined;
+    const literal = trim(value);
+    if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(literal)) return undefined;
+    const number = Number(literal);
+    return Number.isFinite(number) ? number : undefined;
+  }
+  const literal = trim(value);
+  if (!literal) return undefined;
+  if (input?.type === 'date') {
+    if (!/^\d{4}-\d\d-\d\d$/.test(literal)) return undefined;
+    const date = new Date(literal + 'T00:00:00Z');
+    return Number.isFinite(+date) && date.toISOString().slice(0, 10) === literal ? literal : undefined;
+  }
+  if (input?.type === 'choice') return input.options?.includes(literal) ? literal : undefined;
+  return input?.type === 'text' ? literal : undefined;
+}
+
+function switchCaseOptions(input) {
+  if (input?.type === 'boolean') return [true, false];
+  return input?.type === 'choice' ? [...(input.options || [])] : [];
+}
+
+function switchCaseGuidance(input, value) {
+  return { mode: 'all', rules: [{
+    source: input?.source || '',
+    label: input?.label || '',
+    type: input?.type || 'text',
+    operator: 'is',
+    value: normalizeSwitchCaseValue(input, value) ?? '',
+  }] };
+}
+
+function switchCaseValue(step) {
+  return step?.params?.guidedCondition?.rules?.[0]?.value ?? '';
+}
+
+const display = value => typeof value === 'boolean' ? value ? 'Yes' : 'No' : String(value ?? '');
+
+function setSwitchCaseValue(step, input, value) {
+  const guidedCondition = switchCaseGuidance(input, value);
+  return {
+    ...step,
+    title: display(guidedCondition.rules[0].value),
+    params: { ...step.params, guidedCondition, condition: guidedConditionExpression(guidedCondition) },
+  };
+}
+
+function createSwitchCase(makeId, input, value, action = 'else-if', previous) {
+  const step = { id: makeId(), action, enabled: true, params: {} };
+  if (previous?.section) step.section = previous.section;
+  if (previous?.importGroups?.length) step.importGroups = previous.importGroups.map(group => ({ ...group }));
+  return setSwitchCaseValue(step, input, value);
+}
+
+function createSwitchSteps(makeId, input, values = switchCaseOptions(input), otherwise = true) {
+  const requested = typeof values === 'string' ? values.split(/\r?\n/) : Array.isArray(values) ? values : [];
+  const unique = [...new Set(requested.map(value => normalizeSwitchCaseValue(input, value)).filter(value => value !== undefined))];
+  const cases = (unique.length ? unique : ['']).map((value, index) => createSwitchCase(makeId, input, value, index === 0 ? 'if' : 'else-if'));
+  if (otherwise) cases.push({ id: makeId(), action: 'else', enabled: true, title: 'Default', params: {} });
+  return [...cases, { id: makeId(), action: 'end-if', enabled: true, params: { decisionType: 'switch' } }];
+}
+
+function switchSourceFor(paths, sources = []) {
+  const rule = paths.find(isCase)?.params?.guidedCondition?.rules?.[0];
+  if (!rule?.source || !switchTypes.has(rule.type)) return undefined;
+  return sources.find(input => input.source === rule.source && input.type === rule.type) ??
+    { source: rule.source, type: rule.type, label: rule.label || rule.source };
+}
+
+function setSwitchSource(paths, input) {
+  const used = new Set();
+  return paths.map(step => {
+    if (!isCase(step)) return step;
+    const previous = step.params?.guidedCondition?.rules?.[0];
+    const value = previous?.type === input?.type ? normalizeSwitchCaseValue(input, previous?.value) : undefined;
+    if (value === undefined || used.has(value)) return setSwitchCaseValue(step, input);
+    used.add(value);
+    return setSwitchCaseValue(step, input, value);
+  });
+}
+
+return {"switchSources":switchSources,"normalizeSwitchCaseValue":normalizeSwitchCaseValue,"switchCaseOptions":switchCaseOptions,"switchCaseGuidance":switchCaseGuidance,"switchCaseValue":switchCaseValue,"setSwitchCaseValue":setSwitchCaseValue,"createSwitchCase":createSwitchCase,"createSwitchSteps":createSwitchSteps,"switchSourceFor":switchSourceFor,"setSwitchSource":setSwitchSource};
+})();
+__modules["switch-decision-editor.mjs"] = (() => {
+const {
+  normalizeSwitchCaseValue, setSwitchCaseValue, setSwitchSource, switchCaseOptions,
+  switchCaseValue, switchSourceFor, switchSources,
+} = __modules["switch-decision.mjs"];
+
+
+const displayValue = value => typeof value === 'boolean' ? value ? 'Yes' : 'No' : String(value);
+
+function renderSwitchCaseEditor({ steps, step, paths, sources, mutate, updatePathCard, el, field, select, input }) {
+  const markers = paths.map(path => path.step);
+  const available = switchSources(sources);
+  const chosen = switchSourceFor(markers, available);
+  const active = available.find(source => source.source === chosen?.source && source.type === chosen?.type);
+  const options = [['', 'Choose an earlier answer or result'], ...available.map(source =>
+    [source.source, source.context ? source.label + ' (' + source.context + ')' : source.label])];
+  const unavailable = chosen && !available.some(source => source.source === chosen.source);
+  if (unavailable) options.push([chosen.source, chosen.label + ' (unavailable here)']);
+  const sourceControl = select(options, active?.source || (unavailable ? chosen.source : ''), value => {
+    const next = available.find(source => source.source === value);
+    const updated = setSwitchSource(markers, next);
+    mutate(() => paths.forEach(({ start }, index) => Object.assign(steps[start], updated[index])));
+  });
+  const panel = el('div', 'decision-rule switch-case-editor', field('Switch on', sourceControl));
+  if (!active) {
+    panel.append(el('p', 'muted', available.length
+      ? 'Choose the one answer or result that all cases should check.'
+      : 'Add a question or a result that produces text, a number, a date, or Yes/No before the switch.'));
+    return panel;
+  }
+
+  const used = new Set(markers.filter(marker => marker.id !== step.id && marker.action !== 'else')
+    .map(marker => normalizeSwitchCaseValue(active, switchCaseValue(marker))));
+  const current = switchCaseValue(step);
+  const choices = switchCaseOptions(active);
+  const availableValues = choices.filter(value => value === current || !used.has(value));
+  const note = el('p', 'muted', 'Every case checks this same value.');
+  const feedback = el('p', 'notice warning');
+  feedback.setAttribute('role', 'status');
+  let valueControl;
+
+  function validate(value) {
+    const normalized = normalizeSwitchCaseValue(active, value);
+    if (normalized === undefined) {
+      if (choices.length && !availableValues.length) return 'Every answer already has a case. Remove this case or choose a different answer to check.';
+      return { number: 'Enter a number for this case.', date: 'Choose a valid date for this case.' }[active.type] || 'Enter a value for this case.';
+    }
+    return used.has(normalized) ? 'This value already has a case. Choose a different value.' : '';
+  }
+
+  function show(message) {
+    feedback.hidden = !message;
+    feedback.textContent = message;
+    valueControl.setAttribute('aria-invalid', String(Boolean(message)));
+  }
+
+  function change(value) {
+    const message = validate(value);
+    const updated = setSwitchCaseValue(step, active, message ? undefined : value);
+    mutate(() => {
+      Object.assign(step, updated);
+      updatePathCard(step);
+    }, { repaint: false });
+    show(message);
+  }
+
+  if (choices.length || ['boolean', 'choice'].includes(active.type)) {
+    const entries = [['', 'Choose a case value'], ...availableValues.map(value => [String(value), displayValue(value)])];
+    if (current !== '' && !availableValues.includes(current)) entries.push([String(current), displayValue(current) + ' (unavailable)']);
+    valueControl = select(entries, current, selected => change(availableValues.find(value => String(value) === selected)));
+  } else {
+    valueControl = input(current, change, { type: ['number', 'date'].includes(active.type) ? active.type : 'text' });
+  }
+  show(validate(current));
+  panel.append(note, field('Case value', valueControl), feedback);
+  return panel;
+}
+
+return {"renderSwitchCaseEditor":renderSwitchCaseEditor};
+})();
 __modules["branch-editor.mjs"] = (() => {
 const {
   branchConditionSummary, branchPathLabel, branchQuestionOptions, branchStepValues, branchValuesAt,
   conditionOperators, guidedConditionExpression, guidedConditionFor, indexControls, operatorsForCondition,
 } = __modules["flow.mjs"];
+
+const { decisionRulePresets, loadDecisionRulePreset } = __modules["decision-presets.mjs"];
+
+const { createSwitchCase, switchSourceFor, switchSources } = __modules["switch-decision.mjs"];
+
+const { renderSwitchCaseEditor } = __modules["switch-decision-editor.mjs"];
 
 
 const newRule = () => ({ source: '', type: 'text', operator: 'is', value: '', label: '' });
@@ -13673,7 +14454,10 @@ function createDecisionSteps(makeId, questionStep) {
     guidance: { mode: 'all', rules: [{ source: choice.source, label: choice.label, type: choice.type, operator: 'is', value }] },
     previous: questionStep,
   }));
-  if (!paths.length) paths.push(marker(makeId, 'if', { guidance: newGuidance(), previous: questionStep }));
+  if (!paths.length) paths.push(
+    marker(makeId, 'if', { guidance: newGuidance(), previous: questionStep }),
+    marker(makeId, 'else', { name: 'Else', previous: questionStep }),
+  );
   return [...paths, marker(makeId, 'end-if', { previous: questionStep })];
 }
 
@@ -13687,7 +14471,7 @@ function decisionAt(steps, index, links) {
     paths.push({ step: steps[start], start, end });
     start = end;
   }
-  return { index, endIndex, paths };
+  return { index, endIndex, paths, isSwitch: steps[endIndex].params?.decisionType === 'switch' };
 }
 
 function replacePaths(steps, decision, paths) {
@@ -13774,15 +14558,17 @@ function renderBranchTimeline({
   }
 
   function decisionNode(decision) {
-    const { paths, endIndex } = decision;
+    const { paths, endIndex, isSwitch } = decision;
     const first = paths[0].step;
     const hasOtherwise = paths.at(-1).step.action === 'else';
     const conditionalCount = paths.length - Number(hasOtherwise);
-    const box = el('section', 'forge-decision', el('h3', 'decision-heading', 'Choose what happens next'));
-    box.append(el('p', 'decision-order', 'The first path that matches runs.'));
+    const shared = isSwitch ? switchSourceFor(paths.map(path => path.step), branchValuesAt(steps, decision.index)) : null;
+    const box = el('section', 'forge-decision', el('h3', 'decision-heading', isSwitch ? `Switch${shared ? ` on ${shared.label}` : ''}` : 'If / Then / Else'));
+    box.append(el('p', 'decision-order', isSwitch ? 'Run the case for one answer or result. Default catches unmatched values.' : 'The first path that matches runs.'));
 
     function addPath(action) {
-      const step = marker(makeId, action, { guidance: action === 'else-if' ? newGuidance() : undefined, previous: first });
+      const step = isSwitch && action === 'else-if' ? createSwitchCase(makeId, shared, undefined, action, first) :
+        marker(makeId, action, { ...(action === 'else-if' && { guidance: newGuidance() }), ...(isSwitch && { name: 'Default' }), previous: first });
       const index = hasOtherwise ? paths.at(-1).start : endIndex;
       mutate(() => steps.splice(index, 0, step));
       if (action === 'else-if') activateStep(step.id);
@@ -13803,7 +14589,7 @@ function renderBranchTimeline({
         if (details.open) closedPaths.delete(step.id);
         else closedPaths.add(step.id);
       });
-      const controls = el('div', 'decision-controls', button(otherwise ? 'Edit path' : 'Edit rule', () => activateStep(step.id)));
+      const controls = el('div', 'decision-controls', button(otherwise ? 'Edit path' : isSwitch ? 'Edit case' : 'Edit rule', () => activateStep(step.id)));
       if (!otherwise && conditionalCount > 1) {
         const move = offset => mutate(() => {
           const reordered = [...paths];
@@ -13820,8 +14606,8 @@ function renderBranchTimeline({
       box.append(details);
     }
 
-    box.append(el('div', 'decision-controls', button('Add another path', () => addPath('else-if')),
-      button('Add otherwise', () => addPath('else'), { disabled: hasOtherwise }),
+    box.append(el('div', 'decision-controls', button(isSwitch ? 'Add a case' : 'Add else if', () => addPath('else-if')),
+      button(isSwitch ? 'Add default' : 'Add else', () => addPath('else'), { disabled: hasOtherwise }),
       button('Remove decision and its steps', () => mutate(() => steps.splice(decision.index, endIndex - decision.index + 1)))),
     el('div', 'decision-continue', 'After these paths'));
     return box;
@@ -13830,23 +14616,89 @@ function renderBranchTimeline({
   return sequence(0, steps.length);
 }
 
+function ruleStarter(sources, setGuidance) {
+  const description = el('p', 'muted', 'Load an editable example into this path.');
+  const apply = button('Use this preset', () => {
+    const preset = loadDecisionRulePreset(picker.value, sources);
+    if (preset) setGuidance(preset);
+  }, { disabled: true });
+  const picker = select([['', 'Choose a starting rule'], ...decisionRulePresets.map(preset => [preset.id, preset.label])], '', value => {
+    const preset = decisionRulePresets.find(item => item.id === value);
+    apply.disabled = !preset;
+    description.textContent = preset?.description || 'Load an editable example into this path.';
+  });
+  const section = el('div', 'decision-rule-starter', field('Start from a preset', picker), description, apply);
+  return section;
+}
+
+function valueInput(rule, source, change) {
+  if (rule.type === 'boolean') {
+    return select([['', 'Choose Yes or No'], ['true', 'Yes'], ['false', 'No']], rule.value,
+      value => change(value === '' ? '' : value === 'true'));
+  }
+  if (source?.options?.length) {
+    const choices = [['', 'Choose an answer'], ...source.options.map(value => [value, value])];
+    if (rule.value && !source.options.includes(rule.value)) choices.push([rule.value, `${rule.value} (unavailable)`]);
+    return select(choices, rule.value, change);
+  }
+  return input(rule.value, change, { type: ['number', 'date'].includes(rule.type) ? rule.type : 'text' });
+}
+
+function listInput(rule, source, change) {
+  const selected = new Set(rule.values || []);
+  if (!source?.options?.length) return field('Values to match', input([...selected].join('\n'), value => {
+    change(value.split(/\r?\n/).map(item => item.trim()).filter(Boolean));
+  }, { multiline: true, placeholder: 'Enter one value per line' }));
+  const checks = el('fieldset', 'decision-checks', el('legend', '', 'Answers to match'));
+  for (const option of new Set([...source.options, ...selected])) {
+    const control = el('input', 'forge-checkbox');
+    control.type = 'checkbox';
+    control.checked = selected.has(option);
+    control.addEventListener('change', () => {
+      if (control.checked) selected.add(option);
+      else selected.delete(option);
+      change([...selected]);
+    });
+    checks.append(el('label', 'check-inline', control, source.options.includes(option) ? option : `${option} (unavailable)`));
+  }
+  return checks;
+}
+
 function renderBranchCondition({ steps, step, mutate }) {
   if (!['if', 'else-if', 'else'].includes(step.action)) return null;
   const params = step.params;
   const panel = el('div', 'decision-condition');
+  const index = steps.indexOf(step);
+  const { links } = indexControls(steps);
+  const head = links.get(index)?.head;
+  const decision = head == null ? null : decisionAt(steps, head, links);
+  if (decision?.isSwitch) panel.dataset.decisionType = 'switch';
   const updateName = value => mutate(() => { params.pathLabel = value; updatePathCard(step); }, { repaint: false });
-  panel.append(field('Path name', input(params.pathLabel || step.title, updateName, { placeholder: branchPathLabel(step, 1) })));
+  panel.append(field(decision?.isSwitch ? 'Case name' : 'Path name',
+    input(params.pathLabel || step.title, updateName, { placeholder: branchPathLabel(step, 1) })));
   if (step.action === 'else') {
-    panel.append(el('p', '', 'This path runs when none of the other rules match.'));
+    panel.append(el('p', '', decision?.isSwitch ? 'This case runs when the value does not match another case.' : 'This path runs when none of the other rules match.'));
+    return panel;
+  }
+  const sources = branchValuesAt(steps, index);
+  if (decision?.isSwitch) {
+    panel.append(renderSwitchCaseEditor({ steps, step, paths: decision.paths, sources: switchSources(sources), mutate, updatePathCard, el, field, select, input }));
     return panel;
   }
 
   const guidance = guidedConditionFor(params);
+  const preview = el('p', 'decision-preview');
+  const refreshPreview = () => {
+    const summary = branchConditionSummary(params);
+    preview.textContent = summary ? `Then run this path when ${summary}.` : 'Complete the rule to see when this path will run.';
+  };
   const setGuidance = (next, repaint = true) => mutate(() => {
     params.guidedCondition = next;
     params.condition = guidedConditionExpression(next);
-    if (!repaint) updatePathCard(step);
+    if (!repaint) { updatePathCard(step); refreshPreview(); }
   }, { repaint });
+
+  panel.append(ruleStarter(sources, setGuidance));
 
   const advanced = el('details', 'decision-advanced', el('summary', '', 'Advanced rule'));
   advanced.open = !guidance;
@@ -13859,7 +14711,9 @@ function renderBranchCondition({ steps, step, mutate }) {
     return panel;
   }
 
-  const sources = branchValuesAt(steps, steps.indexOf(step));
+  refreshPreview();
+  panel.append(preview);
+
   if (!sources.length) panel.append(el('p', '', 'Add a question or a lookup before this decision to choose an answer or result.'));
   function updateRule(index, update, repaint = true) {
     const current = params.guidedCondition;
@@ -13875,28 +14729,28 @@ function renderBranchCondition({ steps, step, mutate }) {
     const source = sources.find(item => item.source === rule.source);
     const sourceOptions = [['', 'Choose an answer or result'], ...sources.map(item => [item.source, item.context ? `${item.label} (${item.context})` : item.label])];
     if (!source && rule.source) sourceOptions.push([rule.source, `${rule.label || rule.source} (unavailable here)`]);
-    const row = el('div', 'decision-rule', field('Check', select(sourceOptions, rule.source, selected => {
+    const row = el('div', 'decision-rule', field('Check this answer or result', select(sourceOptions, rule.source, selected => {
       const picked = sources.find(item => item.source === selected);
-      updateRule(index, picked ? { ...newRule(), source: picked.source, type: picked.type, label: picked.label, operator: operatorsForCondition(picked.type)[0] } : newRule());
+      if (!picked) return updateRule(index, { source: '', label: '' });
+      const valid = operatorsForCondition(picked.type);
+      const compatible = picked.type === rule.type && valid.includes(rule.operator);
+      updateRule(index, {
+        ...(!compatible && { value: '', secondValue: '', values: [] }),
+        source: picked.source, type: picked.type, label: picked.label, operator: valid.includes(rule.operator) ? rule.operator : valid[0],
+      });
     })));
 
     if (rule.source) {
       const choices = operatorsForCondition(rule.type).map(operator => [operator, conditionOperators[operator].label]);
-      row.append(field('Rule', select(choices, rule.operator, operator => updateRule(index, { operator }))));
-      if (!conditionOperators[rule.operator]?.unary) {
-        const changeValue = value => updateRule(index, { value }, false);
-        let valueControl;
-        if (rule.type === 'boolean') {
-          valueControl = select([['', 'Choose Yes or No'], ['true', 'Yes'], ['false', 'No']], rule.value,
-            value => changeValue(value === '' ? '' : value === 'true'));
-        } else if (source?.options?.length) {
-          const choices = [['', 'Choose an answer'], ...source.options.map(value => [value, value])];
-          if (rule.value && !source.options.includes(rule.value)) choices.push([rule.value, `${rule.value} (unavailable)`]);
-          valueControl = select(choices, rule.value, changeValue);
-        } else {
-          valueControl = input(rule.value, changeValue, { type: ['number', 'date'].includes(rule.type) ? rule.type : 'text' });
-        }
-        row.append(field('Compare with', valueControl));
+      row.append(field('Compare', select(choices, rule.operator, operator => updateRule(index, { operator }))));
+      const operator = conditionOperators[rule.operator];
+      if (operator?.input === 'list') {
+        row.append(listInput(rule, source, values => updateRule(index, { values }, false)));
+      } else if (!operator?.unary) {
+        const isRange = operator?.input === 'range';
+        row.append(field(isRange ? 'From' : 'Compare with', valueInput(rule, source, value => updateRule(index, { value }, false))));
+        if (isRange) row.append(field('Through', valueInput({ ...rule, value: rule.secondValue }, source,
+          secondValue => updateRule(index, { secondValue }, false))));
       }
     }
     if (guidance.rules.length > 1) row.append(button('Remove rule', () => {
@@ -13919,7 +14773,7 @@ const { clone, flowGroupLineage, id, normalizeFlow } = __modules["editor-storage
 
 const { editorParams } = __modules["editor-assists.mjs"];
 
-const { indexControls, variableKey } = __modules["flow.mjs"];
+const { conditionOperators, indexControls, variableKey } = __modules["flow.mjs"];
 
 
 const clean = value => typeof value === 'string' ? value.trim() : '';
@@ -14055,14 +14909,30 @@ function resourceFor(resources, kind, name) {
 }
 
 const templateToken = /\{\{\s*([\w.-]+)\s*\}\}/g;
-const expressionToken = /\{\{\s*([\w.-]+)\s*\}\}|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|-?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?|([A-Za-z_][\w.-]*)/gi;
-const conditionWords = new Set(['AND', 'OR', 'NOT', 'CONTAINS', 'TRUE', 'FALSE', 'EMPTY', 'NULL']);
+const expressionToken = /\{\{\s*([\w.-]+)\s*\}\}|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|-?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?|([A-Za-z_][\w.-]*)|[()=<>!&|]+/gi;
+const conditionLiterals = new Set(['TRUE', 'FALSE', 'EMPTY', 'NULL']);
+const conditionWords = new Set(['AND', 'OR', 'NOT', 'CONTAINS']);
+const textComparisons = new Set(Object.values(conditionOperators).map(item => item.syntax).filter(syntax => /^[A-Z]+$/.test(syntax || '')));
 const legacyLookupFields = new Set(['sourceData', 'rightData', 'rightBook', 'outputBook']);
 
 function condition(value, reference) {
+  let afterOperand = false;
   return value.replace(expressionToken, (token, template, name) => {
-    if (template) return token.replace(template, () => reference('variable', template));
-    return name && !conditionWords.has(name.toUpperCase()) ? reference('variable', name) : token;
+    if (template) {
+      afterOperand = true;
+      return token.replace(template, () => reference('variable', template));
+    }
+    if (name) {
+      const word = name.toUpperCase();
+      if (conditionWords.has(word) || (afterOperand && textComparisons.has(word))) {
+        afterOperand = false;
+        return token;
+      }
+      afterOperand = true;
+      return conditionLiterals.has(word) ? token : reference('variable', name);
+    }
+    afterOperand = token.endsWith(')') || /^["'\d.-]/.test(token);
+    return token;
   });
 }
 
@@ -14853,7 +15723,9 @@ const { reviewPathReferences } = __modules["flow-insert.mjs"];
 
 const { guidedLookupEditor } = __modules["guided-lookup-editor.mjs"];
 
-const { stepsAvailableAt } = __modules["flow.mjs"];
+const { branchStepValues, branchValuesAt, stepsAvailableAt } = __modules["flow.mjs"];
+
+const { createSwitchSteps, normalizeSwitchCaseValue, switchCaseOptions, switchSources } = __modules["switch-decision.mjs"];
 
 
 const pages = [['home', 'Overview'], ['editor', 'Flow Editor'], ['run', 'Run Flow'], ['library', 'Flow Library'], ['templates', 'Templates'], ['history', 'History'], ['settings', 'Settings'], ['help', 'Help']];
@@ -14865,7 +15737,9 @@ const flowDrag = 'application/x-excel-forge-saved-flow';
 const branchMarkers = new Set(['else-if', 'else', 'end-if']);
 const decisionMarker = action => action === 'if' || branchMarkers.has(action);
 const questionSteps = new Set(['choose-option', 'confirm', 'enter-text', 'enter-number', 'enter-date', 'enter-date-range', 'choose-options', 'request-output-name', 'select-worksheet', 'select-columns']);
-const quickSteps = ['request-file', 'match-bring-columns', 'rank', 'choose-option', 'if', 'export-workbook'];
+const switchBuilder = { id: 'switch-cases', label: 'Switch on a Value', category: 'Workflow Logic',
+  description: 'Send one answer or result to different paths by matching its value.', aliases: ['switch case', 'select case', 'route by value'] };
+const quickSteps = ['request-file', 'match-bring-columns', 'rank', 'choose-option', 'if', switchBuilder.id, 'export-workbook'];
 const optionPair = option => Array.isArray(option) ? option : typeof option === 'object' ? [option.value, option.label] : [option, option];
 const valueText = value => value && typeof value === 'object' ? JSON.stringify(value) : value ?? '';
 const truncate = (value, size = 84) => String(value).length > size ? `${String(value).slice(0, size - 1)}…` : String(value);
@@ -14955,10 +15829,10 @@ function recordRun(result, flow, mode) {
 function mountApp({ actions, templates = [], formulaCatalog = [], createRun, validateFlow, mountRunner, savedData, art = {} }) {
   const root = document.getElementById('app');
   const data = workspace();
-  const actionMap = new Map(actions.map(action => [action.id, action]));
+  const actionMap = new Map([...actions, switchBuilder].map(action => [action.id, action]));
   const savedDataProvider = typeof savedData?.catalog === 'function' ? savedData : null;
   const savedDataFields = createSavedDataFields(savedDataProvider, { node, btn, field, textControl });
-  const shelfActions = actions.filter(action => !branchMarkers.has(action.id) && (savedDataProvider || action.id !== 'storage.lookup'));
+  const shelfActions = [...actions, switchBuilder].filter(action => !branchMarkers.has(action.id) && (savedDataProvider || action.id !== 'storage.lookup'));
   const actionGroups = new Map();
   for (const action of shelfActions.slice().sort((a, b) => a.label.localeCompare(b.label))) {
     if (!actionGroups.has(action.category)) actionGroups.set(action.category, []);
@@ -15450,6 +16324,7 @@ function mountApp({ actions, templates = [], formulaCatalog = [], createRun, val
       layout = 'branch';
       return insertStepCopies(createDecisionSteps(id), location, placement.groups);
     }
+    if (action.id === switchBuilder.id) return openSwitchBuilder(location, placement.groups);
     const earlier = draft.steps.slice(0, location);
     const prior = priorInputContext(stepsAvailableAt(earlier, location), key => actionMap.get(key));
     const step = {
@@ -15462,6 +16337,59 @@ function mountApp({ actions, templates = [], formulaCatalog = [], createRun, val
     if (action.id === 'match-bring-columns') step.params.matchResult = uniqueResultName('matchResult', 'matchResult');
     if (questionSteps.has(action.id)) step.params.variable = uniqueResultName('variable', step.params.variable || 'answer');
     insertStepCopies([step], location, placement.groups);
+  }
+
+  function openSwitchBuilder(location, groups) {
+    const prior = draft.steps.slice(0, location);
+    const sources = switchSources(branchValuesAt(prior, location));
+    showEditorDialog('Switch on a Value', 'switch-dialog', (content, close) => {
+      const cases = node('div', { class: 'switch-case-picker' });
+      const fallback = node('input', { type: 'checkbox', class: 'forge-checkbox', checked: true });
+      const issue = node('p', { class: 'notice danger', role: 'status', hidden: true });
+      const source = node('select', { onchange: () => {
+        chosen = sources.find(item => item.source === source.value);
+        populate();
+      } }, node('option', { value: '' }, 'Choose an earlier answer or result'),
+      sources.map(item => node('option', { value: item.source, selected: sources.length === 1 },
+        item.context ? `${item.label} (${item.context})` : item.label)));
+      let chosen = sources.length === 1 ? sources[0] : undefined;
+      let selected = [];
+      let entered = '';
+      function populate() {
+        issue.hidden = true;
+        entered = '';
+        selected = switchCaseOptions(chosen);
+        if (!chosen) {
+          cases.replaceChildren(node('p', { class: 'muted' }, sources.length ? 'Choose a value to see its case options.' : 'Add a question or a step that provides a result before the switch. You can also add the switch now and choose its value later.'));
+          return;
+        }
+        if (!selected.length) {
+          const placeholder = { number: '0\n10\n25', date: '2026-01-01\n2026-02-01' }[chosen.type] || 'Retail\nReferral';
+          cases.replaceChildren(field('Case values', node('textarea', { rows: 3, placeholder, oninput: event => { entered = event.target.value; } }), 'Enter one exact value per line.'));
+          return;
+        }
+        const choices = [...selected];
+        cases.replaceChildren(node('fieldset', { class: 'decision-checks' }, node('legend', {}, 'Add cases for'),
+          choices.map(value => node('label', { class: 'check-inline' }, node('input', { type: 'checkbox', class: 'forge-checkbox', checked: true,
+            onchange: event => { selected = event.target.checked ? choices.filter(item => item === value || selected.includes(item)) : selected.filter(item => item !== value); },
+          }), typeof value === 'boolean' ? value ? 'Yes' : 'No' : value))));
+      }
+      content.append(field('Switch on', source), cases,
+        node('label', { class: 'check-inline' }, fallback, 'Include a default case for other values'), issue,
+        node('div', { class: 'button-row' }, btn('Cancel', close, { tone: 'subtle' }), btn('Add switch', () => {
+          const values = switchCaseOptions(chosen).length ? selected : entered.split(/\r?\n/).map(value => value.trim()).filter(Boolean);
+          const normalized = values.map(value => normalizeSwitchCaseValue(chosen, value));
+          if (normalized.some(value => value === undefined) || new Set(normalized).size !== values.length) {
+            issue.textContent = 'Enter a different, valid value for each case.';
+            issue.hidden = false;
+            return;
+          }
+          close();
+          layout = 'branch';
+          insertStepCopies(createSwitchSteps(id, chosen, normalized, fallback.checked), location, groups);
+        }, { tone: 'primary' })));
+      populate();
+    });
   }
 
   function insertStepCopies(steps, location, groups) {
@@ -16040,11 +16968,16 @@ function mountApp({ actions, templates = [], formulaCatalog = [], createRun, val
     const branchEditor = renderBranchCondition({ steps: draft.steps, step, mutate });
     if (branchEditor) settings.append(branchEditor);
     if (['choose-option', 'confirm'].includes(step.action)) {
-      settings.append(btn('Use the answer to choose what happens next', () => {
+      settings.append(btn('Create a switch from the answers', () => {
         try {
           const question = { ...step, params: editorParams(action, step.params) };
+          const answer = branchStepValues(question)[0];
+          const values = switchCaseOptions(answer);
+          if (!values.length) return notify('Add answer choices to the question before creating its switch.', 'danger');
+          const cases = createSwitchSteps(id, answer, values);
+          for (const path of cases) if (step.section) path.section = step.section;
           layout = 'branch';
-          insertStepCopies(createDecisionSteps(id, question), index + 1, step.importGroups || []);
+          insertStepCopies(cases, index + 1, step.importGroups || []);
         } catch (error) { notify(error.message, 'danger'); }
       }, { tone: 'subtle', disabled: draft.steps[index + 1]?.action === 'if' }));
     }
@@ -16153,7 +17086,7 @@ function mountApp({ actions, templates = [], formulaCatalog = [], createRun, val
       action?.description ? node('p', {}, action.description) : null,
       !action && node('p', { class: 'notice danger' }, 'This action is unavailable in this version. Disable or remove it before running the flow.')),
       ...issues.map(issue => node('p', { class: `notice ${issue.tone}` }, issue.message)),
-      action?.fields?.length > 0 && presetControl(step, action), nameSetting, settings);
+      action?.fields?.length > 0 && branchEditor?.dataset.decisionType !== 'switch' && presetControl(step, action), nameSetting, settings);
   }
 
   function restoreConfigDetails(previous, current) {

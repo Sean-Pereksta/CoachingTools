@@ -1,6 +1,6 @@
 import { clone, flowGroupLineage, id, normalizeFlow } from './editor-storage.mjs';
 import { editorParams } from './editor-assists.mjs';
-import { indexControls, variableKey } from './flow.mjs';
+import { conditionOperators, indexControls, variableKey } from './flow.mjs';
 
 const clean = value => typeof value === 'string' ? value.trim() : '';
 const bookOutputs = new Set(['request-file', 'create-workbook', 'duplicate-workbook', 'rename-workbook', 'combine-workbooks']);
@@ -135,14 +135,30 @@ function resourceFor(resources, kind, name) {
 }
 
 const templateToken = /\{\{\s*([\w.-]+)\s*\}\}/g;
-const expressionToken = /\{\{\s*([\w.-]+)\s*\}\}|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|-?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?|([A-Za-z_][\w.-]*)/gi;
-const conditionWords = new Set(['AND', 'OR', 'NOT', 'CONTAINS', 'TRUE', 'FALSE', 'EMPTY', 'NULL']);
+const expressionToken = /\{\{\s*([\w.-]+)\s*\}\}|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|-?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?|([A-Za-z_][\w.-]*)|[()=<>!&|]+/gi;
+const conditionLiterals = new Set(['TRUE', 'FALSE', 'EMPTY', 'NULL']);
+const conditionWords = new Set(['AND', 'OR', 'NOT', 'CONTAINS']);
+const textComparisons = new Set(Object.values(conditionOperators).map(item => item.syntax).filter(syntax => /^[A-Z]+$/.test(syntax || '')));
 const legacyLookupFields = new Set(['sourceData', 'rightData', 'rightBook', 'outputBook']);
 
 function condition(value, reference) {
+  let afterOperand = false;
   return value.replace(expressionToken, (token, template, name) => {
-    if (template) return token.replace(template, () => reference('variable', template));
-    return name && !conditionWords.has(name.toUpperCase()) ? reference('variable', name) : token;
+    if (template) {
+      afterOperand = true;
+      return token.replace(template, () => reference('variable', template));
+    }
+    if (name) {
+      const word = name.toUpperCase();
+      if (conditionWords.has(word) || (afterOperand && textComparisons.has(word))) {
+        afterOperand = false;
+        return token;
+      }
+      afterOperand = true;
+      return conditionLiterals.has(word) ? token : reference('variable', name);
+    }
+    afterOperand = token.endsWith(')') || /^["'\d.-]/.test(token);
+    return token;
   });
 }
 
