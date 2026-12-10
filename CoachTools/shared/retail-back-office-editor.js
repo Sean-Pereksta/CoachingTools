@@ -6,6 +6,11 @@
   const fieldCatalog = new WeakMap();
   const PAGE_ROWS = 16;
   const PAGE_COLUMNS = 8;
+  const steps = [
+    { key: 'teams', label: 'Teams' },
+    { key: 'scoring', label: 'Scoring Rules' },
+    { key: 'assign', label: 'Assign to Teams' }
+  ];
   let listId = 0;
 
   function node(tag, properties, ...children) {
@@ -261,14 +266,25 @@
     dialog.showModal();
   }
 
-  function mount(container, { config, workbooks = [], stored = {}, onChange, onLoadStored } = {}) {
+  function mount(container, { config, workbooks = [], stored = {}, onChange, onLoadStored, onSave } = {}) {
     const core = root.RetailBackOfficeCore;
     const sources = root.RetailBackOfficeSources;
     const usableBooks = workbooks.filter(book => book.sheets.length);
     const storedSamples = { ...stored };
     const storedStatus = new Map();
-    const openCards = mounted.get(container) ?? new Set([config.teams[0]?.id, config.stats[0]?.id].filter(Boolean));
-    mounted.set(container, openCards);
+    let editorState = mounted.get(container);
+    if (!editorState || editorState.configId !== config.id) {
+      editorState = {
+        configId: config.id,
+        step: 0,
+        teamId: '',
+        matchingOpen: false,
+        openCards: new Set([config.teams[0]?.id, config.stats[0]?.id].filter(Boolean)),
+        advancedRules: new Set()
+      };
+      mounted.set(container, editorState);
+    }
+    const { openCards, advancedRules } = editorState;
     const sourceVariants = new WeakMap();
     const nameBindings = new Map();
     const focusTargets = new Map();
@@ -313,6 +329,19 @@
         { type: 'number', ...properties }), hint);
     }
 
+    function stepHeading(text) {
+      return focusKey(node('h3', { textContent: text, tabIndex: -1 }), 'rbo-editor-heading');
+    }
+
+    function disclosure(label, open, onToggle, ...content) {
+      const panel = node('details', { className: 'rbo-panel rbo-editor-options', open },
+        node('summary', { textContent: label }), node('div', { className: 'rbo-rule-body' }, ...content));
+      panel.addEventListener('toggle', () => {
+        if (panel.isConnected) onToggle(panel.open);
+      });
+      return panel;
+    }
+
     function detail(owner, key, fallback, source, buildBody, remove) {
       const card = node('details', { className: 'rbo-rule', open: openCards.has(key) });
       const body = node('div', { className: 'rbo-rule-body' });
@@ -339,11 +368,11 @@
     function fieldSpecs(owner) {
       const specs = [['name', 'Representative names']];
       if (owner) {
-        if (owner.calculation === 'value') specs.push(['value', 'Value']);
-        if (owner.calculation === 'ratio') specs.push(['numerator', 'Numerator'], ['denominator', 'Denominator']);
+        if (owner.calculation === 'value') specs.push(['value', 'Numbers to score']);
+        if (owner.calculation === 'ratio') specs.push(['numerator', 'Number to divide'], ['denominator', 'Number to divide by']);
         if (owner.calculation === 'contains') specs.push(['text', 'Text to check']);
         if (owner.dateMode !== 'none' || owner.aggregate === 'latest' &&
-          (owner.calculation === 'value' || owner.calculation === 'ratio')) specs.push(['date', 'Date']);
+          (owner.calculation === 'value' || owner.calculation === 'ratio')) specs.push(['date', 'Dates for each row']);
       }
       return specs;
     }
@@ -360,8 +389,8 @@
       const modeKey = id + '-' + key + '-mode';
       const stopKey = id + '-' + key + '-stop';
       const pickerKey = id + '-' + key + '-picker';
-      const modes = [['cell', 'Start at a cell'], ['header', 'Find a header']];
-      if (!isName) modes.push(['column', 'Column aligned to name rows']);
+      const modes = [['cell', 'Start at a cell'], ['header', 'Find a column heading']];
+      if (!isName) modes.push(['column', 'Use a column on the same rows as the names']);
       const modeControl = focusKey(choices(modes, mode, next => {
         const nextLocator = next === 'column' ? '' : {
           mode: next, cell: locator.cell ?? '', range: locator.range ?? '', header: locator.header ?? '',
@@ -395,7 +424,7 @@
         return fieldKey === 'name' ? 'representative names' : label.toLowerCase();
       }
 
-      const controls = [field('Find data by', modeControl)];
+      const controls = [field('How should we find this column?', modeControl)];
       if (columnOnly) {
         controls.push(field('Column letter', input(raw, value => patch(source.fields, key, value.toUpperCase()),
           { placeholder: 'B', maxLength: 4 }), 'Read this column on each representative’s row.'));
@@ -404,9 +433,9 @@
         if (header) {
           controls.push(pairedInput('Search within',
             input(locator.range, value => update('range', value), { placeholder: 'A1:Z30' }), picker('range')));
-          controls.push(field('Header text', input(locator.header, value => update('header', value),
+          controls.push(field('Column heading', input(locator.header, value => update('header', value),
             { placeholder: isName ? 'Representative' : label })));
-          controls.push(field('Header match', choices([['exact', 'Equals'], ['contains', 'Contains']],
+          controls.push(field('Match the heading', choices([['exact', 'Exactly'], ['contains', 'If it contains this text']],
             locator.headerMatch ?? 'exact', value => update('headerMatch', value))));
         } else {
           controls.push(pairedInput('First data cell',
@@ -440,10 +469,10 @@
 
       return [
         node('div', { className: 'rbo-grid' },
-          field('Workbook name contains', basename, 'Use a stable part of the file name.'),
-          field('Worksheet name match', choices([['exact', 'Equals'], ['contains', 'Contains']],
+          field('Workbook name contains', basename, 'Use a part of the file name that stays the same each period.'),
+          field('Match the worksheet name', choices([['exact', 'Exactly'], ['contains', 'If it contains this text']],
             source.sheetMode, value => patch(source, 'sheetMode', value))),
-          field('Worksheet name or phrase', sheetName)),
+          field('Worksheet name or part of it', sheetName)),
         ...(!usableBooks.length ? [muted('Upload a sample workbook above to browse worksheets and select cells.')] : []),
         ...fieldSpecs(stat).map(([key, label]) => workbookField(source, key, label, id))
       ];
@@ -478,7 +507,7 @@
       if (source.dataset && !selection.some(([key]) => key === source.dataset)) {
         selection.push([source.dataset, source.dataset + ' (saved source)']);
       }
-      const dataset = focusKey(choices([['', 'Choose a stored dataset'], ...selection], source.dataset,
+      const dataset = focusKey(choices([['', 'Choose a saved data source'], ...selection], source.dataset,
         value => patch(source, 'dataset', value, dataKey)), dataKey);
       const columns = node('div', { className: 'rbo-grid' }, ...storedFields(source, stat));
       const status = node('p', { className: 'rbo-muted', role: 'status',
@@ -516,9 +545,9 @@
       }), sheetKey);
 
       return [
-        node('div', { className: 'rbo-grid' }, field('Stored dataset', dataset),
-          field('Optional table name match', mode),
-          field('Optional table name or phrase', suggestedSheets)),
+        node('div', { className: 'rbo-grid' }, field('Saved data source', dataset),
+          field('Match the table name', mode),
+          field('Table name (optional)', suggestedSheets)),
         node('div', { className: 'rbo-actions' }, load, status), columns
       ];
     }
@@ -526,7 +555,7 @@
     function sourceControls(source, stat, id) {
       if (!stat) return workbookControls(source, stat, id);
       const kindKey = id + '-kind';
-      const kind = focusKey(choices([['workbook', 'Uploaded workbook'], ['stored', 'Stored CoachTools data']],
+      const kind = focusKey(choices([['workbook', 'Excel workbook'], ['stored', 'Data saved in CoachTools']],
         source.kind, value => {
           const variants = sourceVariants.get(source) ?? {};
           variants[source.kind] = { fields: source.fields, sheetName: source.sheetName, sheetMode: source.sheetMode };
@@ -536,7 +565,7 @@
           render(kindKey);
         }), kindKey);
       return [
-        node('div', { className: 'rbo-grid' }, field('Data source', kind)),
+        node('div', { className: 'rbo-grid' }, field('Where does the data come from?', kind)),
         ...(source.kind === 'stored' ? storedControls(source, stat, id) : workbookControls(source, stat, id))
       ];
     }
@@ -551,10 +580,8 @@
         notify();
         render(team.id + '-name');
       });
-      section.append(node('div', { className: 'rbo-editor-head' }, node('h3', { textContent: 'Team rosters' }), add));
-      if (!config.teams.length) {
-        section.append(muted('Add a team for each roster of representatives you want to rank together.'));
-      }
+      section.append(node('div', { className: 'rbo-editor-head' }, node('div', {}, stepHeading('Team rosters'),
+        muted('Add each team or lane and choose where its list of names starts.')), add));
       const cards = node('div', { className: 'rbo-rule-list' });
       for (const team of config.teams) {
         const remove = () => {
@@ -569,7 +596,7 @@
           ...sourceControls(team.source, null, team.id)
         ], remove));
       }
-      section.append(cards);
+      section.append(cards, matchingSection());
       focusKey(add, 'rbo-add-team');
       return section;
     }
@@ -588,33 +615,36 @@
       select.value = mode;
       const normalize = checkbox(config.normalizeNames !== false, value => patch(config, 'normalizeNames', value, 'rbo-normalize'));
       const controls = [
-        field('Authoritative names', focusKey(select, 'rbo-authority'),
-          'Preferred spelling and display names come from this source.'),
+        field('Preferred list of names', focusKey(select, 'rbo-authority'),
+          'Use this list for the spelling and name format shown in the report.'),
         node('label', { className: 'rbo-check' }, focusKey(normalize, 'rbo-normalize'),
-          node('span', { textContent: 'Normalize name order, punctuation, and capitalization' }))
+          node('span', { textContent: 'Match names across differences in order, punctuation, and capitalization' }))
       ];
       if (config.normalizeNames !== false) {
         controls.push(numberField('Maximum difference for suggested names (%)', config, 'maxDifference',
           { min: 0, max: 100, step: 1 }));
       }
-      return node('section', { className: 'rbo-editor-section' },
-        node('h3', { textContent: 'Name matching' }),
+      const matching = disclosure('Name matching options', editorState.matchingOpen,
+        open => { editorState.matchingOpen = open; },
         node('div', { className: 'rbo-grid' }, ...controls),
         config.authority && node('div', { className: 'rbo-rule-body' },
           ...sourceControls(config.authority, null, 'authority')));
+      matching.classList.add('rbo-matching');
+      return matching;
     }
 
 
     function statRules(stat) {
       const key = stat.id;
       const calculations = [
-        ['value', 'Read a numeric column'],
+        ['value', 'Use the numbers from one column'],
         ['ratio', 'Divide two columns row by row'],
-        ['contains', 'Count text matches'],
-        ['count', 'Count records']
+        ['contains', 'Count rows that contain certain words'],
+        ['count', 'Count every matching row']
       ];
       const aggregates = [
-        ['average', 'Average'], ['sum', 'Sum'], ['latest', 'Latest dated value'], ['min', 'Lowest value'], ['max', 'Highest value']
+        ['average', 'Take the average'], ['sum', 'Add the values'], ['latest', 'Use the most recent value'],
+        ['min', 'Use the lowest value'], ['max', 'Use the highest value']
       ];
       const dateModes = [['none', 'No date filter'], ['run', 'Choose dates when running'], ['fixed', 'Use saved dates']];
       const selector = (label, property, options) => {
@@ -622,16 +652,14 @@
         return field(label, focusKey(choices(options, stat[property],
           value => patch(stat, property, value, selectKey)), selectKey));
       };
-      const calculation = [
-        selector('How to calculate this stat', 'calculation', calculations),
-        selector('Date filter', 'dateMode', dateModes)
-      ];
+      const calculation = [selector('How do you get the value?', 'calculation', calculations)];
+      const options = [selector('Which dates should count?', 'dateMode', dateModes)];
       if (stat.calculation === 'value' || stat.calculation === 'ratio') {
-        calculation.push(selector('If a representative has multiple rows', 'aggregate', aggregates),
+        options.push(selector('If a representative has multiple rows', 'aggregate', aggregates),
           selector('Display values as', 'format', [['auto', 'Automatic'], ['number', 'Number'], ['percent', 'Percentage']]));
       }
       if (stat.dateMode === 'fixed') {
-        calculation.push(field('From date', input(stat.startDate, value => patch(stat, 'startDate', value), { type: 'date' })),
+        options.push(field('From date', input(stat.startDate, value => patch(stat, 'startDate', value), { type: 'date' })),
           field('Through date', input(stat.endDate, value => patch(stat, 'endDate', value), { type: 'date' })));
       }
       if (stat.calculation === 'contains') {
@@ -642,40 +670,49 @@
           'Put each word or phrase in quotes. A row counts once if any phrase matches.'));
       }
 
-      const missing = selector('If a representative has no value', 'missing',
-        [['ignore', 'Leave the score unchanged'], ['penalty', 'Increase the overall score']]);
-      const scoring = [selector('Scoring method', 'scoring',
-        [['rank', 'Rank within each team'], ['award', 'Award points at a threshold']])];
+      const scoring = [selector('How do you assign points?', 'scoring',
+        [['rank', 'Use each person’s rank on the team'], ['award', 'Use a bonus or penalty when a value is reached']])];
       if (stat.scoring === 'award') {
         const rateHint = stat.format === 'percent' || stat.calculation === 'ratio' ?
           'Use a decimal for a rate, such as 0.85 for 85%.' : undefined;
-        scoring.push(numberField('Trigger at or above this value', stat, 'awardThreshold', { step: 'any' }, rateHint),
-          selector('Points effect', 'awardEffect', [['bonus', 'Bonus — lower the overall score'],
-            ['penalty', 'Penalty — raise the overall score']]),
-          numberField('Threshold points', stat, 'awardPoints', { min: 0, step: 'any' }));
+        scoring.push(numberField('Apply points at or above this value', stat, 'awardThreshold', { step: 'any' }, rateHint),
+          selector('Bonus or penalty', 'awardEffect', [['bonus', 'Bonus (subtract points)'],
+            ['penalty', 'Penalty (add points)']]),
+          numberField('Number of points', stat, 'awardPoints', { min: 0, step: 'any' }));
       } else {
-        scoring.push(selector('Best value', 'direction', [['high', 'Highest'], ['low', 'Lowest']]),
+        scoring.push(selector('Which value should rank first?', 'direction', [['high', 'Highest'], ['low', 'Lowest']]),
           numberField('Points per rank', stat, 'rankMultiplier', { min: 0, step: 'any' }));
       }
-      scoring.push(missing);
+      options.push(selector('If a representative has no value', 'missing',
+        [['ignore', 'Leave the score unchanged'], ['penalty', 'Add penalty points']]));
       if (stat.missing === 'penalty') {
-        scoring.push(numberField('Points added for a missing value', stat, 'missingPoints', { min: 0, step: 'any' }));
+        options.push(numberField('Points added for a missing value', stat, 'missingPoints', { min: 0, step: 'any' }));
       }
 
+      const hasOptions = stat.dateMode !== 'none' || stat.missing === 'penalty' ||
+        (stat.calculation === 'value' || stat.calculation === 'ratio') &&
+        (stat.aggregate !== 'average' || stat.format !== 'auto');
+      const optionsLabel = 'Dates, display, and missing values' + (hasOptions ? ' (customized)' : '');
       return [
-        field('Stat name', focusKey(editName(stat), key + '-name')),
-        node('div', { className: 'rbo-grid' }, ...calculation),
-        ...sourceControls(stat.source, stat, key),
-        node('fieldset', { className: 'rbo-column-rule' }, node('legend', { textContent: 'Points' }),
+        node('div', { className: 'rbo-rule-part' }, node('h4', { textContent: 'What are you scoring?' }),
+          node('div', { className: 'rbo-grid' }, field('Rule name', focusKey(editName(stat), key + '-name')),
+            ...calculation)),
+        node('div', { className: 'rbo-rule-part' }, node('h4', { textContent: 'Find the source data' }),
+          ...sourceControls(stat.source, stat, key)),
+        node('div', { className: 'rbo-rule-part' }, node('h4', { textContent: 'Set the points' }),
           node('div', { className: 'rbo-grid' }, ...scoring),
-          muted(stat.scoring === 'award' ? 'Threshold points apply once per representative. The lowest overall score wins.' :
-            'Rank points are added to the total. With 1 point per rank, first place adds 1, second adds 2, and so on.'))
+          muted(stat.scoring === 'award' ? 'The bonus or penalty applies once per person. The lowest overall score wins.' :
+            'With 1 point per rank, first place adds 1 point and second place adds 2 points.')),
+        disclosure(optionsLabel, advancedRules.has(key), open => {
+          if (open) advancedRules.add(key);
+          else advancedRules.delete(key);
+        }, node('div', { className: 'rbo-grid' }, ...options))
       ];
     }
 
     function statSection() {
       const section = node('section', { className: 'rbo-editor-section' });
-      const add = focusKey(button('Add stat', () => {
+      const add = focusKey(button('Add scoring rule', () => {
         const stat = core.createStat(sourceDefaults());
         config.stats.push(stat);
         for (const team of config.teams) team.statIds.push(stat.id);
@@ -683,80 +720,112 @@
         notify();
         render(stat.id + '-name');
       }), 'rbo-add-stat');
-      section.append(node('div', { className: 'rbo-editor-head' }, node('h3', { textContent: 'Stats and points' }), add));
-      if (!config.stats.length) section.append(muted('Add stats from uploaded workbooks or data already saved in CoachTools.'));
+      section.append(node('div', { className: 'rbo-editor-head' }, node('div', {}, stepHeading('Scoring rules'),
+        muted('Choose one measure per rule, where to find it, and how it earns points.')), add));
       const cards = node('div', { className: 'rbo-rule-list' });
       for (const stat of config.stats) {
         const remove = () => {
           config.stats = config.stats.filter(item => item.id !== stat.id);
           for (const team of config.teams) team.statIds = team.statIds.filter(statId => statId !== stat.id);
           openCards.delete(stat.id);
+          advancedRules.delete(stat.id);
           notify();
           render('rbo-add-stat');
         };
-        cards.append(detail(stat, stat.id, 'Stat', stat.source, () => statRules(stat), remove));
+        cards.append(detail(stat, stat.id, 'Rule', stat.source, () => statRules(stat), remove));
       }
       section.append(cards);
       return section;
     }
 
-    function matrixSection() {
-      const section = node('section', { className: 'rbo-editor-section' },
-        node('h3', { textContent: 'Stats by team' }));
+    function assignmentSection() {
+      const section = node('section', { className: 'rbo-editor-section' }, stepHeading('Assign rules to teams'));
       if (!config.teams.length || !config.stats.length) {
-        section.append(muted('Add a team and a stat to choose which stats apply to each team.'));
+        section.append(muted('Add at least one team and one scoring rule to make assignments.'));
         return section;
       }
 
-      const teamControls = new Map();
-      function updateAll(team, control) {
-        const included = team.statIds.length;
-        control.checked = included === config.stats.length;
-        control.indeterminate = included > 0 && included < config.stats.length;
+      const selectedTeam = config.teams.find(team => team.id === editorState.teamId) ?? config.teams[0];
+      const teamName = ownerName(selectedTeam, 'team');
+      const teamPicker = focusKey(choices(config.teams.map((team, index) => [team.id, ownerName(team, 'Team ' + (index + 1))]),
+        selectedTeam.id, value => {
+          editorState.teamId = value;
+          render('rbo-assignment-team');
+        }), 'rbo-assignment-team');
+      const count = node('span', { className: 'rbo-muted' });
+      count.setAttribute('aria-live', 'polite');
+      const checks = [];
+      const ruleIds = config.stats.map(stat => stat.id);
+      const all = checkbox(false, value => {
+        selectedTeam.statIds = value ? [...ruleIds] : [];
+        for (const control of checks) control.checked = value;
+        syncSelection();
+        notify();
+      }, 'Apply all rules to ' + teamName);
+
+      function syncSelection() {
+        const included = checks.filter(control => control.checked).length;
+        all.checked = included === ruleIds.length;
+        all.indeterminate = included > 0 && !all.checked;
+        count.textContent = included + ' of ' + ruleIds.length + ' rules selected';
       }
 
-      const headings = node('tr', {}, node('th', { scope: 'col', textContent: 'Stat' }));
-      for (const team of config.teams) {
-        const checks = [];
-        const all = checkbox(false, value => {
-          team.statIds = value ? config.stats.map(stat => stat.id) : [];
-          for (const check of checks) check.checked = value;
+      const list = node('div', { className: 'rbo-assignment-list' });
+      for (const [index, stat] of config.stats.entries()) {
+        const name = ownerName(stat, 'Rule ' + (index + 1));
+        const control = checkbox(selectedTeam.statIds.includes(stat.id), value => {
+          selectedTeam.statIds = value ? [...selectedTeam.statIds, stat.id] : selectedTeam.statIds.filter(id => id !== stat.id);
+          syncSelection();
           notify();
-        }, 'Apply all stats for ' + ownerName(team, 'team'));
-        updateAll(team, all);
-        teamControls.set(team.id, { all, checks });
-        headings.append(node('th', { scope: 'col' },
-          nameView(team, node('span', {}), 'Team'),
-          node('label', { className: 'rbo-check rbo-bulk' }, all, node('span', { textContent: 'All' }))));
+        }, 'Apply ' + name + ' to ' + teamName);
+        checks.push(control);
+        list.append(node('label', { className: 'rbo-check rbo-assignment-option' }, control,
+          node('span', { textContent: name })));
       }
-
-      const rows = config.stats.map(stat => {
-        const heading = nameView(stat, node('th', { scope: 'row' }), 'Stat');
-        const cells = config.teams.map(team => {
-          const { all, checks } = teamControls.get(team.id);
-          const on = checkbox(team.statIds.includes(stat.id), value => {
-            team.statIds = value ? [...team.statIds, stat.id] : team.statIds.filter(id => id !== stat.id);
-            updateAll(team, all);
-            notify();
-          }, 'Apply ' + ownerName(stat, 'stat') + ' to ' + ownerName(team, 'team'));
-          checks.push(on);
-          return node('td', {}, on);
-        });
-        return node('tr', {}, heading, ...cells);
-      });
-      const table = node('table', {}, node('thead', {}, headings), node('tbody', {}, ...rows));
-      section.append(muted('Only checked stats count toward a team’s rankings.'),
-        node('div', { className: 'rbo-table-wrap', tabIndex: 0 }, table));
+      syncSelection();
+      section.append(muted('Pick a team, then check each rule that counts toward its rankings.'),
+        field('Team', teamPicker),
+        node('fieldset', { className: 'rbo-panel rbo-assignment-panel' },
+          node('legend', { textContent: 'Scoring rules for ' + teamName }),
+          node('div', { className: 'rbo-assignment-toolbar' },
+            node('label', { className: 'rbo-check' }, all, node('span', { textContent: 'Select all rules' })), count),
+          list));
       return section;
     }
 
     for (const owner of [...config.teams, ...config.stats]) owner.source = sourceDefaults(owner.source);
     if (config.authority) config.authority = sourceDefaults(config.authority);
 
+    function navigate(step) {
+      if (step === editorState.step) return;
+      editorState.step = step;
+      render('rbo-editor-heading');
+    }
+
     function render(key) {
       nameBindings.clear();
       focusTargets.clear();
-      container.replaceChildren(teamSection(), matchingSection(), statSection(), matrixSection());
+      const current = editorState.step;
+      const nav = node('nav', { className: 'rbo-editor-steps' });
+      nav.setAttribute('aria-label', 'Rule set steps');
+      for (const [index, step] of steps.entries()) {
+        const control = button(step.label, () => navigate(index), 'rbo-editor-step');
+        control.id = 'rbo-editor-' + step.key;
+        if (index === current) control.setAttribute('aria-current', 'step');
+        nav.append(control);
+      }
+
+      const actions = node('div', { className: 'rbo-editor-step-actions' });
+      if (current > 0) actions.append(button('Back to ' + steps[current - 1].label, () => navigate(current - 1)));
+      if (current + 1 < steps.length) {
+        actions.append(button('Continue to ' + steps[current + 1].label, () => navigate(current + 1), 'rbo-primary'));
+      } else if (onSave) {
+        const save = button('Save rule set', onSave, 'rbo-primary');
+        save.id = 'rbo-editor-save';
+        actions.append(save);
+      }
+      const sections = [teamSection, statSection, assignmentSection];
+      container.replaceChildren(nav, sections[current](), actions);
       if (key) focusTargets.get(key)?.focus();
     }
 

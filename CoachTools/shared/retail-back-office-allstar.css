@@ -21,7 +21,7 @@ body {
   font: 14px/1.5 "Segoe UI", system-ui, sans-serif;
 }
 
-h1, h2, h3, p { margin: 0; }
+h1, h2, h3, h4, p { margin: 0; }
 h1 { font-size: clamp(1.85rem, 5vw, 2.75rem); letter-spacing: -.045em; line-height: 1.12; }
 h2 { font-size: 1.25rem; letter-spacing: -.02em; }
 h3 { font-size: 1.05rem; }
@@ -75,8 +75,45 @@ summary { cursor: pointer; font-weight: 650; }
 .rbo-brand small, .rbo-local { color: var(--rbo-muted); font-size: .8rem; }
 
 .rbo-main { width: min(1180px, calc(100% - 2rem)); margin: 0 auto; padding: clamp(1.25rem, 3vw, 2.5rem) 0 3rem; }
-.rbo-intro { margin-bottom: 1.5rem; }
-.rbo-intro p { margin-top: .55rem; color: var(--rbo-muted); font-size: 1rem; }
+.rbo-intro {
+  margin-bottom: 1rem;
+  padding: clamp(1.4rem, 5vw, 3rem);
+  border: 1px solid #21465e;
+  border-radius: 16px;
+  background: linear-gradient(120deg, #142c43, #1c4d64);
+  color: #fff;
+}
+.rbo-intro p { max-width: 52ch; margin-top: .7rem; color: #dbe9f3; font-size: 1rem; }
+.rbo-intro .rbo-error { color: #ffded7; }
+.rbo-home-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .85rem;
+}
+button.rbo-choice {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-content: start;
+  align-items: start;
+  gap: .4rem 1rem;
+  padding: clamp(1.1rem, 3vw, 1.65rem);
+  text-align: left;
+  border-radius: 14px;
+  border-top: 4px solid #287395;
+}
+button.rbo-choice-run { border-top-color: #bd821e; }
+.rbo-choice::after { content: '→'; grid-column: 2; grid-row: 1; color: var(--rbo-accent); font-size: 1.3rem; }
+.rbo-choice-title { font-size: 1.35rem; }
+.rbo-choice-description { color: var(--rbo-muted); font-weight: 400; }
+.rbo-workspace-nav { display: flex; flex-wrap: wrap; gap: .4rem; margin-bottom: .85rem; }
+.rbo-workspace-nav button[aria-current='page'], .rbo-editor-step[aria-current='step'] {
+  color: #0e4b68;
+  background: #eaf4f9;
+  border-color: #7fa8bc;
+}
+.rbo-workspace-nav button:first-child { margin-right: .3rem; }
+.rbo-card h1 { font-size: clamp(1.45rem, 3vw, 2rem); }
+.rbo-card h1 + p { margin-top: .3rem; }
 
 .rbo-card {
   border: 1px solid var(--rbo-line);
@@ -97,6 +134,11 @@ summary { cursor: pointer; font-weight: 650; }
 .rbo-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .45rem; }
 .rbo-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 185px), 1fr)); gap: .7rem; }
 .rbo-library-grid, .rbo-date-grid { margin-top: .85rem; max-width: 680px; }
+.rbo-library-options { margin-top: .8rem; }
+.rbo-library-options summary { width: fit-content; color: var(--rbo-accent); }
+.rbo-library-options .rbo-actions { margin-top: .45rem; }
+.rbo-build-issues { margin: .35rem 0 0; padding-left: 1.25rem; color: var(--rbo-muted); }
+.rbo-destructive { color: var(--rbo-error-ink); }
 .rbo-field { display: grid; align-content: start; gap: .2rem; min-width: 0; font-weight: 600; }
 .rbo-field p, .rbo-field small { font-weight: 400; }
 .rbo-check { display: inline-flex; gap: .45rem; align-items: baseline; }
@@ -120,11 +162,35 @@ summary { cursor: pointer; font-weight: 650; }
 .rbo-file div { min-width: 0; overflow-wrap: anywhere; }
 .rbo-file small { display: block; }
 .rbo-file button { flex: none; min-height: 30px; padding: .25rem .55rem; }
+.rbo-workbook-needs { display: grid; gap: .45rem; padding: 0; margin: .85rem 0 0; list-style: none; }
+.rbo-workbook-needs li {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: .35rem .8rem;
+  padding: .55rem .65rem;
+  border: 1px solid var(--rbo-line);
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+.rbo-workbook-needs small { display: block; color: var(--rbo-muted); }
+.rbo-ready, .rbo-needed { flex: none; padding: .16rem .5rem; border-radius: 6px; font-size: .8rem; font-weight: 650; }
+.rbo-ready { color: #205c42; background: #e9f6ed; }
+.rbo-needed { color: #73500b; background: #fff3d6; }
 
-.rbo-setup > summary { font-size: 1.15rem; }
-.rbo-setup summary small { padding-left: .55rem; color: var(--rbo-muted); font-size: .82rem; font-weight: 400; }
-
-.rbo-editor-section { margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--rbo-line); }
+.rbo-editor-steps { display: flex; flex-wrap: wrap; gap: .4rem; padding-bottom: .9rem; border-bottom: 1px solid var(--rbo-line); }
+.rbo-editor-step { text-align: left; }
+.rbo-editor-section { margin-top: 1rem; }
+.rbo-editor-step-actions { display: flex; flex-wrap: wrap; gap: .45rem; margin-top: 1rem; }
+.rbo-rule-part { display: grid; gap: .6rem; min-width: 0; }
+.rbo-rule-part + .rbo-rule-part { border-top: 1px solid var(--rbo-line); margin-top: .35rem; padding-top: .85rem; }
+.rbo-rule-part h4 { color: var(--rbo-accent); font-size: .9rem; }
+.rbo-matching { margin-top: 1rem; }
+.rbo-assignment-panel { min-width: 0; margin: .85rem 0 0; }
+.rbo-editor-section > .rbo-field { max-width: 26rem; margin-top: .65rem; }
+.rbo-assignment-toolbar { display: flex; flex-wrap: wrap; align-items: baseline; gap: .5rem 1rem; margin-bottom: .4rem; }
+.rbo-assignment-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); gap: .45rem; }
+.rbo-assignment-option { padding: .5rem; background: var(--rbo-paper); border: 1px solid var(--rbo-line); border-radius: 7px; }
 .rbo-rule-list { display: grid; gap: .55rem; margin-top: .65rem; }
 .rbo-rule, .rbo-panel { border: 1px solid var(--rbo-line); border-radius: 9px; padding: .65rem .75rem; background: var(--rbo-soft); }
 .rbo-rule-summary { overflow-wrap: anywhere; }
@@ -189,7 +255,8 @@ summary { cursor: pointer; font-weight: 650; }
 #rbo-issues { margin: .5rem 0 0; padding-left: 1.2rem; }
 
 @media (max-width: 640px) {
-  .rbo-library-actions { width: 100%; }
+  .rbo-home-actions { grid-template-columns: 1fr; }
+  .rbo-workbook-needs li { flex-wrap: wrap; }
   .rbo-top { align-items: flex-start; }
   .rbo-local { text-align: right; }
   .rbo-pagination { justify-content: space-between; }
