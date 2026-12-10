@@ -24,6 +24,8 @@ Existing explicit Coaching Gaps goals take precedence over conflicting standard 
 
 ## Reading the numbers
 
+Overview displays eight completed weeks for every applicable KPI together, grouped by lane. Retail also displays Insurance and Commercial when measured in that window. Choose a chart week or **Team impact** to open its roster sorted by signed impact. Select a signed value for the comparison with and without that employee. **Team health** opens weekly drivers for the selected primary metric.
+
 - Weeks run Sunday through Saturday in local calendar time. A completed red week enters the 60-day window by its Saturday. Relevant documentation during that week or the following week earns credit. A documented response can count immediately. An unmatched week remains open until its deadline. An elapsed window without verified source coverage is unverified. If the export lacks coverage dates, confirm its actual covered interval under Opportunities. Recheck after a source change.
 - Response ranks require five evaluable opportunities, no unverified opportunities and at least two qualifying coaches in the lane. Small samples are flagged below ten opportunities or three QA evaluations. These are reporting choices. Historical rankings retain their own scope and rules.
 - Team impact equals the pooled rate with the person minus the pooled rate without them. Missing comparison volume gives no impact. Weekly movement separates rate and volume-share effects. Transfers use dated weekly ownership where available. Ambiguous identities can limit attribution. Team-scoped session comparisons can have fewer measured weeks after a transfer.

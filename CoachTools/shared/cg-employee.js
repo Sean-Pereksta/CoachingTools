@@ -185,6 +185,26 @@
     }
   }
 
+  // A detached about:blank document can skip background-image requests.
+  // Paint just the public illustration from the original window. Drawing it
+  // directly also works for file:// installs without reading canvas pixels.
+  function paintPresentationHero(doc) {
+    const hero=doc.querySelector('.cge-hero');
+    const image=new Image();
+    image.onload=()=>{
+      if (!hero?.isConnected) return;
+      const art=doc.createElement('canvas');
+      art.setAttribute('aria-hidden','true');
+      art.width=image.naturalWidth;
+      art.height=image.naturalHeight;
+      const ctx=art.getContext('2d');
+      if (!ctx) return;
+      ctx.drawImage(image,0,0);
+      hero.prepend(art);
+    };
+    image.src=new URL('../assets/coaching/hero.webp',cssURL).href;
+  }
+
   function separateView(html, print, notify) {
     const win=window.open('', '_blank');
     if (!win) {
@@ -202,6 +222,7 @@
     doc.body.className='cge-present';
     doc.body.innerHTML=`<div class="cge-actions"><button type="button">← Back to Coaching Gaps</button>
       <button type="button">Print or save PDF</button></div><main>${html}</main>`;
+    paintPresentationHero(doc);
     const [back,save]=doc.querySelectorAll('button');
     back.onclick=()=>win.close();
     save.onclick=()=>win.print();

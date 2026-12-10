@@ -17,7 +17,7 @@
   const statuses = {open:'Still open',missed:'Missed',missing:'Unverified',met:'In time'};
   const ratio = (a,b) => b ? pct(a/b) : '—';
   const unit = (l,m) => m==='callQuality' ? 'QA score sum / evaluations'
-    : m==='consumerRate' ? 'Appointments / consumer opportunities'
+    : m.endsWith('Rate') && m!=='wiperRate' ? 'Appointments / '+m.replace('Rate','')+' opportunities'
     : l==='retail' ? 'Wiper count / jobs' : 'Accepted / asked';
   const card = content => '<section class="d-card">'+content+'</section>';
   const grid = content => '<div class="d-grid">'+content+'</div>';
@@ -46,7 +46,11 @@
       return;
     }
     if(!active.includes(s.lane)) s.lane=active[0];
-    if(!D.metrics(s.lane).includes(s.metric)) s.metric=D.metrics(s.lane)[0];
+    const extra=['insuranceRate','commercialRate'];
+    const available=l=>tab==='roster'&&l==='retail'
+      ? [...D.metrics(l),...extra.filter(m=>m===s.metric||D.period(l,s.team,m,'','').d)]
+      : D.metrics(l);
+    if(!available(s.lane).includes(s.metric)) s.metric=D.metrics(s.lane)[0];
     if(!s.asOf || s.asOf>today) s.asOf=today;
     const {lane:L,team:T,metric:M,asOf:A}=s;
     const scope={team:T,lane:L,metric:M,asOf:A};
@@ -70,15 +74,15 @@
       ()=>CG.effect({...scope,...override,rep:e.rep,start:e.week,end:endOf(e.week),week:e.week,eventId:e.id,window:'all',filter:'focus'}),'d-link');
     const eventText=e=>eventLink(e)+'<small>'+esc(String(e.desc||'').slice(0,120))+'</small>';
     const filterBar=()=>{
-      const pair=active.flatMap(l=>D.metrics(l).map(m=>[l+'/'+m,laneLabel(l)+' · '+D.label(l,m)]));
-      const start=D.earliest(L,T);
+      const pair=active.flatMap(l=>available(l).map(m=>[l+'/'+m,laneLabel(l)+' · '+D.label(l,m)]));
+      const start=tab==='overview'?active.map(l=>D.earliest(l,T)).filter(Boolean).sort()[0]:D.earliest(L,T);
       const weeks=start ? D.weeks(start,last).filter(w=>w<=last).reverse() : [];
       if(!weeks.includes(week)) weeks.unshift(week);
       return card('<div class="d-tools">'+
         select('team','Coach or team',[['','All teams'],...teams.map(t=>[t,t])],T)+
-        select('pair','Lane and KPI',pair,L+'/'+M)+input('asOf','Reporting as of',A,'date','max="'+today+'"')+
+        (tab==='overview'?'':select('pair','Lane and KPI',pair,L+'/'+M))+input('asOf','Reporting as of',A,'date','max="'+today+'"')+
         (['overview','health'].includes(tab) ? select('week','Completed week',weeks.map(w=>[w,w+' → '+endOf(w)]),week) : '')+
-        '</div><small>'+esc(unit(L,M))+' · Goal '+pct(goal)+' · Weeks run Sunday through Saturday. Latest team data '+esc(D.latest(L,T)||'unavailable')+'.</small>');
+        '</div>'+(tab==='overview'?'':'<small>'+esc(unit(L,M))+' · Goal '+pct(goal)+' · Weeks run Sunday through Saturday. Latest team data '+esc(D.latest(L,T)||'unavailable')+'.</small>'));
     };
 
     // A single table renderer gives every column an accessible sort action,
@@ -180,12 +184,74 @@
           note=(getKpiDef()?.label||'KPI')+' · '+D.day(sd)+' through '+D.day(ed)+' · Coach Rankings filters';
         } finally { teamIndex=savedIndex; }
       }
-      return '<header class="d-banner"><div>'+tag(laneLabel(L)+' · As of '+A)+
+      return '<header class="d-banner"><div>'+tag(active.map(laneLabel).join(' + ')+' · As of '+A)+
         '<h2>'+esc(T||'All teams')+'</h2></div><div>'+
         button(tag('Historical streak score')+'<strong>'+esc(score)+'</strong><small>'+esc(note)+'</small>',()=>CG.go('rankings'),'d-score')+'</div></header>';
     }
+    function impactRoster(l,m,w){
+      go('roster',{lane:l,metric:m},{span:'custom',start:w,finish:endOf(w),
+        tables:{roster:{key:4,dir:-1,page:0}}});
+    }
+    function metricCard(l,m){
+      const points=Array.from({length:8},(_,i)=>{
+        const w=add(week,7*(i-7));
+        return {w,...D.period(l,T,m,w,endOf(w))};
+      });
+      const now=points[7],old=points[6],target=D.goal(l,m);
+      const measured=points.filter(v=>finite(v.rate));
+      if(extra.includes(m)&&!measured.length)return '';
+      const title=D.label(l,m),quality=m==='callQuality';
+      const volume=v=>!v.d?'No measurement':quality?num(v.d)+' evaluations':count(v);
+      const diff=finite(now.rate)&&finite(old.rate)?now.rate-old.rate:null;
+      const gap=finite(now.rate)&&finite(target)?now.rate-target:null;
+      const needed=gap===null?null:Math.ceil(target*now.d-1e-9)-now.n;
+      const goalText=gap===null?'No comparison':quality?pp(gap)+' vs goal':
+        needed===0?'Goal met':num(Math.abs(needed))+(m==='wiperRate'?' wiper sales':' appointments')+(needed>0?' short':' above target');
+      const values=[target,...measured.map(v=>v.rate)].filter(finite);
+      const lo=Math.max(0,Math.floor((Math.min(...values)-.025)*20)/20);
+      const hi=Math.max(lo+.1,Math.ceil((Math.max(...values)+.025)*20)/20);
+      const x=i=>20+40*i, y=r=>109-94*(r-lo)/(hi-lo);
+      const id='trend-'+l+'-'+m;
+      // Break the line across unmeasured weeks. Each interval has its own
+      // fill so an isolated point cannot imply continuity with another week.
+      const graph=points.map((v,i)=>{
+        if(!finite(v.rate))return '';
+        const b=points[i-1],X=x(i),Y=y(v.rate);
+        return (finite(b?.rate)?
+          `<path fill="url(#${id})" d="M${X-40},109 V${y(b.rate)} L${X},${Y} V109 Z"/>
+           <path fill="none" stroke="currentColor" stroke-width="3" d="M${X-40},${y(b.rate)} L${X},${Y}"/>`:'')+
+          `<circle cx="${X}" cy="${Y}" r="${i===7?6:4}" stroke="white" stroke-width="2" fill="currentColor"/>`;
+      }).join('');
+      const keys=points.map((v,i)=>{
+        const label=v.w+' through '+endOf(v.w)+' · '+pct(v.rate)+' · '+volume(v);
+        return button('<span>'+date(v.w)+'</span><strong>'+pct(v.rate)+'</strong>',
+          ()=>impactRoster(l,m,v.w),'','data-focus="'+id+i+'" aria-label="'+esc(label+' · Open team impact')+'" title="'+esc(label)+'"');
+      }).join('');
+      return `<section class="d-card d-metric" data-metric="${m}" data-lane="${l}">
+        <h3>${esc(title)}</h3>
+        <div class="d-row d-split"><strong class="d-big">${pct(now.rate)}</strong>
+          <span class="d-change">${diff===null?'No weekly comparison':pp(diff)+' this week'}</span></div>
+        <small>${volume(now)} · Prior week ${pct(old.rate)} (${volume(old)})</small>
+        <div class="d-mini">
+          <svg viewBox="0 0 320 112" preserveAspectRatio="none" aria-hidden="true">
+            <defs><linearGradient id="${id}" x2="0" y2="1"><stop stop-color="currentColor" stop-opacity=".28"/><stop offset="1" stop-color="currentColor" stop-opacity=".02"/></linearGradient></defs>
+            <path stroke="#dce8e8" d="M0 15H320 M0 62H320 M0 109H320"/>
+            ${finite(target)?'<path stroke="#935409" stroke-width="1.6" stroke-dasharray="5 4" d="M0 '+y(target)+'H320"/>':''}
+            ${graph}
+          </svg>
+          <div class="d-week-links">${keys}</div>
+        </div>
+        <div class="d-row d-split"><span class="d-target">Goal ${pct(target)}</span><span>${goalText}</span></div>
+        <div class="d-kpi-actions">
+          ${button('Team impact →',()=>impactRoster(l,m,week),'','data-focus="'+id+'impact"')}
+          ${extra.includes(m)?'':button('Team health →',()=>go('health',{lane:l,metric:m},{week}),'d-link','data-focus="'+id+'health"')}
+        </div>
+      </section>`;
+    }
     function overview(){
-      return weeklySummary()+
+      return active.map(l=>'<h2>'+laneLabel(l)+' performance</h2>'+
+        '<small>Eight weeks ending '+end+'. Select any week to see each representative’s impact. Dashed lines show goals.</small>'+
+        '<div class="d-grid d-kpis">'+[...D.metrics(l),...(l==='retail'?extra:[])].map(m=>metricCard(l,m)).join('')+'</div>').join('')+
         '<div class="d-row d-split"><h2>Where did we follow up?</h2>'+
         button('Compare response rankings',()=>go('opportunities',{},{ranks:true}))+'</div>'+
         '<p>'+first+' through '+A+' · Each card tracks below-goal rep-weeks. Open a card to see who still needs coaching and verify report coverage.</p>'+
@@ -235,9 +301,9 @@
           ['Result',x=>x.current.rate,x=>pct(x.current.rate)],
           ['Volume',x=>x.current.d,x=>count(x.current)],
           ['Change',x=>x.change,x=>pp(x.change)+'<small>Prior '+pct(x.prior.rate)+'</small>'],
-          ['Impact on team rate',x=>x.current.impact,x=>pp(x.current.impact)],
-          ['Latest relevant coaching',x=>x.event?.date,x=>x.event?eventLink(x.event):'—'],
-          ['Follow-up',x=>x.red?.status,x=>x.red?button(status(x.red)+'<small>'+esc(x.red.week)+'</small>',()=>details(x.rep,x.red.week),'d-link'):'—'],
+          ['Impact on team rate',x=>x.current.impact,x=>button(pp(x.current.impact),()=>details(x.rep,latest,start,finish),'d-link','aria-label="'+esc('Explain '+x.rep+' impact on team rate')+'"')],
+          [extra.includes(M)?'Latest coaching (all topics)':'Latest relevant coaching',x=>x.event?.date,x=>x.event?eventLink(x.event):'-'],
+          ['Follow-up',x=>x.red?.status,x=>extra.includes(M)?'No preset':x.red?button(status(x.red)+'<small>'+esc(x.red.week)+'</small>',()=>details(x.rep,x.red.week),'d-link'):'-'],
           ['Weekly calendar',x=>period(latest>start?latest:start,finish,x.rep).rate,calendar]
         ]));
     }

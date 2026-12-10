@@ -11,14 +11,14 @@ async function seed() {
   await CoachToolsData.ready();
   CoachToolsStorage.setScope({mode:'all',label:'All people'});
   const headers = ['Date','Sheet','Name','Consumer Appointments','Consumer Opportunities','Wiper Count','Wiper Jobs','Wipers Accepted','Wipers Asked'];
-  const retail = [headers], referral = [headers];
+  const retail = [[...headers,'Insurance Appointments','Insurance Opportunities','Commercial Appointments','Commercial Opportunities']], referral = [headers];
   const qa = [['Agent Name','Team','Interaction Start Time','Score','Agent Has Read']];
   const date = i => new Date(Date.UTC(2026,9,4+i)).toLocaleDateString('en-US',{timeZone:'UTC'});
   for (let i=0; i<9; i++) {
     const day = date(7*i);
     retail.push([day,'Jordan Lee','Avery Reed',[9,10,8,5,11,12,13,10,14][i],20,4,20,9,10],
       [day,'Jordan Lee','Blair Ellis',18+i%3,30,8,30,1,10],
-      [day,'Casey Hall','Sam Rivera',9+i%4,30,6,30,1,10]);
+      [day,'Casey Hall','Sam Rivera',9+i%4,30,6,30,1,10,19,20,8,10]);
     referral.push([day,'Taylor Park','Morgan Wells',0,0,8,10,3,20],
       [day,'Taylor Park','Drew Lane',0,0,9,10,7,20]);
     for(const [rep,team] of [['Avery Reed','Jordan Lee'],['Blair Ellis','Jordan Lee'],['Morgan Wells','Taylor Park']]) {
@@ -96,7 +96,40 @@ async function run(){
     await go('home');
     await go('overview');
     assert.equal(await content.locator('[data-field=team]').inputValue(),'Jordan Lee');
+    const cards=content.locator('.d-metric');
+    const keys=()=>cards.evaluateAll(nodes=>nodes.map(n=>n.dataset.lane+'/'+n.dataset.metric));
+    const retail=['retail/consumerRate','retail/wiperRate','retail/callQuality'];
+    const referralKeys=['referral/wiperRate','referral/callQuality'];
+    assert.deepEqual(await keys(),retail);
+    assert.deepEqual(await cards.locator('.d-big').allTextContents(),['68.0%','24.0%','90.0%']);
+    assert.equal(await cards.locator('.d-week-links button').count(),24);
     await snap('dashboard');
+    await cards.first().locator('.d-week-links button').nth(1).press('Enter');
+    assert.equal(await content.locator('[data-field=start]').inputValue(),'2026-10-18');
+    assert.equal(await content.locator('[data-field=finish]').inputValue(),'2026-10-24');
+    assert.match(await content.locator('[aria-sort=descending]').innerText(),/Impact on team rate/);
+    const signed=content.getByRole('button',{name:'Explain Avery Reed impact on team rate'});
+    assert.match(await signed.innerText(),/-10\.67 pp/);
+    await signed.click();
+    assert.match(await content.innerText(),/Team without rep/);
+    await page.click('#cgBack');
+    await page.click('#cgBack');
+    await cards.nth(1).getByText('Team health →').click();
+    assert.equal(await content.locator('[data-field=pair]').inputValue(),'retail/wiperRate');
+    await page.click('#cgBack');
+    const teamPicker=content.locator('[data-field=team]');
+    await teamPicker.selectOption('Taylor Park');
+    assert.deepEqual(await keys(),referralKeys);
+    await teamPicker.selectOption('');
+    assert.deepEqual(await keys(),[...retail,'retail/insuranceRate','retail/commercialRate',...referralKeys]);
+    await content.locator('[data-metric=insuranceRate]').getByText('Team impact →').click();
+    assert.equal(await content.locator('[data-field=pair]').inputValue(),'retail/insuranceRate');
+    assert.match(await content.locator('tbody').innerText(),/95\.0%/);
+    await page.click('#cgBack');
+    await page.setViewportSize({width:390,height:844});
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    await page.setViewportSize({width:1440,height:980});
+    await teamPicker.selectOption('Jordan Lee');
     await content.getByRole('button',{name:/Cash Appointment Rate/}).click();
     const row=content.locator('tbody tr').filter({hasText:'2026-10-18'});
     assert.match(await row.innerText(),/In time/);
