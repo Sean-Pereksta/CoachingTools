@@ -54,3 +54,33 @@ test('no measurements never become a zero rate or change',()=>{
   assert.match(html,/No measured results/);
   assert.doesNotMatch(html,/NaN|Infinity|>0\.0%|0\.0 pp/);
 });
+test('search labels use the most recent dated team and keep simultaneous assignments visible',()=>{
+  const rows=[
+    {Name:'Alex',Sheet:'Past',_d:'2026-10-04'},
+    {Name:'Alex',Sheet:'Current',_d:'2026-11-01'},
+    {Name:'Alex',Sheet:'Shared',_d:'2026-11-01'},
+    {Name:'Alex',Sheet:'Later',_d:'2026-11-08'}
+  ];
+  const labels=(team,end)=>host.CGEmployee.employeeLabels({sources:()=>({retail:rows}),day:s=>s},'retail',team,['Alex'],end)[0].label;
+  assert.equal(labels('','2026-10-31'),'Alex - Past');
+  assert.equal(labels('','2026-11-07'),'Alex - Current / Shared');
+  assert.equal(labels('Current','2026-11-15'),'Alex - Current');
+});
+test('QA weeks prioritize an unread monitor, preserve unknown states and never print raw evidence',()=>{
+  const D=fake();
+  D.evidence=(l,t,r,w)=>({qa:(w==='2026-11-08'?['yes','no','unknown']:['yes']).map(readFlag=>({readFlag,note:'Private'}))});
+  const html=report(D,selected);
+  assert.match(html,/data-review="unread"/);
+  assert.match(html,/data-review="reviewed"/);
+  assert.match(html,/1 reviewed, 1 unreviewed, 1 unknown/);
+  assert.doesNotMatch(html,/Private/);
+  D.evidence=()=>({qa:[{readFlag:'unknown'}]});
+  assert.match(report(D,selected),/data-review="unknown"/);
+});
+test('summary includes only chosen sections and metrics and labels month grouping',()=>{
+  const html=host.CGEmployee.summary(fake(),{...selected,context:true,selected:['wiperRate'],sections:['months']});
+  assert.match(html,/Month by month/);
+  assert.match(html,/November 2026/);
+  assert.match(html,/Sunday start/);
+  assert.doesNotMatch(html,/Cash Appointment Rate|Call Quality|Looking ahead|Private|Other employee/);
+});

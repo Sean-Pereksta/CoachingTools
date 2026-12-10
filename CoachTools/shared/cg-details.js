@@ -361,7 +361,7 @@
         ${!valid?'<p role="alert">Choose an end date on or after the start date.</p>':detail?`
           <h3>${h(D.label(p.lane,p.metric))} · ${range(p.start,p.end)}</h3>
           ${impact(p,period(p))}
-          <p class="cd-hint">A positive impact means the representative raised the weighted team rate. The comparison uses the same team, period and KPI on both sides. Weekly Changes separately measures who drove movement between weeks.</p>
+          <p class="cd-hint">A positive impact means the representative raised the weighted team rate. The comparison uses the same team, period and KPI on both sides. Expand a week in Team Health to see who drove the change from the previous week.</p>
           <div class="cd-actions">
             <button type="button" data-employee>Employee View →</button>
             <button type="button" data-opportunities>60-day opportunities →</button>
@@ -418,6 +418,12 @@
     };
   }
 
-  window.CGDetails={render,timeline,fromTimeline};
+  function rosterSession(host,p){
+    p.window ||= 'all';
+    p.filter ||= 'focus';
+    if(p.eventId && !CGData.events(p.lane,p.team,p.metric,'1900-01-01',p.asOf,p.rep).some(e=>e.id===p.eventId)) p.filter='all';
+    sessions(host,p,true);
+  }
+  window.CGDetails={render,timeline,fromTimeline,rosterSession};
 })();
 

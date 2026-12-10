@@ -87,6 +87,11 @@ async function noHorizontalOverflow(frame){return frame.evaluate(() => ({scroll:
     assert.ok(await help.locator('.impactHelpArt').evaluate(async image=>{await image.decode();return image.naturalWidth>0;}));
     await page.keyboard.press('Escape');
     assert.equal(await help.isVisible(),false);
+    assert.match(await frame.locator('#contextHint').innerText(),/10\/04-10\/10.*11\/08-11\/14/);
+    assert.equal(await frame.locator('#weeklyDashboard').evaluate(el=>el.tagName),'DETAILS');
+    assert.equal(await frame.locator('#weeklyDate').isVisible(),false);
+    await frame.click('#weeklyExpand');
+    assert.equal(await frame.locator('dialog[open]').count(),0);
     assert.match(await frame.locator('#weeklyDate option').first().innerText(),/Nov 8.*Nov 14.*↑.*1\.7 pp/);
     assert.match(await frame.locator('#weeklyGoalGap').innerText(),/52 appointments short/);
     assert.match(await frame.locator('#weeklyPriorGap').innerText(),/10 appointments above/);
@@ -94,7 +99,6 @@ async function noHorizontalOverflow(frame){return frame.evaluate(() => ({scroll:
     await frame.selectOption('#weeklyDate',weekOptions[1]);
     assert.match(await frame.locator('#weeklyCompareDate').innerText(),/Oct 25.*Oct 31/);
     await frame.selectOption('#weeklyDate',weekOptions[0]);
-    await frame.click('#weeklyExpand');
     assert.match(await frame.locator('#weeklyDashboardBody').innerText(),/Biggest upward drivers[\s\S]*Growing Gia[\s\S]*Overperformed/);
     const weeklyRows = frame.locator('#weeklyDashboardBody tbody');
     assert.equal(await weeklyRows.locator('tr').filter({hasText:'Growing Gia'}).locator('.weeklyBadge.up').filter({hasText:'Overperformed'}).count(),1);
@@ -112,7 +116,8 @@ async function noHorizontalOverflow(frame){return frame.evaluate(() => ({scroll:
     assert.match(await frame.locator('#weeklyDashboardBody').innerText(),/Select a Coaching Type/);
     await frame.click('#weeklyTypesAll');
     assert.match(await frame.locator('#weeklyDashboardBody').innerText(),/\+17\.5 pp/);
-    await page.keyboard.press('Escape');
+    await frame.click('#weeklyExpand');
+    assert.equal(await frame.locator('#weeklyDashboardBody').isVisible(),false);
     assert.equal(await frame.locator('#mainTabImpacts').getAttribute('aria-selected'),'true');
     assert.equal(await frame.inputValue('#impactLayout'),'table');
     let sam = frame.locator('#impactTable tbody tr').filter({hasText:'Stagnant Sam'});

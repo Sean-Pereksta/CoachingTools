@@ -1,0 +1,122 @@
+/* The historical filters stay wired to Timelines. Hide duplicate identity
+   and scope ribbons only while the rankings page is active. */
+body[data-cg-page=rankings] :is(#topBar .topIdentity,.scopeShell,#presetStrip .presetRepSearch,#presetStrip .presetSpacer){display:none!important}
+body[data-cg-page=rankings] :is(#topBar,#presetStrip,#mainWrap){
+  width:min(1440px,96%);margin:18px auto 0;position:relative;top:auto;box-sizing:border-box
+}
+body[data-cg-page=rankings] #topBar{
+  padding:14px 20px;border-radius:16px;background:#fff;border:1px solid #d6e1ea;box-shadow:0 4px 18px #2537460a;z-index:3
+}
+body[data-cg-page=rankings] #topBar .topControls{display:flex;flex-wrap:wrap;align-items:end;gap:14px;justify-content:flex-start;width:100%}
+body[data-cg-page=rankings] #topBar .topControl>span{color:#475a70}
+body[data-cg-page=rankings] #topBar .headerActions{margin-left:auto}
+body[data-cg-page=rankings] #topBar :is(.iconBtn,.btn,#panelChevron){color:#284254;background:#f1f5fa;border:1px solid #c4d2df}
+body[data-cg-page=rankings] #topBar .modeSegment{background:#edf3f8;border:1px solid #c4d2df}
+body[data-cg-page=rankings] #topBar .modeBtn{color:#27405b}
+body[data-cg-page=rankings] #topBar .modeBtn.active{background:#244862;color:white}
+body[data-cg-page=rankings] #presetStrip{
+  display:flex;align-items:center;gap:12px;flex-wrap:wrap;background:none;padding:0;border:none;box-shadow:none;overflow:visible;z-index:2
+}
+body[data-cg-page=rankings] #presetStrip .presetLabel{
+  color:#233c56;font:700 12px system-ui;letter-spacing:.07em
+}
+body[data-cg-page=rankings] #presetStrip .presetCoverage{order:5;color:#30485e}
+body[data-cg-page=rankings] #presetStrip .presetBtn{
+  flex:1 1 160px;min-width:0;position:relative;isolation:isolate;overflow:hidden;border-radius:14px;
+  display:flex;align-items:center;justify-content:flex-start;height:78px;padding:16px;
+  color:white;background:var(--art) right center/cover;border:2px solid transparent;
+  box-shadow:0 4px 12px #21375212;font:650 19px system-ui;text-shadow:0 1px 5px #142932
+}
+body[data-cg-page=rankings] #presetStrip .presetBtn::before{
+  content:"";display:block;width:auto;height:auto;position:absolute;inset:0;z-index:-1;
+  border-radius:0;background:linear-gradient(90deg,var(--shade),#16273e75 52%,transparent 90%)
+}
+body[data-cg-page=rankings] #presetStrip .presetBtn[data-preset=cash]{--art:url('../assets/coaching/cash.webp');--shade:#103868;order:1}
+body[data-cg-page=rankings] #presetStrip .presetBtn[data-preset=wipers]{--art:url('../assets/coaching/wipers.webp');--shade:#06564c;order:2}
+body[data-cg-page=rankings] #presetStrip .presetBtn[data-preset=callQuality]{--art:url('../assets/coaching/quality.webp');--shade:#472a69;order:3}
+body[data-cg-page=rankings] #presetStrip .presetBtn:is(.active,:focus-visible,:hover){outline:3px solid var(--shade);outline-offset:2px}
+body[data-cg-page=rankings] #presetStrip .presetBtn.active:after{content:'✓';margin-left:8px}
+body[data-cg-page=rankings] #mainWrap{padding:0 0 30px;display:block}
+body[data-cg-page=rankings] #teamReportCard{width:100%;max-width:none;box-sizing:border-box;border:none;background:none;box-shadow:none;padding:0}
+body[data-cg-page=rankings] #activeReportFilters{width:min(1440px,96%);margin:12px auto 0;background:transparent;border:none;padding:0}
+.cr{display:grid;gap:17px;min-width:0;color:#162f48;font:15px/1.48 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+.cr *{box-sizing:border-box}
+.cr [hidden]{display:none!important}
+.cr h2,.cr h3,.cr p{margin:0;letter-spacing:normal;text-transform:none}
+.cr h2{font:550 clamp(25px,3vw,36px)/1.2 Georgia,serif;margin:5px 0;color:#122e46}
+.cr h3{font-size:17px;margin:18px 0 8px}
+.cr p,.cr small{color:#526478;font-weight:450}
+.cr small{display:block;font-size:13px;line-height:1.45}
+.cr .cr-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px}
+.cr .cr-head label{display:grid;gap:4px;font:650 13px system-ui;color:#364b61;margin:0}
+.cr .cr-head :is(input,select){width:100%;height:auto;min-height:40px;padding:9px 13px;border:1px solid #aebfcd;border-radius:11px;background:white;color:#173c52;font-size:15px}
+.cr .cr-kicker{display:flex;align-items:center;gap:8px;color:#385d80;font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.11em}
+.cr-list{display:grid;gap:12px;min-width:0}
+.cr-coach,.cr-person{background:#fff;border:1px solid #d5e0ea;border-radius:16px;padding:18px;box-shadow:0 4px 16px #152f4508;min-width:0;overflow-wrap:anywhere}
+.cr .cr-band{display:grid;grid-template-columns:minmax(170px,1fr) minmax(220px,1.2fr) auto auto;gap:22px;align-items:center}
+.cr .cr-name{display:flex;gap:15px;align-items:center}
+.cr .cr-name strong{font:650 20px system-ui}
+.cr .cr-place{display:grid;place-items:center;min-width:50px;height:50px;border-radius:15px;background:#e2effd;color:#21548b;font:650 19px system-ui}
+.cr .cr-coach:first-child .cr-place{background:#fff1cf;color:#87520c}
+.cr .cr-coverage>div:first-child{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.cr-track{margin-top:9px;height:8px;background:#edf1f5;border-radius:10px;overflow:hidden}
+.cr-track i{display:block;height:100%;background:linear-gradient(90deg,#3862a1,#148f89);border-radius:inherit}
+.cr .cr-chip{display:inline-block;padding:5px 11px;border-radius:16px;font-size:13px;font-weight:750;background:#edf2f6;color:#374e63}
+.cr .cr-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(210px,100%),1fr));gap:12px;margin-top:14px}
+.cr .cr-stat{background:#f0f5f9;color:#213f57;border-radius:13px;padding:15px}
+.cr .cr-stat strong{display:block;font-size:19px;margin:4px 0;overflow-wrap:anywhere}
+.cr .cr-stat small:first-child{font-weight:700;color:inherit}
+.cr :is(.cr-stat,.cr-chip).cr-green{background:#dcf4e9;color:#08624a}
+.cr :is(.cr-stat,.cr-chip).cr-red{background:#ffebe8;color:#a82f28}
+.cr :is(.cr-stat,.cr-chip).cr-amber{background:#fff0ce;color:#80510b}
+.cr .cr-stat.cr-blue{background:#e0efff;color:#16578a}
+.cr .cr-stat.cr-purple{background:#ede8fc;color:#55378e}
+.cr button{cursor:pointer;border:1px solid #abbeca;background:#fff;color:#245174;font:650 14px/1.4 system-ui;padding:10px 15px;height:auto;border-radius:10px;box-shadow:none}
+.cr button.cr-primary{background:#173f5b;color:white;border-color:#173f5b}
+.cr button.cr-rep{border:none;padding:0;background:none;font-size:17px;text-align:left;text-decoration:underline;text-underline-offset:3px}
+.cr button:hover,.cr summary:hover{text-decoration:underline}
+.cr :focus-visible{outline:3px solid #bd741b;outline-offset:3px}
+.cr .cr-detail{border-top:1px solid #dce6ed;padding-top:5px;margin-top:20px}
+.cr .cr-scroll{overflow:auto;max-width:100%;padding:4px}
+.cr .cr-scroll table{width:100%;min-width:740px;table-layout:auto}
+.cr .cr-scroll td,.cr .cr-scroll th{padding:10px;font:14px/1.4 system-ui;text-align:left;border-bottom:1px solid #d9e5ed;white-space:normal}
+.cr .cr-scroll th{background:#eff5fa;font-weight:700;color:#38546e}
+#crSummary{scroll-margin-top:90px;min-width:0;display:grid;gap:12px}
+.cr .cr-person-line{display:grid;grid-template-columns:1.3fr 1.3fr 1fr .65fr 1.5fr;gap:15px;align-items:center}
+.cr .cr-person details{margin-top:12px}
+.cr details summary{cursor:pointer;color:#274e70;font:650 14px/1.5 system-ui}
+.cr details p{margin-top:10px}
+.cr .trendUp{color:#08795a}
+.cr .trendDn{color:#b7342c}
+@media(max-width:930px){
+  .cr .cr-band,.cr .cr-person-line{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+  .cr .cr-person-line>div:last-child{grid-column:1/-1}
+}
+@media(max-width:560px){
+  .cr .cr-band{grid-template-columns:minmax(0,1fr)}
+  body[data-cg-page=rankings] #presetStrip .presetBtn{height:58px;flex-basis:100%}
+  body[data-cg-page=rankings] #topBar .topControls .dateRangeControl{min-width:0;width:100%}
+  body[data-cg-page=rankings] #topBar .dateRangeBox{display:flex;flex-wrap:wrap}
+}
+.cr .cr-choices{display:flex;flex-wrap:wrap;gap:12px}
+.cr .cr-kicker,.cr button.cr-rep{color:var(--accent)}
+.cr h2{color:var(--deep-accent)}
+.cr .cr-place{background:var(--wash);color:var(--deep-accent)}
+.cr .cr-coach:first-child .cr-place{background:var(--wash);color:var(--deep-accent)}
+.cr-track i{background:linear-gradient(90deg,var(--deep-accent),var(--accent))}
+.cr button.cr-primary{background:var(--accent);border-color:var(--accent)}
+.cr button.cr-break{color:var(--deep-accent);border-color:var(--rim);background:var(--pale)}
+.cr-coach,.cr-person{border-color:color-mix(in srgb,var(--rim) 58%,white)}
+body[data-cg-page=rankings] #topBar .modeBtn.active{background:var(--accent)}
+body[data-cg-page=rankings][data-cg-metric=consumerRate] #presetStrip [data-preset=cash],
+body[data-cg-page=rankings][data-cg-metric=wiperRate] #presetStrip [data-preset=wipers],
+body[data-cg-page=rankings][data-cg-metric=callQuality] #presetStrip [data-preset=callQuality]{outline:3px solid var(--accent);outline-offset:2px}
+body[data-cg-page=rankings] #topPanel{height:0;padding:0;border:none;background:transparent}
+body[data-cg-page=rankings] #topPanel:not(.filtersOpen) .controlGrid{visibility:hidden}
+body[data-cg-page=rankings] #activeReportFilters .activeFilterChip{background:var(--pale);color:var(--deep-accent);border-color:var(--rim)}
+@media(max-width:560px){
+  body[data-cg-page=rankings] #presetStrip .presetBtn{flex:1 1 25%;font-size:14px;justify-content:center;text-align:center;padding:5px;height:64px;white-space:normal}
+  body[data-cg-page=rankings] #presetStrip .presetBtn:before{background:linear-gradient(0deg,var(--shade),#14283377)}
+  body[data-cg-page=rankings] #presetStrip .presetLabel{flex-basis:100%}
+  body[data-cg-page=rankings] #presetStrip .presetCoverage{order:0;margin-left:auto}
+}

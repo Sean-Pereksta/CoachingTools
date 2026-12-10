@@ -103,3 +103,93 @@
   .cge-scroll svg { min-width:0; }
 }
 
+
+/* Employee search, coaching comparisons and the private summary deck. */
+.cge .cge-find { position:relative; flex:1.32 1 235px; min-width:0 }
+.cge .cge-fields label { display:block; text-transform:none; letter-spacing:normal }
+.cge .cge-fields input,.cge .cge-fields select { height:44px; margin-top:5px }
+.cge .cge-find [hidden],.cge-report [hidden] { display:none!important }
+#cge-matches { position:absolute; z-index:6; top:100%; left:0; right:0; max-height:248px; overflow:auto; background:white; border:1px solid #9eb7be; border-radius:12px; padding:6px; box-shadow:0 14px 28px #1738502b }
+#cge-matches button { display:block; width:100%; height:auto; white-space:normal; padding:11px 12px; text-align:left; font:600 15px system-ui; color:#123c50; border:none; background:white; border-radius:7px; box-shadow:none }
+#cge-matches button:is(:hover,:focus) { background:#def3ed }
+.cge-kicker { font:750 .81rem/1.5 system-ui; color:#06665a; letter-spacing:.1em; text-transform:uppercase }
+.cge-builder { background:linear-gradient(115deg,#fff9e9,#eff8f6); border:1px solid #d6dfdc; border-radius:18px; padding:22px; margin-top:22px }
+.cge-builder h3 { margin:.2em 0; font:600 27px Georgia,serif; color:#183846 }
+.cge-builder fieldset { min-width:0; margin:16px 0; border:0; padding:0 }
+.cge-builder legend { font-weight:700; margin-bottom:7px }
+.cge-builder label { display:inline-flex; align-items:center; gap:8px; background:white; padding:9px 12px; margin:0 8px 8px 0; border:1px solid #b5c9ca; border-radius:11px; font:560 14px system-ui; text-transform:none; letter-spacing:normal; color:#264558; cursor:pointer }
+.cge-builder label:has(:checked) { color:#085a51; border-color:#3e9386; background:#e6f6f1 }
+.cge-builder input[type=checkbox] { width:17px; height:17px; min-width:0; margin:0; accent-color:#08665a }
+.cge-builder .cge-actions { margin:0 }
+.cge-report [data-employee-metric] { scroll-margin-top:84px }
+.cge-choices > span { margin-left:.65em; color:#49626d; font-size:.9em }
+.cge-choices .cge-actions { margin:10px 0 18px }
+.cge-choices .cge-actions button { color:#744608; background:#fff5da; border-color:#e8c17e; padding:9px 15px }
+.cge-choices .cge-actions button[aria-pressed=true] { color:white; background:#784508; border-color:#784508 }
+.cge-scroll a { cursor:pointer }
+.cge-panel .cge-review-key { display:flex; gap:12px; flex-wrap:wrap; align-items:center; font-size:.86em; color:#274456 }
+.cge-review-key span { padding:5px 10px; border-radius:8px; background:#eef2f4 }
+.cge-review-key span:first-of-type { color:#a31e39; background:#fff0f3 }
+.cge-review-key span:nth-of-type(2) { color:#07694f; background:#e4f7ee }
+.cge-comparison h3 { font-size:1.45em; margin:.25em 0 .8em }
+.cge-comparison dl { grid-template-columns:repeat(3,minmax(0,1fr)) }
+.cge-comparison dl div:first-child { color:#114b82; background:#e1f0ff }
+.cge-comparison dl div:nth-child(2) { color:#09654d; background:#ddf6eb }
+.cge-comparison dl small { font-size:.83em; font-weight:500 }
+.cge-deck .cge-hero { padding:18px 30px }
+.cge-deck .cge-hero h1 { font-size:34px; margin:4px 0 }
+.cge-deck nav { align-items:center; justify-content:center; margin:15px 0 }
+.cge-deck .cge-slide h2 { margin:6px 0 18px; font:600 clamp(26px,3vw,38px)/1.18 Georgia,serif }
+.cge-slide:focus { outline:none }
+.cge-bars { display:grid; gap:22px; margin:28px 0 }
+.cge-bars > div { display:grid; align-items:center; grid-template-columns:minmax(130px,1fr) 3fr 75px minmax(100px,1fr); gap:14px }
+.cge-bars span { background:#edf2f3; height:24px; border-radius:7px; overflow:hidden }
+.cge-bars i { display:block; height:100%; background:linear-gradient(100deg,#16567b,#1d86a6); border-radius:7px }
+.cge-bars > div:last-child i { background:linear-gradient(100deg,#046052,#24a27f) }
+.cge-bars b { font-size:1.24em }
+.cge-print-dates { display:none }
+@media (prefers-reduced-motion:no-preference) {
+  .cge-normal,.cge-comparison,.cge-slide:not([hidden]) { animation:cge-reveal .32s ease-out }
+  .cge-bars i,.cge-comparison svg rect { transform-origin:left; animation:cge-fill .42s ease-out }
+  @keyframes cge-reveal { from { opacity:.16; transform:translateY(7px) } }
+  @keyframes cge-fill { from { opacity:.28; transform:scaleX(.55) } }
+}
+@media(max-width:680px){
+  .cge-comparison dl { grid-template-columns:1fr }
+  .cge-bars > div { grid-template-columns:1fr auto }
+  .cge-bars span { grid-row:2; grid-column:1/-1 }
+}
+@media print {
+  .cge-report .cge-actions,.cge-choices { display:none!important }
+  .cge-print-dates { display:block }
+  .cge-report.cge-deck .cge-slide[hidden] { display:block!important }
+  .cge-deck .cge-slide + .cge-slide { break-before:page }
+  .cge-report :is(.cge-comparison,.cge-bars,.cge-review-key) { print-color-adjust:exact }
+}
+/* Keep the complete coaching visual in view during screen sharing. */
+@media screen {
+  .cge-present:has(.cge-deck) { padding:14px clamp(12px,2vw,28px) }
+  .cge-present:has(.cge-deck) > .cge-actions { margin-bottom:10px }
+  .cge-present:has(.cge-deck) button { padding:8px 14px }
+  .cge-deck .cge-hero { padding:13px 24px }
+  .cge-deck nav { margin:9px 0 }
+  .cge-deck .cge-slide { padding:18px 26px }
+  .cge-deck .cge-slide h2 { margin:3px 0 9px; font-size:clamp(23px,2.4vw,34px) }
+  .cge-deck .cge-slide p { margin:9px 0 }
+  .cge-deck .cge-comparison > :is(.cge-kicker,h3) { display:none }
+  .cge-deck .cge-comparison dl div { padding:10px 16px }
+  .cge-deck .cge-comparison dt:last-of-type { font-size:14px }
+}
+@media screen and (min-width:850px) and (max-height:850px){
+  .cge-deck .cge-hero { display:flex; align-items:center; gap:18px; padding:7px 20px }
+  .cge-deck .cge-hero h1 { font-size:26px }
+  .cge-deck nav { margin:7px 0 }
+  .cge-deck .cge-slide { padding:10px 20px }
+  .cge-deck .cge-slide h2 { font-size:25px; margin-bottom:5px }
+  .cge-deck .cge-slide p { margin:5px 0 }
+  .cge-deck .cge-slide:has(.cge-comparison)>p { display:none }
+  .cge-deck .cge-comparison dl div { padding:6px 12px }
+  .cge-deck .cge-comparison dd { display:inline-block; font-size:23px; margin-right:10px }
+  .cge-deck .cge-scroll { max-width:clamp(720px,110vh,920px); margin-inline:auto }
+  .cge-deck .cge-bars { margin:12px 0; gap:10px }
+}

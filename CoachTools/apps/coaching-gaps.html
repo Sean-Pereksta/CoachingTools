@@ -1565,10 +1565,13 @@
 </style>
 <link rel="stylesheet" href="../shared/horizon-coaching-gaps.css" />
 <script src="../shared/cg-data.js"></script>
+<script src="../shared/cg-rankings.js"></script>
 <link rel="stylesheet" href="../shared/cg-shell.css">
 <link rel="stylesheet" href="../shared/cg-dashboard.css">
 <link rel="stylesheet" href="../shared/cg-details.css">
 <link rel="stylesheet" href="../shared/cg-employee.css">
+<link rel="stylesheet" href="../shared/cg-health.css">
+<link rel="stylesheet" href="../shared/cg-rankings.css">
 </head>
 
 <body>
@@ -1850,67 +1853,7 @@
 
 <!-- ✅ Main area: timelines -->
 <div class="wrap" id="mainWrap">
-  <div class="card hiddenForIndividual" id="teamReportCard">
-    <div class="row" style="margin-bottom:8px">
-      <div style="font-weight:1000">Team Report — click a team for its summary</div>
-      <span class="spacer"></span>
-      <span class="mono" id="teamReportHint" style="color:var(--muted);font-weight:900">—</span>
-    </div>
-    <div class="row" id="teamReportPills" style="margin-bottom:10px"></div>
-    <div class="teamReportTableWrap">
-      <table class="teamReportTable">
-        <thead>
-          <tr>
-            <th>Team</th><th>Grade</th><th>Score</th><th>Adjusted Grade</th><th>Adjusted Score</th><th>Drop</th>
-            <th>False Comfort</th><th>Corrective Log</th><th>Coaching Conversion (Average trend from these coachings)</th><th>Overall Standing</th>
-          </tr>
-        </thead>
-        <tbody id="teamReportBody"></tbody>
-      </table>
-    </div>
-  </div>
-
-    <!-- Team Summary -->
-    <div class="card teamSummaryDocked hiddenForTeam" id="teamSummaryCard">
-      <details open>
-        <summary>Team Summary — Advisory-ranked (rep → coachings → correctives → ratio → avg % → trend)</summary>
-
-        <div class="row" style="margin-top:8px">
-          <div class="mono" id="teamSummaryHint" style="color:var(--muted);font-weight:900">—</div>
-          <span class="spacer"></span>
-          <div class="mono" style="color:var(--muted);font-weight:900">
-            Correctives = checklist hits matching Incident + keywords. Coach/Cor shows coachings if correctives=0. Yellow &gt; 5, Red &gt; 7.
-          </div>
-        </div>
-        <div class="analysisSourceNote" style="margin-top:8px">
-          Pulled from the selected team, KPI, date range, current coaching filters, and current checklist criteria. Most Recent Coaching uses the newest filtered documented coaching in this window. The 1:1 need, next step, and concern columns are caused by recent red KPI weeks, downward trend, checklist hits without nearby direct 1:1 coaching, and whether recent coaching is direct or mostly Scorecard / Team Meeting.
-        </div>
-
-        <div class="row" id="teamSummaryPills" style="margin-top:10px; gap:8px; align-items:center;"></div>
-
-        <div class="tblWrap" style="margin-top:10px">
-          <table class="sumTable">
-            <thead>
-              <tr>
-                <th style="width:70px">Rank</th>
-                <th>Rep</th>
-                <th style="width:120px">Coachings</th>
-                <th style="width:170px">Most Recent Coaching</th>
-                <th style="width:120px">Correctives</th>
-                <th style="width:140px">Coach/Cor</th>
-                <th style="width:140px">Avg KPI %</th>
-                <th style="width:160px">Trend</th>
-                <th style="width:160px">Flag</th>
-                <th style="width:130px">1:1 Need</th>
-                <th style="width:260px">Next Step</th>
-                <th style="width:260px">Concern</th>
-              </tr>
-            </thead>
-            <tbody id="teamSummaryBody"></tbody>
-          </table>
-        </div>
-      </details>
-    </div>
+  <section class="card hiddenForIndividual" id="teamReportCard" aria-label="Historical coach rankings"></section>
 
   <div class="card hiddenForIndividual" id="teamAnalysisCard">
     <div class="row" style="margin-bottom:8px">
@@ -2944,9 +2887,6 @@ const els = {
   repTimelineHead: document.getElementById('repTimelineHead'),
   repList: document.getElementById('repList'),
   teamReportCard: document.getElementById('teamReportCard'),
-  teamReportHint: document.getElementById('teamReportHint'),
-  teamReportPills: document.getElementById('teamReportPills'),
-  teamReportBody: document.getElementById('teamReportBody'),
   teamAnalysisCard: document.getElementById('teamAnalysisCard'),
   teamAnalysisHint: document.getElementById('teamAnalysisHint'),
   teamAnalysisBody: document.getElementById('teamAnalysisBody'),
@@ -3064,9 +3004,6 @@ const els = {
   gapSortSel: document.getElementById('gapSortSel'),
   gapList: document.getElementById('gapList'),
 
-  teamSummaryBody: document.getElementById('teamSummaryBody'),
-  teamSummaryHint: document.getElementById('teamSummaryHint'),
-  teamSummaryPills: document.getElementById('teamSummaryPills'),
 };
 
 let mode = 'retail';
@@ -4662,18 +4599,19 @@ function disclaimerBannerHtml(disclaimer){
   return '';
 }
 
-function computeRepSummary(repName, weeks, goalFrac, oppGateKey, oppMin, sd=null, ed=null, forcedKpiKey='', followupWindow=null){
+function computeRepSummary(repName, weeks, goalFrac, oppGateKey, oppMin, sd=null, ed=null, forcedKpiKey='', followupWindow=null, scopedWeeks=null){
   const rk = personKey(repName);
   const kpiKey = forcedKpiKey || (els.kpiSel.value || 'consumerRate');
 
   const cells = weeks.map((wk, idx)=>{
-    const s = weekStatsForRep(repName, wk, sd, ed, kpiKey);
+    const local = scopedWeeks?.get(wk);
+    const s = local ? {[kpiKey]:local.rate} : weekStatsForRep(repName, wk, sd, ed, kpiKey);
     const v = s ? s[kpiKey] : NaN;
     const hasData = Number.isFinite(v);
     const isAbove = hasData ? (v >= goalFrac) : false;
     const isBelow = hasData ? (v < goalFrac) : false;
 
-    const coachArr = coachingByRepWeek.get(rk)?.get(wk) || [];
+    const coachArr = local?.coaching || coachingByRepWeek.get(rk)?.get(wk) || [];
     const coachCount = coachArr.length;
     let meaningfulCoachCount = 0;
     let weakCoachCount = 0;
@@ -4695,7 +4633,7 @@ function computeRepSummary(repName, weeks, goalFrac, oppGateKey, oppMin, sd=null
     const oppCount = oppGateKey ? (s?.[oppGateKey] ?? 0) : 0;
     const passOpp = oppGateKey ? (Number.isFinite(oppCount) && oppCount > oppMin) : false;
 
-    const incArr = checklistForRepWeek(repName, wk);
+    const incArr = local?.checklist || checklistForRepWeek(repName, wk);
     const incCount = incArr.length;
     const hitCriteria = [];
     const hitCriteriaIds = [];
@@ -5532,28 +5470,9 @@ function classifyRep(summary, lowCoachThresh, lowKpiThreshFrac, goalFrac){
   return { cls:'', label:'—', pill:'' };
 }
 
-function paintTeamSummary(allSummaries, sd, ed, weeks){
-  const summariesWithStats = (allSummaries || []).filter(s => Number(s?.withDataN || 0) > 0);
-  const kpiDef = getKpiDef();
-  els.teamSummaryHint.textContent =
-    `${selectedTeam} • ${kpiDef ? kpiDef.label : 'KPI'} • ${mmddyy(sd)} → ${mmddyy(ed)} • ${weeks.length}w • Sorted by 1:1 need / concern / urgency`;
-
-  const coachTotals = summariesWithStats.map(s=>s.coachTotal||0);
-  const avgKpis = summariesWithStats.map(s=>s.avgKpi).filter(Number.isFinite);
-
-  const coachLowThresh = Math.max(0, Math.floor(quantile(coachTotals, 0.25)));
-  const goalPct = parseFloat(els.goalInp.value);
-  const goalFrac = Number.isFinite(goalPct) ? (goalPct/100) : NaN;
-  const kpiLowThresh = Number.isFinite(goalFrac) ? goalFrac : quantile(avgKpis, 0.25);
-
-  const coachAvg = mean(coachTotals.map(n=>+n));
+function annotateTimelineAdvisories(allSummaries, weeks, goalFrac){
   const recentWindow = RECENT_COACHING_WEEKS;
-
-  const selItem = getSelectedCriteria();
-  const selInc = selItem?.incident || '__ANY__';
-  const incTxt = (selInc && selInc !== '__ANY__' && selInc !== '__NONE__') ? selInc : 'Any';
-  const kwTxt = (selItem?.keywords||[]).length ? selItem.keywords.join(', ') : '—';
-
+  const summariesWithStats = allSummaries.filter(s=>s.withDataN>0);
   const weekIdx = new Map(weeks.map((wk, idx)=>[wk, idx]));
   for(const s of summariesWithStats){
     const repCoachingsVisible = (coachingByRepKey.get(s.repKey) || []).filter(c => weekIdx.has(c.wk) && coachingPassesFilters(c));
@@ -5567,31 +5486,8 @@ function paintTeamSummary(allSummaries, sd, ed, weeks){
     s.advisorySortRisk = Number(s.advisory.riskScore || 0);
   }
 
-  const highConcernN = summariesWithStats.filter(s=>s.advisory?.severity === 'high').length;
-  const mediumConcernN = summariesWithStats.filter(s=>s.advisory?.severity === 'medium').length;
-  const needsOneToOneN = summariesWithStats.filter(s=>s.advisory?.needsDirectOneToOne).length;
-  const mostlyWeakN = summariesWithStats.filter(s=>s.advisory?.mostlyWeakOverall || s.advisory?.mostlyWeakRecent).length;
-  const checklistNoFollowN = summariesWithStats.filter(s=>(s.advisory?.checklistHitsWithoutNearbyMeaningfulCoaching || 0) > 0).length;
-  const weakLoss70N = summariesWithStats.filter(s=>(s.advisory?.coachingLossPct || 0) >= 0.7).length;
-  const weakOnlyRecentN = summariesWithStats.filter(s=>s.advisory?.onlyWeakRecent).length;
-
-  els.teamSummaryPills.innerHTML = `
-    <span class="pill">Low coaching ≤ <strong>${coachLowThresh}</strong> (bottom quartile)</span>
-    <span class="pill">Low KPI &lt; <strong>${fmtPct1(kpiLowThresh)}</strong></span>
-    <span class="pill">Team avg coachings/rep: <strong>${Number.isFinite(coachAvg)? coachAvg.toFixed(1) : '—'}</strong></span>
-    <span class="pill">Goal: <strong>${Number.isFinite(goalFrac)? (goalFrac*100).toFixed(1)+'%' : '—'}</strong></span>
-    <span class="pill">Correctives filter: <strong>${escAttr(incTxt)}</strong></span>
-    <span class="pill">Keywords: <strong>${escAttr(kwTxt)}</strong></span>
-    <span class="pill ratioBad">High concern reps: <strong>${highConcernN}</strong></span>
-    <span class="pill ratioWarn">Medium concern reps: <strong>${mediumConcernN}</strong></span>
-    <span class="pill ratioBad">Need more 1:1 coaching: <strong>${needsOneToOneN}</strong></span>
-    <span class="pill ratioWarn">Mostly Indirect (Scorecard / Team Meeting) coaching: <strong>${mostlyWeakN}</strong></span>
-    <span class="pill">Checklist incidents without enough 1:1 follow-up: <strong>${checklistNoFollowN}</strong></span>
-    <span class="pill">Coaching quality loss ≥70% after indirect coaching removal: <strong>${weakLoss70N}</strong></span>
-    <span class="pill">Recent indirect scorecard/team meeting-only coaching: <strong>${weakOnlyRecentN}</strong></span>
-  `;
-
-  const sorted = summariesWithStats.slice().sort((a,b)=>{
+}
+function compareSummaryPriority(a,b){
     const aAdv = a.advisory || {};
     const bAdv = b.advisory || {};
     const aNeedRank = ONE_TO_ONE_NEED_RANK[aAdv.oneToOneNeed] || 0;
@@ -5622,59 +5518,6 @@ function paintTeamSummary(allSummaries, sd, ed, weeks){
     const bv = b.coachTotal || 0;
     if(bv!==av) return bv-av;
     return a.repName.localeCompare(b.repName);
-  });
-
-  els.teamSummaryBody.innerHTML = sorted.map((s, i)=>{
-    const flag = classifyRep(s, coachLowThresh, kpiLowThresh, goalFrac);
-    const adv = s.advisory || {};
-    const advCls = advisoryClass(adv.severity);
-    const advTxtCls = advisoryTextClass(adv.severity);
-    const trendTxt = fmtPp(s.trendTotal);
-    const trendCls = trendClass(s.trendTotal);
-
-    const cor = s.correctiveTotal || 0;
-
-    // ✅ show coachings count when cor==0
-    const ratioVal = Number.isFinite(s.coachPerCorrective) ? s.coachPerCorrective : 0;
-    const ratioTxt = (cor > 0) ? ratioVal.toFixed(2) : String(s.coachTotal || 0);
-
-    // ✅ thresholds: >5 yellow, >7 red
-    const ratioClass = (ratioVal > 7) ? 'ratioBad' : (ratioVal > 5) ? 'ratioWarn' : '';
-
-    const flagHtml = (flag.label==='—')
-      ? `<span class="mono" style="color:var(--muted);font-weight:900">—</span>`
-      : `<span class="badgePill ${flag.pill}">${escAttr(flag.label)}</span>`;
-    const nextStep = adv.nextStep || 'No action needed';
-    const concern = adv.concernText || 'No concern';
-    const oneToOneNeed = adv.oneToOneNeed || 'None';
-    const oneToOneNeedCls = oneToOneNeedClass(oneToOneNeed);
-    const oneToOneNeedHtml = buildOneToOneNeedLabel(oneToOneNeed, adv.oneToOneMix);
-    const reasonTitle = escAttr((adv.reasonLines || []).join(' • '));
-
-    return `
-      <tr class="${flag.cls} ${advCls}">
-        <td class="mono">${i+1}</td>
-        <td><button class="repNameBtn" data-rep="${escAttr(s.repName)}">${escAttr(s.repName)}</button></td>
-        <td class="mono">${String(s.coachTotal||0)}</td>
-        <td class="mono">${escAttr(s.latestCoachingLabel || '—')}</td>
-        <td class="mono">${String(cor)}</td>
-        <td class="mono ${ratioClass}">${escAttr(ratioTxt)}</td>
-        <td class="mono">${fmtPct1(s.avgKpi)}</td>
-        <td class="mono"><span class="${trendCls}">${escAttr(trendTxt)}</span></td>
-        <td>${flagHtml}</td>
-        <td class="${oneToOneNeedCls}" title="${reasonTitle}">${oneToOneNeedHtml}</td>
-        <td class="${advTxtCls}" title="${reasonTitle}">${escAttr(nextStep)}</td>
-        <td class="${advTxtCls}" title="${reasonTitle}">${escAttr(concern)}</td>
-      </tr>
-    `;
-  }).join('') || `<tr><td colspan="12" class="mono" style="color:var(--muted);font-weight:900">No reps with stats in this date range.</td></tr>`;
-
-  els.teamSummaryBody.querySelectorAll('.repNameBtn').forEach(btn=>{
-    btn.addEventListener('click', ()=>{
-      const rep = btn.getAttribute('data-rep');
-      openRepModal(rep);
-    });
-  });
 }
 
 /* =================== Rep modal =================== */
@@ -6623,23 +6466,14 @@ function renderTeamReportView(ctx){
   const teamsForMode = getTeamsForCurrentMode();
   const rows = teamsForMode
     .map(t=>computeTeamReportRow(t, weeks, goalFrac, oppGateKey, oppMinN, minCovFrac, sd, ed));
-  els.teamReportHint.textContent = `${teamsForMode.length} teams • ${mmddyy(sd)} → ${mmddyy(ed)} • ${weeks.length}w`;
-  els.teamReportPills.innerHTML = `<span class="pill">Click a team row to select it and generate its Team Summary below</span><span class="pill">Drop color: green &lt;20%, yellow 20–34.9%, red 35%+</span><span class="pill">Filters match current KPI / date / coaching / checklist settings</span>`;
-  if(!rows.length){
-    els.teamReportBody.innerHTML = `<tr><td colspan="10" class="mono" style="color:var(--muted);font-weight:900">No team rows for current mode.</td></tr>`;
-    if(els.teamSummaryHint) els.teamSummaryHint.textContent = 'No teams available.';
-    if(els.teamSummaryBody) els.teamSummaryBody.innerHTML = `<tr><td colspan="12" class="mono" style="color:var(--muted);font-weight:900">No teams available for this mode.</td></tr>`;
-    return;
-  }
-  rows.sort((a,b)=>b.originalScore-a.originalScore);
-  els.teamReportBody.innerHTML = rows.map(r=>{
-    const expanded = teamReportExpanded.has(r.teamName);
+  CGRankings.render(els.teamReportCard, rows, ctx, teamReviewTables);
+}
+function teamReviewTables(r){
     const expandedRows = r.repSummaries.filter(s=>
       s.belowUncoachedWeeks>0 || ['High','Medium'].includes(s.advisory?.oneToOneNeed) || (s.advisory?.checklistHitsWithoutNearbyMeaningfulCoaching||0)>0
     ).sort((a,b)=>(ONE_TO_ONE_NEED_RANK[b.advisory?.oneToOneNeed]||0)-(ONE_TO_ONE_NEED_RANK[a.advisory?.oneToOneNeed]||0));
     const correctiveFlagged = r.correctiveLog.flagged || [];
-    const expandedHtml = expanded ? `
-      <tr class="teamExpandRow"><td colspan="10">
+    return `
         <div class="mono" style="margin-bottom:6px;color:var(--muted);font-weight:900">
           Corrective review: ${r.needsCorrectiveCount} should • ${r.neededAndAlreadyCorrectiveCount} on corrective • ${r.correctiveCoveragePct==null?'—':fmtPct0(r.correctiveCoveragePct)} covered
         </div>
@@ -6654,41 +6488,7 @@ function renderTeamReportView(ctx){
         <div class="mono" style="margin-top:10px;color:var(--muted);font-weight:900">Flagged reps for corrective review</div>
         <table class="miniTbl"><thead><tr><th>Rep</th><th>Red-linked Coachings</th><th>Later Red Week</th><th>On Corrective</th><th>Avg KPI</th><th>Trend</th></tr></thead>
         <tbody>${correctiveFlagged.map(f=>`<tr><td><button class="repNameBtn" data-rep="${escAttr(f.repName)}">${escAttr(f.repName)}</button></td><td>${f.redLinkedCoachingMoments}</td><td>${f.laterRedWeek?'Yes':'No'}</td><td>${f.isOnCorrective?'Yes':'No'}</td><td>${fmtPct1(f.avgKpi)}</td><td class="${trendClass(f.trend)}">${escAttr(fmtPp(f.trend))}</td></tr>`).join('') || '<tr><td colspan="6" class="mono" style="color:var(--muted);font-weight:900">No reps flagged by corrective-needed logic in this window.</td></tr>'}</tbody></table>
-      </td></tr>` : '';
-    const gradeCls = gradeStyleClass(r.grade);
-    const adjGradeCls = gradeStyleClass(r.adjustedGrade);
-    const correctivePctTxt = r.correctiveCoveragePct == null ? '—' : `${fmtPct0(r.correctiveCoveragePct)} covered`;
-    const selectedCls = selectedTeam === r.teamName ? ' selectedTeamRow' : '';
-    return `<tr class="teamRowHead${selectedCls}" data-team-row="${escAttr(r.teamName)}"><td>${escAttr(r.teamName)} ${expanded?'▾':'▸'}</td><td><span class="gradePill ${gradeCls}">${r.grade}</span></td><td><span class="scoreTint ${gradeCls.replace('grade','score')}">${r.originalScore.toFixed(1)}</span></td><td><span class="gradePill ${adjGradeCls}">${r.adjustedGrade}</span></td><td><span class="scoreTint ${adjGradeCls.replace('grade','score')}">${r.adjustedScore.toFixed(1)}</span></td><td><span class="${metricClass(r.dropLevel)}">${r.dropPct.toFixed(1)}% • ${escAttr(r.dropLabel)}</span></td><td><span class="${metricClass(r.falseComfort.level)}">${escAttr(r.falseComfort.label)}</span><div class="mono">Indirect ${fmtPct0(r.falseComfort.indirectPct)} • Direct ${fmtPct0(r.falseComfort.directPct)}</div></td><td><span class="${metricClass(r.correctiveLog.level)}">${escAttr(r.correctiveLog.label)}</span><div class="mono">${r.needsCorrectiveCount} should • ${r.neededAndAlreadyCorrectiveCount} on corrective • ${correctivePctTxt}</div></td><td><span class="${metricClass(r.conversion.level)}">${escAttr(r.conversion.label)}</span><div class="mono">Direct ${fmtPp(r.conversion.directTrend)} (${r.conversion.directN}) • Indirect ${fmtPp(r.conversion.indirectTrend)} (${r.conversion.indirectN})</div></td><td><span class="${metricClass(r.overallStandingClass)}">${escAttr(r.overallStandingLabel)}</span><div class="mono">${escAttr(r.overallStandingSummary)}</div></td></tr>${expandedHtml}`;
-  }).join('');
-  els.teamReportBody.querySelectorAll('[data-team-row]').forEach(row=>{
-    row.addEventListener('click', ()=>{
-      const teamName = row.getAttribute('data-team-row');
-      if(!teamName) return;
-      selectedTeam = teamName;
-      rebuildTeamIndex();
-      if(teamReportExpanded.has(teamName)) teamReportExpanded.delete(teamName);
-      else teamReportExpanded.add(teamName);
-      savePrefs();
-      render();
-    });
-  });
-  const selectedTeamForSummary = teamsForMode.includes(selectedTeam || '') ? selectedTeam : '';
-  if(selectedTeamForSummary){
-    const selectedSummaries = getTeamRepSummary(selectedTeamForSummary, weeks, goalFrac, oppGateKey, oppMinN, sd, ed);
-    paintTeamSummary(selectedSummaries, sd, ed, weeks);
-  }else{
-    if(els.teamSummaryHint) els.teamSummaryHint.textContent = 'Click a team in the table above to generate the Team Summary here.';
-    if(els.teamSummaryPills) els.teamSummaryPills.innerHTML = '';
-    if(els.teamSummaryBody) els.teamSummaryBody.innerHTML = `<tr><td colspan="12" class="mono" style="color:var(--muted);font-weight:900">No team selected yet. Click a team row above.</td></tr>`;
-  }
-  els.teamReportBody.querySelectorAll('.repNameBtn').forEach(btn=>{
-    btn.addEventListener('click', (e)=>{
-      e.stopPropagation();
-      const team=btn.closest('.teamExpandRow')?.previousElementSibling?.dataset.teamRow || selectedTeam;
-      CG.details({...CGDetails.fromTimeline(btn.dataset.rep),team});
-    });
-  });
+      `;
 }
 function teamAnalysisChecklistKey(){
   return `${APP_NS}.teamAnalysisChecklist.${mode}.${personKey(selectedTeam || 'unknown')}`;
@@ -8509,7 +8309,6 @@ function syncReportViewUI(){
   if(els.teamAnalysisCard) els.teamAnalysisCard.classList.toggle('hiddenForIndividual', !isAnalysis);
   if(els.listAnalysisCard) els.listAnalysisCard.classList.toggle('hiddenForIndividual', !isList);
   document.getElementById('coachReportCard').classList.toggle('hiddenForTeam', !isIndividual);
-  document.getElementById('teamSummaryCard').classList.toggle('hiddenForTeam', !isTeam);
   document.getElementById('gapCard').classList.toggle('hiddenForTeam', !isIndividual);
   if(els.repTimelineCard) els.repTimelineCard.classList.toggle('hiddenForTeam', !isIndividual);
   els.repTimelineHead.classList.toggle('hiddenForTeam', !isIndividual);
@@ -8520,6 +8319,7 @@ function syncReportViewUI(){
 
 /* =================== Render =================== */
 function render(){
+  if(document.body.dataset.cgPage==='rankings') document.body.dataset.cgMetric=getKpiDef()?.key||'consumerRate';
   window.CG?.updated();
   syncReportViewUI();
   updateMultiViewState();
@@ -8533,8 +8333,6 @@ function render(){
     els.statReinforceNote.textContent = 'Selected date range';
   }
   if(els.gapList) els.gapList.innerHTML = `<div class="gapMuted">—</div>`;
-  if(els.teamSummaryBody) els.teamSummaryBody.innerHTML = `<tr><td colspan="12" class="mono" style="color:var(--muted);font-weight:900">—</td></tr>`;
-  if(els.teamSummaryPills) els.teamSummaryPills.innerHTML = '';
 
   const kpiDef = getKpiDef();
   const secondaryKpiKey = getSecondaryKpiKey();
@@ -8558,18 +8356,18 @@ function render(){
   }
 
   if(!allRows.length || (reportView!=='team' && !selectedTeam)){
+    if(reportView==='team') els.teamReportCard.textContent='Load weekly data for this lane to see coach rankings.';
     els.scopeHint.textContent = 'Stats dock missing / not loaded.';
     els.repList.innerHTML = `<div class="mono" style="color:var(--muted);font-weight:900">Upload needed: stats dock not found / loaded.</div>`;
     if(els.gapList) els.gapList.innerHTML = `<div class="gapMuted">Load docks + pick a team to generate this list.</div>`;
-    if(els.teamSummaryHint) els.teamSummaryHint.textContent = 'Load docks + pick a team.';
     return;
   }
 
   if(!weeks.length){
+    if(reportView==='team') els.teamReportCard.textContent='Choose a start and end date to see coach rankings.';
     els.scopeHint.textContent = 'Pick a start + end date.';
     els.repList.innerHTML = `<div class="mono" style="color:var(--muted);font-weight:900">Select a valid date range.</div>`;
     if(els.gapList) els.gapList.innerHTML = `<div class="gapMuted">Select a valid date range to generate this list.</div>`;
-    if(els.teamSummaryHint) els.teamSummaryHint.textContent = 'Select a valid date range.';
     return;
   }
 
@@ -8602,7 +8400,7 @@ function render(){
         return [rep, computeRepSummary(rep, weeks, secGoalFrac, oppGateKey, oppMinN, sd, ed, secondaryKpiKey)];
       }))
     : new Map();
-  paintTeamSummary(allSummaries, sd, ed, weeks);
+  annotateTimelineAdvisories(allSummaries, weeks, goalFrac);
 
   const summariesMinCov = allSummaries.filter(s=>{
     const cov = weeks.length ? (s.withDataN / weeks.length) : 1;
@@ -9527,6 +9325,7 @@ els.repSearch.addEventListener('input', ()=> render());
 })().catch(error=>{console.error('[Coaching Gaps] Shared data startup failed.',error);render();});
 </script>
 
+<script src="../shared/cg-health.js"></script>
 <script src="../shared/cg-dashboard.js"></script>
 <script src="../shared/cg-details.js"></script>
 <script src="../shared/cg-employee.js"></script>

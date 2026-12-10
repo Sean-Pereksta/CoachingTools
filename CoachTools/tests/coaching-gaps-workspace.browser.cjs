@@ -131,6 +131,16 @@ async function run(){
     await page.setViewportSize({width:1440,height:980});
     await teamPicker.selectOption('Jordan Lee');
     await content.getByRole('button',{name:/Cash Appointment Rate/}).click();
+    const themes=new Set();
+    for(const metric of ['wiperRate','callQuality','consumerRate']){
+      const pick=content.locator('[data-focus=pick-'+metric+']');
+      await pick.click();
+      assert.equal(await pick.getAttribute('aria-pressed'),'true');
+      assert.equal(await page.locator('body').getAttribute('data-cg-metric'),metric);
+      themes.add(await content.locator('th').first().evaluate(el=>getComputedStyle(el).backgroundColor));
+    }
+    assert.equal(themes.size,3);
+    assert.doesNotMatch(await content.innerText(),/response rank/i);
     const row=content.locator('tbody tr').filter({hasText:'2026-10-18'});
     assert.match(await row.innerText(),/In time/);
     await row.getByRole('button',{name:/2026-10-25/}).click();
@@ -156,13 +166,43 @@ async function run(){
     const original=await first();
     await sort.click();
     assert.notEqual(await first(),original);
+    await content.getByRole('button',{name:'Coaching effectiveness for Avery Reed'}).click();
+    assert.ok(await content.locator('.d-session-panel').isVisible());
+    await content.getByRole('button',{name:/Close chart/}).click();
+    assert.equal(await content.locator('.d-session-panel').count(),0);
     await go('health');
+    const disclosure=content.locator('.ch-disclose').first();
+    if(await disclosure.getAttribute('aria-expanded')!=='true')await disclosure.click();
+    assert.equal(await disclosure.getAttribute('aria-expanded'),'true');
+    assert.ok(await content.locator('.ch-heat-tile').first().isVisible());
+    assert.equal(await content.locator('#crSummary').count(),1);
     await content.locator('[data-focus^=w2026]').last().click();
     await go('home');
     await go('employee');
     await content.locator('[data-lane=retail]').click();
-    await content.locator('[data-field=rep]').selectOption('Avery Reed');
+    await content.locator('[data-find]').fill('Jordan Lee');
+    await content.locator('#cge-matches').getByText('Avery Reed - Jordan Lee').click();
+    assert.equal(await content.locator('[data-field=rep]').inputValue(),'Avery Reed');
     await content.locator('[data-field=context]').check();
+    assert.ok(await content.locator('.cge-normal [data-review=unread]').count());
+    const employeeCash=content.locator('[data-employee-metric=consumerRate]');
+    await employeeCash.locator('button[data-cge-date="2026-10-25"]').click();
+    assert.match(await employeeCash.innerText(),/\+15\.0 pp/);
+    await employeeCash.locator('[data-cge-back]:visible').click();
+    assert.ok(await employeeCash.locator('.cge-normal').isVisible());
+    await content.locator('[data-choice=selected][value=wiperRate]').uncheck();
+    await content.locator('[data-choice=sessions][value="consumerRate|2026-11-03"]').uncheck();
+    const [deck]=await Promise.all([page.waitForEvent('popup'),content.locator('[data-action=summary]').click()]);
+    await deck.waitForSelector('.cge-slide:visible');
+    assert.equal(await deck.evaluate(()=>window.opener),null);
+    assert.doesNotMatch(await deck.content(),/Jordan Lee|Blair Ellis|Sam Rivera|Wiper Rate|Private session|Confidential checklist|Written warning|Nov 3, 2026 coaching/i);
+    await deck.keyboard.press('ArrowRight');
+    assert.match(await deck.locator('.cge-slide:visible').innerText(),/Month by month/);
+    await deck.keyboard.press('ArrowRight');
+    assert.match(await deck.locator('.cge-slide:visible').innerText(),/\+15\.0 pp/);
+    await deck.emulateMedia({media:'print'});
+    assert.equal(await deck.locator('.cge-slide:visible').count(),await deck.locator('.cge-slide').count());
+    await deck.close();
     await snap('employee');
     // Capture the print request without opening an OS dialog, then render the same document to PDF.
     await page.evaluate(()=>{
@@ -203,7 +243,7 @@ async function run(){
     await page.click('#cgUseScope');
     assert.match(await page.locator('#cgScenarioHint').innerText(),/Jordan Lee/);
     assert.equal(await impact.locator('#coachSel').inputValue(),'Jordan Lee');
-    await impact.getByText('Weekly changes',{exact:true}).first().waitFor();
+    await impact.locator('#scenarioHealth').waitFor();
     const [download]=await Promise.all([page.waitForEvent('download'),impact.locator('#exportPdf').click()]);
     assert.equal((await fs.readFile(await download.path())).subarray(0,4).toString(),'%PDF');
     await impact.getByRole('button',{name:'Open coaching history for Avery Reed'}).click();
