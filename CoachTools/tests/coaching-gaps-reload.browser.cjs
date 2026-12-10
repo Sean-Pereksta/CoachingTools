@@ -22,6 +22,9 @@ const server=http.createServer((request,response)=>{
    const coaches=['Coach Alpha','Coach Beta','Coach Gamma','Coach Other'],people=[];
    for(const name of coaches){const coach=await CoachToolsIdentity.learn(name,{role:'coach',source:'browser-reload'});people.push(coach);await CoachToolsIdentity.learn(name+' Representative',{role:'representative',currentCoachId:coach.personId,source:'browser-reload'});}
    localStorage.setItem('myone.master.v2.setup',JSON.stringify({groups:{team:[{name:'Retail Test',members:coaches}],coord:[]}}));
+   // Startup enrichment may already have run before this fixture saved its
+   // team. Apply that real assignment now so both later reads are no-ops.
+   await CoachToolsIdentity.syncTeamSetup();
    const aoa=[['Date','Sheet','Name','Consumer Appointments','Consumer Opportunities','Wiper Count','Wiper Jobs']];
    for(let i=0;i<10000;i++){const name=coaches[i%4];aoa.push(['10/4/2026',name,name+' Representative',5,10,3,10]);}
    await CoachToolsData.importDataset('weeklyRetail',{meta:{fileName:'Retail Weekly.csv'},workbook:{sheets:['Weekly'],data:{Weekly:{aoa}}}},{originalFileName:'Retail Weekly.csv',scopeSnapshot:{mode:'all'},detectedPeriod:{periodKey:'2026-10-04',sortKey:'2026-10-04'}});
@@ -54,8 +57,8 @@ const server=http.createServer((request,response)=>{
    fixtureMaskObserver.observe(document.body,{childList:true,subtree:true});
   });
   const before=await frame.evaluate(()=>sharedReloadRevision);
-  await page.evaluate(async()=>CoachToolsIdentity.syncTeamSetup());
-  await frame.evaluate(async()=>CoachToolsIdentity.syncTeamSetup());
+  assert.equal(await page.evaluate(async()=>CoachToolsIdentity.syncTeamSetup()),0);
+  assert.equal(await frame.evaluate(async()=>CoachToolsIdentity.syncTeamSetup()),0);
   await new Promise(resolve=>setTimeout(resolve,1500));
   const after=await frame.evaluate(()=>sharedReloadRevision);
   assert.equal(after,before,'Re-reading unchanged saved team setup must not reload Coaching Gaps.');
@@ -84,3 +87,4 @@ const server=http.createServer((request,response)=>{
   assert.deepEqual(errors,[]);await context.close();
  }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));}
 })().catch(error=>{console.error(error);process.exitCode=1;});
+

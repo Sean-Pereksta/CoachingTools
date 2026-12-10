@@ -1,0 +1,69 @@
+/* The impact strip shares the exact width and flex proportions of .scoreline. */
+#cdImpactToggle:not([hidden]){display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:10px 0;color:#164753;font:700 14px/1.5 system-ui}
+#cdImpactToggle input{width:17px;height:17px;accent-color:#09635f}
+#cdImpactToggle small{font-weight:450;color:#486571}
+.cd-strip{display:flex;width:100%;margin-top:4px}
+.cd-pos{--cd-ink:#056854;--cd-fill:#e4f5ef}
+.cd-neg{--cd-ink:#99401b;--cd-fill:#fff1e3}
+.repHead button.cd-badge{background:var(--cd-fill,#f0f5f6);color:var(--cd-ink,#34535e);border:1px solid currentColor;border-radius:18px;font:700 12px/1.3 system-ui;padding:5px 10px;cursor:pointer}
+.cd-strip button.cd-mark{flex:1 1 0;min-width:0;min-height:32px;height:auto;border:0;border-radius:5px;background:transparent;color:var(--cd-ink,#365465);font:650 11px/1.2 system-ui;padding:3px 0;cursor:pointer;box-shadow:none}
+.cd-strip button.cd-mark:hover,.cd-strip button.cd-mark:focus-visible{background:var(--cd-fill,#f0f5f6)}
+.cd-mark i{display:block;position:relative;height:12px;margin:0 5px 3px;background:linear-gradient(#c5d4d9,#c5d4d9) center/100% 1px no-repeat,linear-gradient(#77909d,#77909d) center/1px 100% no-repeat}
+.cd-mark b{display:block;position:absolute;height:3px;top:5px;background:currentColor}
+.cd-mark b:after{content:"";width:7px;height:7px;position:absolute;top:-2px;right:-3px;transform:rotate(45deg);background:currentColor}
+.cd-neg b:after{left:-3px;right:auto}
+.cd-root{--edge:#d6e3e5;--deep:#133341;--calm:#506772;display:grid;grid-template-columns:minmax(0,1fr);gap:18px;color:var(--deep);font:15px/1.48 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+.cd-root *{box-sizing:border-box}
+.cd-root .cd-card{min-width:0;background:#fff;border:1px solid var(--edge);border-radius:19px;padding:clamp(14px,2vw,28px);box-shadow:0 6px 20px #10364409}
+.cd-root h2,.cd-root h3,.cd-root h4{color:var(--deep);text-transform:none;letter-spacing:normal;margin:10px 0}
+.cd-root h2{font:700 clamp(24px,3vw,34px)/1.2 Georgia,serif}
+.cd-root h3{font:700 19px/1.35 system-ui}
+.cd-root h4{font:700 15px/1.35 system-ui;margin-top:20px}
+.cd-root .cd-kicker{font:750 11px/1.5 system-ui;letter-spacing:.12em;text-transform:uppercase;color:#07665e}
+.cd-root small,.cd-root .cd-hint{display:block;font:450 13px/1.5 system-ui;color:var(--calm)}
+.cd-root button,.cd-root select,.cd-root input{font:600 14px/1.35 system-ui;text-transform:none;letter-spacing:normal;color:var(--deep);background:white;border:1px solid #b6cbcc;box-shadow:none;border-radius:9px;padding:9px 12px;min-height:39px;height:auto}
+.cd-root button,.cd-root summary{cursor:pointer}
+.cd-root button:hover{border-color:#07756a;background:#edf8f4}
+.cd-root button[aria-pressed=true]{background:#edf8f4;color:#074e46;box-shadow:inset 0 0 0 2px #07665e;border-color:#07665e}
+.cd-root :focus-visible,.cd-strip button:focus-visible,.repHead button.cd-badge:focus-visible{outline:3px solid #166ad1;outline-offset:2px}
+.cd-filters,.cd-actions,.cd-legend{display:flex;flex-wrap:wrap;gap:12px;margin:16px 0 20px}
+.cd-root .cd-filters label{display:grid;gap:5px;min-width:0;flex:1 1 150px;color:var(--calm);font:650 13px/1.4 system-ui}
+.cd-filters select,.cd-filters input{width:100%;min-width:0}
+.cd-root .cd-actions button:first-child{background:#0c5a55;color:white;border-color:#0c5a55}
+.cd-numbers,.cd-records{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr));gap:10px;margin:14px 0}
+.cd-measure{border-radius:12px;background:var(--cd-fill,#f1f6f6);padding:14px;overflow-wrap:anywhere}
+.cd-measure span{font-weight:650;font-size:13px}
+.cd-measure strong{display:block;color:var(--cd-ink,#123340);font-size:clamp(19px,2vw,26px);margin:3px 0}
+.cd-before{--cd-fill:#e4f1ff;--cd-ink:#155698}
+.cd-after{--cd-fill:#dff6eb;--cd-ink:#086147}
+.cd-weeks{position:relative;display:flex;overflow-x:auto;gap:8px;padding:5px 5px 13px}
+.cd-weeks button{flex:0 0 142px;text-align:left}
+.cd-weeks strong,.cd-list strong{display:block;margin:4px 0}
+.cd-weeks .cd-good strong{color:#07665e}
+.cd-weeks .cd-bad strong{color:#a23728}
+.cd-root .cd-link{margin:4px 6px 4px 0;color:#075d56;text-align:left}
+.cd-records{grid-template-columns:repeat(auto-fit,minmax(min(100%,245px),1fr))}
+.cd-records details{border:1px solid var(--edge);padding:11px;border-radius:10px;margin:7px 0;overflow-wrap:anywhere}
+.cd-records summary{font-weight:600}
+.cd-records summary span{display:block;font-weight:450}
+.cd-records .coachItemDesc,.cd-note p{white-space:pre-wrap;overflow-wrap:anywhere}
+.cd-raw{margin:15px 0}
+.cd-raw dl{display:grid;grid-template-columns:minmax(90px,1fr) 2fr;gap:5px 16px;padding:14px;background:#f4f8f7;overflow-wrap:anywhere}
+.cd-raw dt{font-weight:650}
+.cd-raw dd{margin:0}
+.cd-split{display:grid;grid-template-columns:minmax(190px,24%) minmax(0,1fr);gap:20px}
+.cd-list{position:relative;max-height:650px;overflow:auto;padding:5px;overscroll-behavior:contain}
+.cd-list button.cd-session{display:block;text-align:left;width:100%;margin-bottom:8px;padding:13px;overflow-wrap:anywhere}
+.cd-session span{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;color:var(--calm);font-weight:450}
+.cd-note{border-left:4px solid #ca8b28;background:#fff8e8;padding:10px 15px;border-radius:4px 10px 10px 4px}
+.cd-note p{margin:4px 0;max-height:145px;overflow:auto}
+.cd-scroll{overflow-x:auto;padding:3px}
+.cd-plot{min-width:680px}
+.cd-plot svg{display:block;width:100%;height:auto;border-radius:12px}
+.cd-events{display:grid;grid-template-columns:repeat(7,minmax(0,1fr))}
+.cd-root .cd-events button{display:block;width:94%;min-height:32px;margin:5px auto;padding:5px 2px;font-size:12px;color:#805016}
+.cd-legend{font-size:13px;color:var(--calm);margin:10px 0}
+.cd-flags,.cd-empty{color:#644716;background:#fff6df;border-radius:10px;padding:13px 16px 13px 31px}
+@media(max-width:880px){.cd-split{grid-template-columns:minmax(0,1fr)}.cd-list{max-height:220px}}
+@media(prefers-reduced-motion:no-preference){.cd-compare{animation:cd-reveal .18s ease-out}@keyframes cd-reveal{from{opacity:.65;transform:translateY(3px)}}}
+

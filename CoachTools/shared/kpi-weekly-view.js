@@ -11,7 +11,7 @@
   const number = new Intl.NumberFormat('en-US',{maximumFractionDigits:2});
   let context, weeks, byWeek, report, topic, focusedRep;
   let tab = 'weekly';
-  const dialog = ui('weeklyDashboard');
+  const panel = ui('weeklyDashboard');
   const selector = ui('weeklyDate');
 
   function text(tag, value, className) {
@@ -70,10 +70,9 @@
       displayed.className = tone(Math.sign(gap?.count));
     }
     ui('weeklyContext').textContent = `${context.metricLabel} · Included team`;
-    ui('weeklyExpand').disabled = !report;
     selector.disabled = !report;
-    if (!report && dialog.open) dialog.close();
-    if (dialog.open) paintDialog();
+    if (panel.open) paintPanel();
+    window.updateScenarioRoute?.(report ? getStart() : null);
     host.dataset.week = report ? current : '';
   }
 
@@ -104,7 +103,7 @@
       const line = text('div',undefined,'weeklyListRow');
       line.append(button(row.name,() => {
         focusedRep = row.key;
-        paintDialog();
+        paintPanel();
         ui('weeklyRepFocus')?.focus();
       },'weeklyLink'),badge(pp(row[field]),tone(row[field])),performanceBadge(row.classification));
       panel.append(line);
@@ -150,7 +149,7 @@
       stat('Team rate',`${pct(report.before)} → ${pct(report.after)}`,hasComparison ? pp(report.delta) + ' from prior week' : 'No prior week measurement',tone(report.delta)),
       stat('At this volume',gapLabel(report.goalGap,context.unit),`Goal ${pct(context.goal)} · prior result ${gapLabel(report.priorGap,context.unit)}`,tone(Math.sign(report.goalGap?.count))),
       stat('Measured volume',`${report.prior ? number.format(report.prior.volume) : '—'} → ${number.format(report.current.volume)}`,`${volume} · ${repVolume}`),
-      stat(activeTopic ? `${activeTopic.coachingLabel} coachings` : 'Topic coachings',counts && context.coachingLoaded ? `${counts.previous} → ${counts.current}` : '—',counts ? 'Prior → selected week · selected coaching types' : 'Choose Cash, Call Quality, or Wipers in Coaching impact')
+      stat(activeTopic ? `${activeTopic.coachingLabel} coachings` : 'Topic coachings',counts && context.coachingLoaded ? `${counts.previous} → ${counts.current}` : '—',counts ? 'Prior → selected week · selected coaching types' : 'Choose a topic under Scenario coaching records')
     );
     body.append(stats);
     if (hasComparison) body.append(muted(`Team movement: ${pp(report.performance)} from rate changes and ${pp(report.mix)} from opportunity mix.`));
@@ -166,9 +165,9 @@
     const heading = text('h3','Representative detail');
     heading.id = 'weeklyRepFocus'; heading.tabIndex = -1;
     body.append(heading);
-    const grid = table(['Representative','Prior week','Selected week','Team impact','Normal rate','Performance','To goal','Vs prior result']);
+    const grid = table(['Representative','Prior week','Selected week','Contribution to weekly change','Normal rate','Performance','To goal','Vs prior result']);
     for (const row of report.rows) {
-      const selected = addRow(grid.body,[row.name,pct(row.beforeRate),pct(row.afterRate),pp(row.contribution),
+      const selected = addRow(grid.body,[window.openSharedRep ? button(row.name,()=>window.openSharedRep(row.name,getStart()),"weeklyLink") : row.name,pct(row.beforeRate),pct(row.afterRate),pp(row.contribution),
         row.normWeeks ? `${pct(row.norm)} · ${row.normWeeks} wk` : '—',performanceBadge(row.classification),
         badge(gapLabel(row.goalGap,context.unit),tone(Math.sign(row.goalGap?.count))),
         badge(gapLabel(row.priorGap,context.unit),tone(Math.sign(row.priorGap?.count)))]);
@@ -196,7 +195,7 @@
     const filters = text('div',undefined,'weeklyCoachingControls');
     const choices = text('div',undefined,'weeklyTopicChoices');
     for (const [key,item] of Object.entries(core.topics)) {
-      const choice = button(item.label,() => {topic=key; paintDialog(); ui('weeklyTopic-'+key)?.focus();});
+      const choice = button(item.label,() => {topic=key; paintPanel(); ui('weeklyTopic-'+key)?.focus();});
       choice.id = 'weeklyTopic-'+key;
       choice.setAttribute('aria-pressed',String(key===topic));
       choices.append(choice);
@@ -232,30 +231,30 @@
       const grid = table(['Representative','Coaching records','Before','After','Average change','Documented coaching']);
       for (const rep of outcome.reps) {
         const total = rep.records.reduce((count,sample)=>count+sample.events.length,0);
-        addRow(grid.body,[rep.name,`${rep.coachingCount} of ${total} measured`,pct(rep.before),pct(rep.after),badge(pp(rep.delta),tone(rep.delta)),noteSamples(rep.records)]);
+        addRow(grid.body,[window.openSharedRep ? button(rep.name,()=>window.openSharedRep(rep.name,getStart(),topic),"weeklyLink") : rep.name,`${rep.coachingCount} of ${total} measured`,pct(rep.before),pct(rep.after),badge(pp(rep.delta),tone(rep.delta)),noteSamples(rep.records)]);
       }
       body.append(grid.wrapper);
     } else body.append(empty('No measurable coaching comparisons in this review.'));
     body.append(muted('Uses three calendar weeks on each side and skips weeks with no measurable volume. Same-topic coachings in one rep-week share one comparison. Each comparison is weighted by its smaller before/after volume. Other events can affect the measured change.'));
   }
 
-  function paintDialog() {
+  function paintPanel() {
     const body = ui('weeklyDashboardBody');
     const focusId = document.activeElement?.id;
-    ui('weeklyDashboardDates').textContent = range(getStart()) + ' vs ' + range(getStart()-core.week);
+    if (!report) {
+      body.replaceChildren(empty('No complete measured week. Try another KPI, a wider reporting window or including more representatives.'));
+      return;
+    }
+    if (!core.topics[topic]) topic = core.topics[context.activeTopic] ? context.activeTopic : 'consumer';
     for (const [id,key] of [['weeklyTabWeekly','weekly'],['weeklyTabCoaching','coaching']]) ui(id).setAttribute('aria-pressed',String(tab===key));
     body.replaceChildren();
     if (tab === 'weekly') paintWeekly(body);
     else paintCoaching(body);
     if (focusId && !document.activeElement?.id) ui(focusId)?.focus();
   }
-  function changeTab(next) { tab=next; paintDialog(); }
+  function changeTab(next) { tab=next; paintPanel(); }
   selector.addEventListener('change', () => { focusedRep=null; compact(); });
-  ui('weeklyExpand').addEventListener('click', () => {
-    topic=context.activeTopic || 'consumer';
-    changeTab('weekly');
-    dialog.showModal();
-  });
+  panel.addEventListener('toggle', () => { if (panel.open) paintPanel(); });
   ui('weeklyTabWeekly').addEventListener('click',() => changeTab('weekly'));
   ui('weeklyTabCoaching').addEventListener('click',() => changeTab('coaching'));
   window.KpiWeeklyView = Object.freeze({render});

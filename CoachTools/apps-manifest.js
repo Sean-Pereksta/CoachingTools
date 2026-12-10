@@ -209,7 +209,7 @@ window.COACHTOOLS_MANIFEST = {
     {
       "id": "coaching-gaps",
       "name": "Coaching Gaps",
-      "description": "Compare documented coaching, performance, QA, and checklist gaps.",
+      "description": "Explore timelines, team KPI Impact, coaching results, employee performance and analysis.",
       "file": "apps/coaching-gaps.html",
       "icon": "icons/horizon/coaching-gaps.png",
       "initials": "CG",
@@ -219,7 +219,15 @@ window.COACHTOOLS_MANIFEST = {
         "performance",
         "opportunities",
         "teams",
-        "corrective"
+        "corrective",
+        "KPI Impact",
+        "retail",
+        "referral",
+        "coaching",
+        "trend",
+        "weekly changes",
+        "employee view",
+        "analysis"
       ],
       "data": [
         "weeklyRetail",
@@ -232,7 +240,7 @@ window.COACHTOOLS_MANIFEST = {
       "featured": false,
       "preload": false,
       "order": 30,
-      "version": "1.0",
+      "version": "2.0",
       "enabled": true
     },
     {
@@ -259,35 +267,6 @@ window.COACHTOOLS_MANIFEST = {
       "preload": false,
       "order": 40,
       "version": "1.0",
-      "enabled": true
-    },
-    {
-      "id": "kpi-impact",
-      "name": "KPI Impact",
-      "description": "Measure KPI movement and the coaching associated with performance change.",
-      "file": "apps/kpi-impact-galactic.html",
-      "icon": "icons/horizon/kpi-impact.png",
-      "initials": "KI",
-      "category": "Performance",
-      "keywords": [
-        "kpi",
-        "impact",
-        "retail",
-        "referral",
-        "coaching",
-        "trend"
-      ],
-      "data": [
-        "weeklyRetail",
-        "weeklyReferral",
-        "documentedCoaching",
-        "checklist"
-      ],
-      "favorite": false,
-      "featured": false,
-      "preload": false,
-      "order": 50,
-      "version": "1.3",
       "enabled": true
     },
     {

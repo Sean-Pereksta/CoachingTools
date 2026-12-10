@@ -4,6 +4,20 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
 <meta name="coachtools-id" content="kpi-impact" />
+<meta name="coachtools-hidden" content="true" />
+<script>
+// The dashboard embeds this enhanced workspace. Keep bookmarks and older
+// launcher versions pointing at the same destination without losing scope.
+(() => {
+  const url = new URL(location.href);
+  if (url.searchParams.get('embedded') === '1') return;
+  const target = new URL('coaching-gaps.html', url);
+  target.search = url.search;
+  target.hash = url.hash;
+  target.searchParams.set('view', 'impact');
+  location.replace(target.href);
+})();
+</script>
 <meta name="coachtools-name" content="KPI Impact" />
 <meta name="coachtools-description" content="Measure KPI movement and the coaching associated with performance change." />
 <meta name="coachtools-category" content="Performance" />
@@ -49,15 +63,11 @@ html,body{height:100%;margin:0;overflow:hidden;background:#10383c}iframe{width:1
       let __enhancedHeatmapModel=null;
 
       function dateLabelFromWeekKey(wk){
-        const m=String(wk||'').match(/^(\\d{4})-W(\\d{1,2})$/);
-        if(!m) return String(wk||'—');
-        const y=Number(m[1]), n=Number(m[2]);
-        const jan4=new Date(Date.UTC(y,0,4));
-        const jan4Day=jan4.getUTCDay()||7;
-        const monday=new Date(jan4); monday.setUTCDate(jan4.getUTCDate()-(jan4Day-1)+((n-1)*7));
-        const sunday=new Date(monday); sunday.setUTCDate(monday.getUTCDate()+6);
+        const sunday=CoachToolsGapsWeeks.weekStartFromKey(wk);
+        if(!sunday) return String(wk||'-');
+        const saturday=new Date(sunday); saturday.setUTCDate(sunday.getUTCDate()+6);
         const f=x=>String(x).padStart(2,'0');
-        return f(monday.getUTCMonth()+1)+'/'+f(monday.getUTCDate())+'–'+f(sunday.getUTCMonth()+1)+'/'+f(sunday.getUTCDate());
+        return f(sunday.getUTCMonth()+1)+'/'+f(sunday.getUTCDate())+'-'+f(saturday.getUTCMonth()+1)+'/'+f(saturday.getUTCDate());
       }
       function dateLabelForPoint(p){
         return p?.weekLabel || dateLabelFromWeekKey(p?.weekKey);

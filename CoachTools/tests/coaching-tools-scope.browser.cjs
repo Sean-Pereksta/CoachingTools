@@ -132,7 +132,7 @@ async function testWipers(frame) {
   try {
     browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_PATH||undefined,args:['--no-sandbox']});
     for(const app of [
-      {id:'kpi-impact',file:'kpi-impact-galactic.html'}, {id:'qa-scores',file:'qa-scores.html'},
+      {id:'kpi-impact',file:'kpi-impact-galactic.html?embedded=1'}, {id:'qa-scores',file:'qa-scores.html'},
       {id:'coach-timeline',file:'coach-timeline.html'}, {id:'audit-checklist',file:'audit-checklist.html'}
     ].filter(app=>!process.env.COACHING_SCOPE_APP||app.id===process.env.COACHING_SCOPE_APP)) {
       const context=await browser.newContext(),page=await context.newPage(),errors=[];

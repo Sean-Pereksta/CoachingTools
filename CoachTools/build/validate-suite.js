@@ -139,7 +139,12 @@ const expectedMarkers = {
 };
 
 if (manifest) {
-  for (const app of manifest.apps || []) {
+  // The dashboard loads this workspace lazily. Continue validating the
+  // original nested frames and their imports after retiring the launcher tile.
+  const embeddedImpact = { id: 'kpi-impact', file: 'apps/kpi-impact-galactic.html',
+    data: ['weeklyRetail', 'weeklyReferral', 'documentedCoaching', 'checklist'] };
+  if (!exists(embeddedImpact.file)) fail('Missing embedded KPI Impact workspace.');
+  for (const app of [...(manifest.apps || []), embeddedImpact]) {
     if (!exists(app.file)) continue;
     const filePath = path.join(ROOT, app.file);
     const sources = localApplicationSources(filePath);
