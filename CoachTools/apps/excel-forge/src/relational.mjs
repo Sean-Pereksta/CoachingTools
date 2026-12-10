@@ -1466,7 +1466,7 @@ export const relationalActions = [
   full('fill-missing-field', 'Fill missing table values', 'Transform', 'Fill blank entries from the previous or next populated record or a configured constant.',
     [...cleanField, options('strategy', 'Fill method', [['down', 'Previous value'], ['up', 'Next value'], ['value', 'Fixed value']]), groupsField,
       field('value', 'Fixed value'), options('valueType', 'Fixed value type', ['text', 'number'])], 'Filled report', runFillEmpty),
-  full('rank', 'Rank Records', 'Analytics', 'Apply competition, dense, or ordinal rankings with multiple metrics and minimum sample rules.',
+  full('rank', 'Rank by a Column', 'Analytics', 'Rank records with multiple metrics and minimum sample rules.',
     [sortRules('metrics', 'Metrics and directions', 'desc'), ...rankFields.slice(1)], 'Ranked report', runRank),
   full('percentile-rank', 'Calculate percentile rank', 'Analytics', 'Calculate the percentile position of each qualifying row within its group.',
     rankFields.filter(item => item.key !== 'ties' && item.key !== 'result').concat(resultField('Percentile')), 'Percentiles',

@@ -32,7 +32,7 @@ test('new steps offer simple settings while saved configurations still default t
   for (const id of ['extract-unique', 'match-bring-columns', 'rank']) {
     const action = getAction(id);
     assert.equal(editorParams(action).setupMode, 'advanced');
-    assert.equal(editorParams(action, action.newStepParams).setupMode, 'columns');
+    assert.equal(editorParams(action, action.newStepParams).setupMode, id === 'match-bring-columns' ? 'guided' : 'columns');
   }
   const [match] = flow([simple('match-bring-columns', { rightSheet: 'Lookup' })]).steps;
   assert.deepEqual(priorInputContext([match], getAction), input);

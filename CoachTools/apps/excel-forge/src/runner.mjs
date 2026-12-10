@@ -215,7 +215,9 @@ export function mountRunner(container, { flow, createRun, mode = 'run', throughS
   status.setAttribute('aria-live', 'polite');
   const stepName = element('strong', '', 'Starting background worker');
   const counts = element('span', 'muted');
-  status.append(stepName, counts);
+  const branchStatus = element('span', 'muted');
+  branchStatus.hidden = true;
+  status.append(stepName, counts, branchStatus);
   const bar = element('progress', 'run-progress');
   bar.max = 1;
   bar.value = 0;
@@ -230,6 +232,8 @@ export function mountRunner(container, { flow, createRun, mode = 'run', throughS
   let runtime;
   let done = false;
   let progress = 0;
+  const visitedBranches = [];
+  let decisionsVisited = 0;
   function onEvent(event) {
     counts.textContent = `${(event.processed || 0).toLocaleString()} records processed · ${event.filesProcessed || 0} files · ${event.warningCount || 0} warnings`;
     if (event.type === 'step') {
@@ -243,6 +247,12 @@ export function mountRunner(container, { flow, createRun, mode = 'run', throughS
       progress = Math.max(progress, (event.index + proportion) / event.total);
       bar.value = progress;
       if (event.message) panel.lastElementChild.textContent = event.message;
+    }
+    if (event.type === 'branch') {
+      decisionsVisited++;
+      if (visitedBranches.length < 200) visitedBranches.push(event);
+      branchStatus.hidden = false;
+      branchStatus.textContent = event.pathId ? `Path taken: ${event.label}` : event.label;
     }
     if (event.type === 'log') {
       const item = element('li', `forge-run-log-${event.level}`, `${event.message}${event.elapsed == null ? '' : ` (${event.elapsed} ms)`}`);
@@ -261,6 +271,25 @@ export function mountRunner(container, { flow, createRun, mode = 'run', throughS
     if (result.status === 'completed' || result.status === 'tested') bar.value = 1;
     panel.replaceChildren(element('h2', '', label));
     if (result.message) panel.append(element('p', result.status === 'failed' ? 'forge-run-error' : 'muted', result.message));
+    branchStatus.hidden = true;
+    const branches = result.branchSelections ?? visitedBranches;
+    if (branches.length) {
+      const decisions = element('details', 'run-branch-details');
+      decisions.open = mode === 'test';
+      const total = result.branchSelectionCount ?? decisionsVisited;
+      decisions.append(element('summary', '', `Decision results (${total.toLocaleString()})`));
+      const list = element('ul', 'run-branch-list');
+      for (const outcome of branches) {
+        const row = element('li', '');
+        row.append(element('strong', '', outcome.label));
+        const skipped = outcome.skipped ? `${outcome.skipped} ${outcome.skipped === 1 ? 'path' : 'paths'} skipped` : '';
+        row.append(element('div', 'muted', [outcome.reason, skipped].filter(Boolean).join(' · ')));
+        list.append(row);
+      }
+      decisions.append(list);
+      if (branches.length < total) decisions.append(element('p', 'muted', `Showing the first ${branches.length} decisions.`));
+      panel.append(decisions);
+    }
     if (result.outputs?.length) {
       const list = element('ul', 'forge-run-outputs');
       for (const output of result.outputs) {
@@ -278,7 +307,9 @@ export function mountRunner(container, { flow, createRun, mode = 'run', throughS
       if (sample?.headers.length) panel.append(element('h3', '', sample.name), dataTable(sample));
     }
     panel.append(button('Download run log', () => {
-      const lines = [`${flow.name} · ${label}`, result.startedAt, ...(result.steps || []).map(item => `${item.level} | ${item.title || ''} | ${item.message}`)];
+      const stepLines = (result.steps || []).map(item => `${item.level} | ${item.title || ''} | ${item.message}`);
+      const branchLines = branches.map(item => `decision | ${item.label} | ${item.reason}`);
+      const lines = [`${flow.name} · ${label}`, result.startedAt, ...stepLines, ...branchLines];
       download('Excel-Forge-Run-Log.txt', lines.join('\n'), 'text/plain');
     }));
     onResult?.(result);

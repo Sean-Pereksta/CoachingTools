@@ -449,7 +449,7 @@ const bookActions = [
       for (const source of sources) for (const sheet of source.worksheets) copySheet(sheet, result, uniqueSheetName(result, sheet.name));
       ctx.addBook(p.alias, result);
     }),
-  action('export-workbook', 'Export workbook or delimited file', 'Output', 'Create a separate downloadable XLSX, CSV or TSV output.',
+  action('export-workbook', 'Save the Excel File', 'Output', 'Export workbook results as a downloadable Excel, CSV or TSV file.',
     [...sheetFields, ...outputFields], async (ctx, p) => {
       const book = ctx.book(p.book);
       const selected = clean(p.sheet);

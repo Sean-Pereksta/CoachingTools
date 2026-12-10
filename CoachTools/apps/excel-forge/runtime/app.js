@@ -184,7 +184,153 @@ function compileCondition(expression) {
   return variables => Boolean(condition(variables));
 }
 
+const conditionOperators = {
+  is: { label: 'is', syntax: '=' },
+  isNot: { label: 'is not', syntax: '!=' },
+  greater: { label: 'is greater than', syntax: '>' },
+  atLeast: { label: 'is at least', syntax: '>=' },
+  less: { label: 'is less than', syntax: '<' },
+  atMost: { label: 'is at most', syntax: '<=' },
+  after: { label: 'is after', syntax: '>' },
+  before: { label: 'is before', syntax: '<' },
+  contains: { label: 'contains', syntax: 'CONTAINS' },
+  blank: { label: 'is blank', unary: true },
+  present: { label: 'has a value', unary: true },
+};
+
+const operatorsByType = {
+  number: ['is', 'isNot', 'greater', 'atLeast', 'less', 'atMost', 'blank', 'present'],
+  date: ['is', 'isNot', 'after', 'before', 'blank', 'present'],
+  boolean: ['is', 'isNot', 'blank', 'present'],
+  choice: ['is', 'isNot', 'blank', 'present'],
+  list: ['contains'],
+  record: ['blank', 'present'],
+  text: ['is', 'isNot', 'contains', 'blank', 'present'],
+};
+
+const operatorsForCondition = type => Object.hasOwn(operatorsByType, type) ? operatorsByType[type] : operatorsByType.text;
+
+function guidedConditionExpression(guidance) {
+  if (!Array.isArray(guidance?.rules) || !guidance.rules.length) return '';
+  const expressions = [];
+  for (const rule of guidance.rules) {
+    if (!rule?.source || !operatorsForCondition(rule.type).includes(rule.operator)) return '';
+    let source;
+    try { source = `{{${variableKey(rule.source)}}}`; }
+    catch { return ''; }
+    const operator = conditionOperators[rule.operator];
+    if (operator.unary) {
+      const check = ['text', 'date', 'choice'].includes(rule.type) ? `(${source} = EMPTY OR ${source} = "")` : `${source} = EMPTY`;
+      expressions.push(rule.operator === 'blank' ? check : `NOT ${check}`);
+      continue;
+    }
+    const value = rule.value;
+    if (value == null || value === '') return '';
+    let literal;
+    if (rule.type === 'number') {
+      if (!String(value).trim() || !Number.isFinite(Number(value))) return '';
+      literal = String(Number(value));
+    } else if (rule.type === 'boolean') {
+      if (typeof value !== 'boolean') return '';
+      literal = value ? 'TRUE' : 'FALSE';
+    } else {
+      literal = `"${String(value).replace(/[\\"]/g, '\\$&')}"`;
+    }
+    expressions.push(`${source} ${operator.syntax} ${literal}`);
+  }
+  return expressions.join(guidance.mode === 'any' ? ' OR ' : ' AND ');
+}
+
+function guidedConditionFor(params) {
+  const guidance = params?.guidedCondition;
+  if (!Array.isArray(guidance?.rules)) return null;
+  return guidedConditionExpression(guidance) === (params.condition || '') ? guidance : null;
+}
+
+function branchConditionSummary(params) {
+  const guidance = guidedConditionFor(params);
+  if (!guidance) return String(params?.condition || '').trim();
+  if (!params.condition) return '';
+  return guidance.rules.map(rule => {
+    const operator = conditionOperators[rule.operator];
+    const value = typeof rule.value === 'boolean' ? (rule.value ? 'Yes' : 'No') : String(rule.value ?? '');
+    return `${rule.label || rule.source} ${operator.label}${operator.unary ? '' : ` ${value}`}`;
+  }).join(guidance.mode === 'any' ? ' or ' : ' and ');
+}
+
+function branchPathLabel(step, number) {
+  return step.params?.pathLabel || step.title || (step.action === 'else' ? 'Otherwise' : `Path ${number}`);
+}
+
 const controlActions = new Set(['if', 'else-if', 'else', 'end-if', 'repeat', 'end-repeat', 'for-each', 'end-for-each']);
+
+function stepScopes(steps) {
+  let scope = { opener: '', parent: null };
+  const scopes = [];
+  for (const step of steps) {
+    const action = step?.enabled === false ? '' : step?.action;
+    if (scope.opener === 'if' && ['else-if', 'else', 'end-if'].includes(action)) scope = scope.parent;
+    else if (scope.opener && action === `end-${scope.opener}`) scope = scope.parent;
+    scopes.push(scope);
+    if (['if', 'else-if', 'else', 'repeat', 'for-each'].includes(action)) {
+      scope = { opener: action === 'else-if' || action === 'else' ? 'if' : action, parent: scope };
+    }
+  }
+  scopes.push(scope);
+  return scopes;
+}
+
+function stepsAvailableAt(steps, index, scopes = stepScopes(steps)) {
+  const visibleScopes = new Set();
+  for (let scope = scopes[index]; scope; scope = scope.parent) visibleScopes.add(scope);
+  return steps.slice(0, index).filter((step, earlier) => step && step.enabled !== false && !step.runWhen && !controlActions.has(step.action) && visibleScopes.has(scopes[earlier]));
+}
+
+const answerTypes = {
+  'choose-option': ['choice', 'Question'],
+  'choose-options': ['list', 'Multiple-choice question'],
+  confirm: ['boolean', 'Yes/No question'],
+  'enter-text': ['text', 'Text question'],
+  'enter-number': ['number', 'Number question'],
+  'enter-date': ['date', 'Date question'],
+  'enter-date-range': ['record', 'Date range question'],
+  'select-columns': ['list', 'Selected columns'],
+  'select-worksheet': ['text', 'Selected sheet'],
+  'request-output-name': ['text', 'Output name'],
+  'set-variable': ['text', 'Saved value'],
+};
+
+const matchResultLabels = {
+  total: 'Names checked', matched: 'Names matched', unmatched: 'Names with no match',
+  ambiguous: 'Names without a unique match', duplicates: 'Names with repeat matches', invalid: 'Names with unavailable calculations',
+};
+
+const branchQuestionOptions = step => [...new Set(String(step?.params?.options ?? '').split(/\r?\n/).map(value => value.trim()).filter(Boolean))];
+
+function branchStepValues(step) {
+  const params = step?.params || {};
+  if (step?.action === 'match-bring-columns' && params.setupMode === 'guided') {
+    const root = params.matchResult || 'matchResult';
+    return Object.entries(matchResultLabels).map(([name, label]) => ({ source: `${root}.${name}`, type: 'number', label, context: step.title || root }));
+  }
+  if (!Object.hasOwn(answerTypes, step?.action)) return [];
+  const [type, fallback] = answerTypes[step.action];
+  const source = params.variable || 'answer';
+  const label = params.title || step.title || fallback;
+  if (step.action === 'enter-date-range' && !params.optional) {
+    return ['start', 'end'].map(part => ({ source: `${source}.${part}`, type: 'date', label: `${label} (${part} date)` }));
+  }
+  const outputType = step.action === 'set-variable' && ['number', 'boolean', 'list'].includes(params.valueType) ? params.valueType : type;
+  return [{ source, type: outputType, label, options: branchQuestionOptions(step) }];
+}
+
+function branchValuesAt(steps, index, scopes) {
+  const values = new Map();
+  for (const step of stepsAvailableAt(steps, index, scopes)) {
+    for (const value of branchStepValues(step)) values.set(value.source, value);
+  }
+  return [...values.values()];
+}
 
 function indexControls(steps) {
   const links = new Map();
@@ -212,7 +358,10 @@ function indexControls(steps) {
       return;
     }
     stack.pop();
-    block.branches.forEach((branch, position) => links.set(branch, { head: block.head, next: block.branches[position + 1] ?? index, end: index }));
+    block.branches.forEach((branch, position) => links.set(branch, {
+      head: block.head, next: block.branches[position + 1] ?? index, end: index,
+      ordinal: position + 1, pathCount: block.branches.length,
+    }));
     links.set(index, { head: block.head, end: index });
   });
   for (const block of stack) issue(steps[block.head], `Add the matching End ${block.id === 'for-each' ? 'For Each' : block.id} action.`);
@@ -231,6 +380,7 @@ function checkFlow(flow, registry, through = Infinity) {
   if (flow.steps.length > 5000) add(null, 'A workflow may contain at most 5,000 steps.');
   if (!flow.steps.some(step => step?.enabled !== false && step?.action)) add(null, 'Add at least one enabled step.');
   const ids = new Set();
+  const scopes = stepScopes(flow.steps);
   for (const [index, step] of flow.steps.entries()) {
     if (typeof step?.id !== 'string' || !step.id || ids.has(step.id)) {
       add(step?.id ?? null, 'Every step needs a distinct ID.');
@@ -253,7 +403,21 @@ function checkFlow(flow, registry, through = Infinity) {
         if (controlActions.has(step.action)) throw new Error('Put the condition in the branch action itself.');
         compileCondition(step.runWhen);
       }
-      if (step.action === 'if' || step.action === 'else-if') compileCondition(step.params?.condition);
+      if (step.action === 'if' || step.action === 'else-if') {
+        const setup = guidedConditionFor(step.params);
+        if (setup && !step.params.condition) throw new Error('Choose what to check and complete each rule for this path.');
+        compileCondition(step.params?.condition);
+        if (setup) {
+          const choices = new Map(branchValuesAt(flow.steps, index, scopes).map(value => [value.source, value]));
+          for (const rule of setup.rules) {
+            const choice = choices.get(rule.source);
+            if (!choice || choice.type !== rule.type) throw new Error(`“${rule.label || rule.source}” is unavailable here. Choose an answer or result from an earlier step on this path.`);
+            if (choice.type === 'choice' && !conditionOperators[rule.operator].unary && !choice.options.includes(rule.value)) {
+              throw new Error(`“${rule.value}” is unavailable as a choice for “${choice.label}”. Select one of its current answers.`);
+            }
+          }
+        }
+      }
       if (action.validate) for (const error of action.validate(step.params || {}) || []) add(step.id, error);
     } catch (error) { add(step.id, error.message); }
   }
@@ -274,7 +438,7 @@ function checkFlow(flow, registry, through = Infinity) {
   return { errors, warnings };
 }
 
-return {"SCHEMA_VERSION":SCHEMA_VERSION,"variableKey":variableKey,"interpolate":interpolate,"compileCondition":compileCondition,"controlActions":controlActions,"indexControls":indexControls,"checkFlow":checkFlow};
+return {"SCHEMA_VERSION":SCHEMA_VERSION,"variableKey":variableKey,"interpolate":interpolate,"compileCondition":compileCondition,"conditionOperators":conditionOperators,"operatorsForCondition":operatorsForCondition,"guidedConditionExpression":guidedConditionExpression,"guidedConditionFor":guidedConditionFor,"branchConditionSummary":branchConditionSummary,"branchPathLabel":branchPathLabel,"controlActions":controlActions,"stepsAvailableAt":stepsAvailableAt,"branchQuestionOptions":branchQuestionOptions,"branchStepValues":branchStepValues,"branchValuesAt":branchValuesAt,"indexControls":indexControls,"checkFlow":checkFlow};
 })();
 __modules["xlsx-address.mjs"] = (() => {
 const MAX_ROW = 1048576;
@@ -4597,7 +4761,7 @@ const bookActions = [
       for (const source of sources) for (const sheet of source.worksheets) copySheet(sheet, result, uniqueSheetName(result, sheet.name));
       ctx.addBook(p.alias, result);
     }),
-  action('export-workbook', 'Export workbook or delimited file', 'Output', 'Create a separate downloadable XLSX, CSV or TSV output.',
+  action('export-workbook', 'Save the Excel File', 'Output', 'Export workbook results as a downloadable Excel, CSV or TSV file.',
     [...sheetFields, ...outputFields], async (ctx, p) => {
       const book = ctx.book(p.book);
       const selected = clean(p.sheet);
@@ -6073,14 +6237,14 @@ const coreActions = [
   entry('instructions', 'Interactions', 'Display instructions', 'Pause to show what the person running the flow needs to know.', prompts, async (ctx, p) => {
     await ctx.prompt({ kind: 'message', title: labelFor(p, 'Instructions'), description: p.message, image: p.image });
   }),
-  fileRequest('request-file', 'Request file', 'Request an XLSX, CSV, or TSV workbook at this point in the flow.', false),
+  fileRequest('request-file', 'Ask for a File', 'Request an Excel workbook, CSV file, or TSV file when the flow reaches this step.', false),
   fileRequest('request-files', 'Request multiple files', 'Request a set of workbooks and store their aliases for a later loop.', true),
   fileRequest('request-folder', 'Request folder', 'Import supported reports from a selected folder.', true, true),
   ask('enter-text', 'Enter text', 'Ask for a name, title or another text value.', 'text', [text('value', 'Default value')]),
   ask('enter-number', 'Enter number', 'Ask for a numeric value such as a goal or minimum sample size.', 'number', [number('value', 'Default number'), number('minimum', 'Minimum'), number('maximum', 'Maximum')]),
   ask('enter-date', 'Select date', 'Collect a reporting date as a YYYY-MM-DD value.', 'date', [text('value', 'Default date')]),
   ask('enter-date-range', 'Select date range', 'Store both dates using the variable’s .start and .end fields.', 'date-range'),
-  ask('choose-option', 'Choose option', 'Choose one value from a configurable list.', 'select', [multiline('options', 'Choices (one per line)')]),
+  ask('choose-option', 'Ask a Question', 'Let the person running the flow choose one answer from a list.', 'select', [multiline('options', 'Answers (one per line)')]),
   ask('choose-options', 'Select multiple options', 'Store a list of checked values for a later step or loop.', 'checklist', [multiline('options', 'Choices (one per line)')]),
   ask('request-output-name', 'Request output name', 'Use a custom name in later export actions.', 'text', [text('value', 'Default filename', 'Report')]),
   entry('select-worksheet', 'Interactions', 'Select worksheet', 'Let the person running the flow select a sheet from an imported workbook.', [book, ...prompts, variable, optional], async (ctx, p) => {
@@ -6101,7 +6265,7 @@ const coreActions = [
     const answer = await ctx.prompt({ kind: 'form', title: labelFor(p, 'Select columns'), description: p.message, image: p.image, optional: p.optional, fields: [{ key: 'value', label: 'Columns', type: 'checklist', options, required: true }] });
     ctx.vars[variableKey(p.variable)] = answer?.value ?? [];
   }),
-  entry('confirm', 'Interactions', 'Confirm decision', 'Ask a yes/no question and store the answer for a branch.', [...prompts, variable], async (ctx, p) => {
+  entry('confirm', 'Interactions', 'Ask a Yes/No Question', 'Ask for confirmation or use the answer to choose what happens next.', [...prompts, variable], async (ctx, p) => {
     ctx.vars[variableKey(p.variable)] = await ctx.prompt({ kind: 'confirm', title: labelFor(p, 'Continue?'), description: p.message, image: p.image });
   }),
   entry('review-data', 'Interactions', 'Review data', 'Show a sample of an intermediate worksheet and pause for approval.', [book, sheet, ...prompts], async (ctx, p) => {
@@ -6129,7 +6293,7 @@ const coreActions = [
     if (p.valueType === 'empty') value = null;
     ctx.vars[variableKey(p.variable)] = value;
   }),
-  control('if', 'If', 'Run the following steps when a condition is met.', [text('condition', 'Condition', '', 'Example: reportType = "Retail" AND opportunities >= 20')]),
+  control('if', 'Choose What Happens Next', 'Add different paths based on an earlier answer or result.', [text('condition', 'Condition', '', 'Example: reportType = "Retail" AND opportunities >= 20')]),
   control('else-if', 'Else if', 'Check another condition when the earlier branch did not run.', [text('condition', 'Condition')]),
   control('else', 'Else', 'Run these steps when no earlier branch matched.'),
   control('end-if', 'End if', 'Close the current conditional block.'),
@@ -7622,7 +7786,7 @@ const relationalActions = [
   full('fill-missing-field', 'Fill missing table values', 'Transform', 'Fill blank entries from the previous or next populated record or a configured constant.',
     [...cleanField, options('strategy', 'Fill method', [['down', 'Previous value'], ['up', 'Next value'], ['value', 'Fixed value']]), groupsField,
       field('value', 'Fixed value'), options('valueType', 'Fixed value type', ['text', 'number'])], 'Filled report', runFillEmpty),
-  full('rank', 'Rank Records', 'Analytics', 'Apply competition, dense, or ordinal rankings with multiple metrics and minimum sample rules.',
+  full('rank', 'Rank by a Column', 'Analytics', 'Rank records with multiple metrics and minimum sample rules.',
     [sortRules('metrics', 'Metrics and directions', 'desc'), ...rankFields.slice(1)], 'Ranked report', runRank),
   full('percentile-rank', 'Calculate percentile rank', 'Analytics', 'Calculate the percentile position of each qualifying row within its group.',
     rankFields.filter(item => item.key !== 'ties' && item.key !== 'result').concat(resultField('Percentile')), 'Percentiles',
@@ -10208,8 +10372,494 @@ const pivotAction = {
 
 return {"pivotAction":pivotAction};
 })();
+__modules["guided-lookup.mjs"] = (() => {
+const { writeCells } = __modules["destination.mjs"];
+
+const { variableKey } = __modules["flow.mjs"];
+
+const { compileExpression, employeeName, numeric } = __modules["relational.mjs"];
+
+const { rawValue, usedBounds } = __modules["workbooks.mjs"];
+
+const { addressOf, columnLetter, columnNumber, MAX_ROW, rowNumber } = __modules["xlsx-address.mjs"];
+
+
+const guidedLookupDefaults = {
+  setupMode: 'guided',
+  statsType: 'worksheet',
+  reportHeaderRow: 1,
+  statsHeaderRow: 1,
+  nameFormat: 'same',
+  repeated: 'review',
+  dateMode: 'none',
+  lastDays: 30,
+  matchResult: 'matchResult',
+  outputs: [{ mode: 'copy', column: '', name: '' }],
+};
+
+const clean = value => String(value ?? '').trim();
+const fold = value => clean(value).toWellFormed().normalize('NFKC').replace(/\s+/g, ' ').toLowerCase();
+const dateParts = new Intl.DateTimeFormat('en-US', { year: 'numeric', month: '2-digit', day: '2-digit' });
+const formats = { number: '0.00', integer: '0', percent: '0.0%' };
+const maxCells = 2_000_000;
+const sampleSize = 24;
+const operators = {
+  add: (left, right) => left + right,
+  subtract: (left, right) => left - right,
+  multiply: (left, right) => left * right,
+  divide: (left, right) => right === 0 ? null : left / right,
+};
+const symbol = { add: '+', subtract: '−', multiply: '×', divide: '÷' };
+
+function pickedHeading(value) {
+  return 'header:' + encodeURIComponent(String(value).toWellFormed());
+}
+
+function decoded(value) {
+  try { return decodeURIComponent(value); }
+  catch { return value; }
+}
+
+function exactHeading(reference) {
+  return reference.startsWith('header:') ? decoded(reference.slice(7)) : '';
+}
+
+function sheetColumn(sheet, value, headerRow, label, allowRange = false) {
+  const reference = clean(value);
+  if (!reference) throw new Error('Choose ' + label + '.');
+  const explicitHeading = exactHeading(reference);
+  const positional = /^[#$]?([A-Z]{1,3})(?:\$?(\d+))?(?::\$?([A-Z]{1,3})(?:\$?(\d+))?)?$/i.exec(reference);
+  const bare = /^[A-Z]{1,3}$/i.test(reference);
+  const heading = explicitHeading || (!positional || bare ? reference : '');
+  if (heading) {
+    const columns = [];
+    sheet.findRow(headerRow)?.eachCell((cell, column) => {
+      if (fold(rawValue(cell)) === fold(heading)) columns.push(column);
+    });
+    if (columns.length === 1) return { column: columns[0], first: headerRow + 1, last: MAX_ROW };
+    if (columns.length > 1) throw new Error('“' + heading + '” appears twice or more on ' + sheet.name + '. Choose its column letter.');
+    if (!bare) throw new Error('Could not find “' + heading + '” on row ' + headerRow + ' of ' + sheet.name + '. Check the heading row or choose a column letter.');
+  }
+  const [, letter, firstRow, endLetter, endRow] = positional;
+  if (endLetter && (!allowRange || letter.toUpperCase() !== endLetter.toUpperCase())) {
+    throw new Error('Choose a single column for ' + label + '.');
+  }
+  const first = firstRow ? rowNumber(firstRow) : headerRow + 1;
+  const last = endRow ? rowNumber(endRow) : MAX_ROW;
+  if (last < first) throw new Error('Choose an ending row below the first row for ' + label + '.');
+  return { column: columnNumber(letter), first, last };
+}
+
+function cellValue(row, column) {
+  if (!column) return null;
+  const cell = row?.findCell(column);
+  return cell?.isMerged && cell.master !== cell ? null : rawValue(cell);
+}
+
+function sourceReference(value, saved) {
+  const reference = clean(value);
+  if (/^[#$]?[A-Z]{1,3}\$?\d+$/i.test(reference)) {
+    return (saved ? '' : '#') + reference.replace(/[#$\d]/g, '').toUpperCase();
+  }
+  return saved ? reference.replace(/^[#$]/, '') : reference;
+}
+
+function columnTitle(reference) {
+  const cleanRef = clean(reference);
+  const verified = /^column:([A-Z]+):(.*)$/.exec(cleanRef);
+  return exactHeading(cleanRef) || (verified ? decoded(verified[2]) || verified[1] : cleanRef);
+}
+
+function worksheetHeading(sheet, headerRow, column) {
+  return clean(cellValue(sheet.findRow(headerRow), column)) || columnLetter(column);
+}
+
+function day(value) {
+  if (value instanceof Date) return Number.isFinite(+value) ? value.toISOString().slice(0, 10) : '';
+  if (typeof value === 'number' && value >= 1 && value <= 2_958_465) {
+    const serial = Math.floor(value);
+    if (serial === 60) return '';
+    return new Date(Date.UTC(1899, 11, 31) + (serial < 60 ? serial : serial - 1) * 86_400_000).toISOString().slice(0, 10);
+  }
+  const text = clean(value);
+  const iso = /^(\d{4})-(\d{2})-(\d{2})(?:[T ].*)?$/.exec(text);
+  const american = /^(\d{1,2})[/-](\d{1,2})[/-](\d{4}|\d{2})(?:[T ].*)?$/.exec(text);
+  if (!iso && !american) return '';
+  let [year, month, date] = iso ? iso.slice(1).map(Number) : [american[3], american[1], american[2]].map(Number);
+  if (american && american[3].length === 2) year += year >= 70 ? 1900 : 2000;
+  const time = new Date(0);
+  time.setUTCFullYear(year, month - 1, date);
+  return time.getUTCFullYear() === year && time.getUTCMonth() === month - 1 && time.getUTCDate() === date
+    ? time.toISOString().slice(0, 10) : '';
+}
+
+function dateLimit(value, label) {
+  const result = clean(value);
+  if (result && (!/^\d{4}-\d{2}-\d{2}$/.test(result) || day(result) !== result)) {
+    throw new Error('Enter a valid ' + label + ' as YYYY-MM-DD.');
+  }
+  return result;
+}
+
+function localDay(date) {
+  const parts = Object.fromEntries(dateParts.formatToParts(date).map(part => [part.type, part.value]));
+  return [parts.year.padStart(4, '0'), parts.month, parts.day].join('-');
+}
+
+function lookupDates(ctx, p) {
+  if (p.dateMode === 'none') return { startDate: '', endDate: '' };
+  if (p.dateMode === 'range') {
+    const startDate = dateLimit(p.startDate, 'start date');
+    const endDate = dateLimit(p.endDate, 'end date');
+    if (!startDate && !endDate) throw new Error('Enter a start date, an end date, or both.');
+    if (startDate && endDate && startDate > endDate) throw new Error('Start date must be on or before the end date.');
+    return { startDate, endDate };
+  }
+  if (p.dateMode !== 'last-days') throw new Error('Choose how to limit the dates.');
+  const days = Number(p.lastDays);
+  if (!Number.isInteger(days) || days < 1 || days > 36_600) throw new Error('Enter a whole number from 1 to 36,600 days.');
+  const current = new Date(ctx.today());
+  const endDate = localDay(current);
+  current.setDate(current.getDate() - days + 1);
+  return { startDate: localDay(current), endDate };
+}
+
+function matchKey(name, second, p) {
+  const primary = p.nameFormat === 'switch' ? employeeName(name) : fold(name);
+  const extra = fold(second);
+  if (!primary || (p.statsKey2 && !extra)) return '';
+  return p.statsKey2 ? JSON.stringify([primary, extra]) : primary;
+}
+
+function expressionColumns(expression, useColumn) {
+  // Skip bracketed text inside quoted strings. The shared parser validates the resulting expression.
+  const token = /"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\[([^\]]+)\]/g;
+  return expression.replace(token, (whole, reference) => {
+    if (!reference) return whole;
+    const column = clean(reference);
+    return '[Input ' + (useColumn(column.startsWith('#') ? column : pickedHeading(column)) + 1) + ']';
+  });
+}
+
+function lookupPlan(p, ctx) {
+  const columns = [];
+  const useColumn = value => {
+    const reference = sourceReference(value, p.statsType === 'saved');
+    if (!reference) throw new Error('Choose a stats column to use.');
+    const existing = columns.indexOf(reference);
+    if (existing >= 0) return existing;
+    return columns.push(reference) - 1;
+  };
+  const key = useColumn(p.statsKey);
+  const extra = p.statsKey2 ? useColumn(p.statsKey2) : -1;
+  const date = p.repeated === 'latest' || p.dateMode !== 'none' ? useColumn(p.dateColumn) : -1;
+  if (!Array.isArray(p.outputs) || !p.outputs.length) throw new Error('Add at least one column to your report.');
+  const outputs = p.outputs.map(output => {
+    const mode = output.mode || 'copy';
+    const name = clean(output.name);
+    const format = formats[output.format] || null;
+    if (mode === 'copy') return { mode, name, format, index: useColumn(output.column), aggregate: output.aggregate };
+    if (mode === 'math') {
+      if (!name) throw new Error('Give each calculated column a name.');
+      if (!Object.hasOwn(operators, output.operator)) throw new Error('Choose how to calculate “' + name + '”.');
+      return { mode, name, format, left: useColumn(output.left), right: useColumn(output.right), operator: output.operator };
+    }
+    if (mode === 'expression') {
+      if (!name) throw new Error('Give each calculated column a name.');
+      const expression = expressionColumns(clean(output.expression).replace(/^=/, ''), useColumn);
+      const calculate = compileExpression(expression, columns.map((_, index) => 'Input ' + (index + 1)), ctx.vars);
+      return { mode, name, format, calculate, combine: output.aggregate === 'sum' };
+    }
+    throw new Error('Choose how to add “' + (name || 'the new column') + '”.');
+  });
+  return { columns, outputs, key, extra, date };
+}
+
+function rosterRows(sheet, p) {
+  const headerRow = rowNumber(p.reportHeaderRow || 1);
+  const key = sheetColumn(sheet, p.reportKey, headerRow, 'the column with names or IDs on your report', true);
+  const extra = p.reportKey2 ? sheetColumn(sheet, p.reportKey2, headerRow, 'the second match column on your report').column : 0;
+  const roster = [];
+  sheet.eachRow((row, number) => {
+    if (number < key.first || number > key.last) return;
+    const name = cellValue(row, key.column);
+    if (!clean(name)) return;
+    roster.push({ number, name: clean(name), key: matchKey(name, cellValue(row, extra), p) });
+  });
+  if (!roster.length) throw new Error('No names or IDs were found in the selected column of ' + sheet.name + '.');
+  return { roster, first: key.first, headerRow };
+}
+
+function collectMatching(rows, plan, p) {
+  const groups = new Map(rows.map(item => item.key).filter(Boolean).map(key => [key, []]));
+  let found = 0;
+  return {
+    groups,
+    add(values, date) {
+      const key = matchKey(values[plan.key], values[plan.extra], p);
+      const matches = groups.get(key);
+      if (!matches) return;
+      if (p.repeated === 'first' && matches.length >= 2) return;
+      if (++found * plan.columns.length > maxCells) {
+        throw new Error('Too many stats matched to fit in memory. Limit the dates or choose fewer columns.');
+      }
+      matches.push({ values, date });
+    },
+  };
+}
+
+function readWorksheetStats(ctx, p, plan, dates, collection) {
+  const sheet = ctx.sheet(p.statsBook || p.book, p.statsSheet);
+  const header = rowNumber(p.statsHeaderRow || 1);
+  const entry = sheetColumn(sheet, p.statsKey, header, 'the names or IDs column in the stats', true);
+  const locations = plan.columns.map((value, index) => index === plan.key ? entry.column : sheetColumn(sheet, value, header, 'stats column “' + columnTitle(value) + '”').column);
+  const columnFormats = plan.columns.map(() => new Set());
+  const limitingDates = Boolean(dates.startDate || dates.endDate);
+  sheet.eachRow((row, number) => {
+    if (number < entry.first || number > entry.last) return;
+    const key = matchKey(cellValue(row, locations[plan.key]), cellValue(row, locations[plan.extra]), p);
+    if (!collection.groups.has(key)) return;
+    const date = plan.date < 0 ? '' : day(cellValue(row, locations[plan.date]));
+    if (limitingDates && (!date || date < dates.startDate || (dates.endDate && date > dates.endDate))) return;
+    const values = locations.map((column, index) => {
+      const value = cellValue(row, column);
+      if (typeof value === 'number' || value instanceof Date) columnFormats[index].add(row.findCell(column)?.numFmt || '');
+      return value;
+    });
+    collection.add(values, date);
+  });
+  return {
+    headers: locations.map(column => worksheetHeading(sheet, header, column)),
+    formats: columnFormats.map(items => items.size === 1 ? items.values().next().value : null),
+  };
+}
+
+async function readSavedStats(ctx, p, plan, dates, collection) {
+  const filterPrimaryKeys = !p.statsKey2 && p.nameFormat !== 'switch';
+  const columns = plan.columns;
+  const sourceId = clean(p.sourceId);
+  const sourceSheet = clean(p.sourceSheet);
+  const opened = await ctx.savedData({
+    type: 'open', sourceId, sourceSheet, columns, matchMode: 'all',
+    matchColumn: filterPrimaryKeys ? columns[plan.key] : '',
+    keys: filterPrimaryKeys ? [...collection.groups.keys()] : null,
+    dateColumn: plan.date < 0 ? '' : columns[plan.date], ...dates,
+  });
+  const cursor = opened?.cursor;
+  if (!cursor) throw new Error('Could not open the saved stats. Check which file you chose.');
+  try {
+    if (!Array.isArray(opened.headers) || opened.headers.length !== columns.length) {
+      throw new Error('The saved stats did not return the selected columns.');
+    }
+    for (;;) {
+      const page = await ctx.savedData({ type: 'next', cursor });
+      if (!Array.isArray(page?.rows) || typeof page.done !== 'boolean') throw new Error('Could not read a batch of saved stats.');
+      for (const { values } of page.rows) {
+        if (!Array.isArray(values) || values.length !== columns.length) throw new Error('A saved stats row is missing requested columns.');
+        collection.add(values, plan.date < 0 ? '' : day(values[plan.date]));
+      }
+      ctx.progress(opened.total ? Math.min(90, 90 * (page.scanned || 0) / opened.total) : 0, 100,
+        'Reading saved stats' + (Number.isFinite(page.scanned) ? ' (' + page.scanned.toLocaleString() + ' rows checked)' : '') + '.');
+      if (page.done) break;
+    }
+    return { headers: opened.headers, formats: [] };
+  } finally {
+    await ctx.savedData({ type: 'close', cursor }).catch(() => {});
+  }
+}
+
+function newest(matches) {
+  let latest = matches[0];
+  let tied = false;
+  for (const row of matches) {
+    if (!row.date) return [];
+    if (row === latest) continue;
+    if (row.date > latest.date) {
+      latest = row;
+      tied = false;
+    } else if (row.date === latest.date) tied = true;
+  }
+  return tied ? [] : [latest];
+}
+
+const finite = value => typeof value !== 'number' || Number.isFinite(value) ? value : null;
+
+function numberValue(value) {
+  const raw = clean(value);
+  return numeric(typeof value === 'string' && /^[+-]?\d{1,3}(?:,\d{3})+(?:\.\d+)?%?$/.test(raw) ? raw.replaceAll(',', '') : value);
+}
+
+function valuesAt(matches, index, operation) {
+  if (matches.length === 1) return matches[0].values[index];
+  if (operation === 'first') return matches[0].values[index];
+  const values = matches.map(item => numberValue(item.values[index]));
+  if (values.some(value => value == null)) return null;
+  const total = values.reduce((sum, value) => sum + value, 0);
+  return operation === 'average' ? total / values.length : total;
+}
+
+function compute(output, matches, columns) {
+  if (output.mode === 'copy') {
+    if (matches.length > 1 && !['sum', 'average', 'first'].includes(output.aggregate)) return { value: null, issue: 'Choose how to combine this column' };
+    const value = finite(valuesAt(matches, output.index, output.aggregate));
+    return { value, issue: value == null && matches.length > 1 ? 'Missing or non-numeric stats' : '' };
+  }
+  if (output.mode === 'math') {
+    const left = numberValue(valuesAt(matches, output.left, 'sum'));
+    const right = numberValue(valuesAt(matches, output.right, 'sum'));
+    if (left == null || right == null) return { value: null, issue: 'Missing or non-numeric calculation input' };
+    if (output.operator === 'divide' && right === 0) return { value: null, issue: 'Cannot divide by zero' };
+    const value = finite(operators[output.operator](left, right));
+    return { value, issue: value == null ? 'Calculation result is out of range' : '' };
+  }
+  if (matches.length > 1 && !output.combine) return { value: null, issue: 'Choose how to combine this calculation' };
+  const values = matches.length > 1 ? columns.map((_, index) => finite(valuesAt(matches, index, 'sum'))) : matches[0].values;
+  const result = finite(output.calculate(values));
+  return { value: result, issue: result == null ? 'Calculation returned a blank or invalid value' : '' };
+}
+
+function validateGuidedLookup(raw) {
+  if (raw.setupMode !== 'guided') return [];
+  const p = { ...guidedLookupDefaults, ...raw };
+  const issues = [];
+  if (!clean(p.reportKey)) issues.push('Choose the column with names or IDs on your report.');
+  if (!clean(p.statsKey)) issues.push('Choose the column with names or IDs in the stats.');
+  if (Boolean(clean(p.reportKey2)) !== Boolean(clean(p.statsKey2))) issues.push('Choose a second match column on both the report and the stats.');
+  if (p.statsType === 'saved' && !clean(p.sourceId)) issues.push('Choose a saved file to get the stats from.');
+  if ((p.repeated === 'latest' || p.dateMode !== 'none') && !clean(p.dateColumn)) issues.push('Choose the stats date column.');
+  if (!Array.isArray(p.outputs) || !p.outputs.length) issues.push('Add at least one column to your report.');
+  else for (const [index, output] of p.outputs.entries()) {
+    const number = index + 1;
+    if (!output || typeof output !== 'object') {
+      issues.push('Configure report column ' + number + '.');
+      continue;
+    }
+    if ((output.mode === 'copy' || !output.mode) && !clean(output.column)) issues.push('Choose a stats column to copy into report column ' + number + '.');
+    if (output.mode === 'math' && (!clean(output.left) || !clean(output.right))) issues.push('Choose both stats columns for calculation ' + number + '.');
+    if (output.mode === 'expression' && !clean(output.expression)) issues.push('Enter the calculation for report column ' + number + '.');
+  }
+  try { variableKey(clean(p.matchResult) || guidedLookupDefaults.matchResult); }
+  catch (error) { issues.push(error.message); }
+  return issues;
+}
+
+function guidedLookupSummary(raw) {
+  const p = { ...guidedLookupDefaults, ...raw };
+  const title = p.statsType === 'saved' ? p.sourceSheet || 'saved data' : p.statsSheet || 'the stats sheet';
+  const keys = [columnTitle(p.reportKey), columnTitle(p.statsKey)].filter(Boolean);
+  const columns = (Array.isArray(p.outputs) ? p.outputs : []).filter(Boolean).map(output => clean(output.name)
+    || columnTitle(output.column) || (output.mode === 'math' && output.left && output.right && symbol[output.operator]
+      ? [columnTitle(output.left), symbol[output.operator], columnTitle(output.right)].join(' ') : ''));
+  const added = columns.filter(Boolean);
+  if (keys.length !== 2) return 'Choose the report and the stats columns that have the same names or IDs.';
+  return 'Match ' + (p.sheet || 'the report') + ' › ' + keys[0] + ' to ' + title + ' › ' + keys[1]
+    + (added.length ? '. Add ' + added.join(', ') + '.' : '.');
+}
+
+async function runGuidedLookup(ctx, raw) {
+  const p = { ...guidedLookupDefaults, ...raw };
+  const issues = validateGuidedLookup(p);
+  if (issues.length) throw new Error(issues[0]);
+  if (!['worksheet', 'saved'].includes(p.statsType)) throw new Error('Choose where the stats come from.');
+  if (!['review', 'first', 'latest', 'combine'].includes(p.repeated)) throw new Error('Choose how to handle repeated matches.');
+  const name = variableKey(clean(p.matchResult) || guidedLookupDefaults.matchResult);
+  const sheet = ctx.sheet(p.book, p.sheet);
+  const { roster, first, headerRow } = rosterRows(sheet, p);
+  const dates = lookupDates(ctx, p);
+  const plan = lookupPlan(p, ctx);
+  const collection = collectMatching(roster, plan, p);
+  const stats = p.statsType === 'saved'
+    ? await readSavedStats(ctx, p, plan, dates, collection) : readWorksheetStats(ctx, p, plan, dates, collection);
+  const headers = plan.outputs.map(output => output.name || stats.headers[output.index]);
+  if (new Set(headers.map(fold)).size !== headers.length) throw new Error('Give each new column a different heading.');
+  const placement = clean(p.outputColumn);
+  const letter = /^\$?([A-Z]{1,3})(?:\$?(\d+))?$/i.exec(placement);
+  if (placement && !letter) throw new Error('Choose an output column using a letter such as D.');
+  if (letter?.[2] && Number(letter[2]) !== first) throw new Error('The first output row must be the same as the first report name row (' + first + ').');
+  const left = placement ? columnNumber(letter[1]) : usedBounds(sheet).right + 1;
+  const header = first > 1;
+  const top = header ? Math.min(headerRow, first - 1) : first;
+  const height = roster.at(-1).number - top + 1;
+  if (height * headers.length > maxCells) throw new Error('Use an output smaller than two million cells or select fewer report rows.');
+  const lastCell = addressOf(top + height - 1, left + headers.length - 1);
+  const output = Array.from({ length: height }, () => []);
+  if (header) output[0] = headers;
+
+  const counts = { total: roster.length, matched: 0, unmatched: 0, ambiguous: 0, duplicates: 0, invalid: 0 };
+  const samples = [];
+  const exampleMatches = [];
+  const blank = headers.map(() => null);
+  for (const person of roster) {
+    const candidates = collection.groups.get(person.key) || [];
+    let matches = candidates;
+    let issue = '';
+    if (!candidates.length) {
+      counts.unmatched++;
+      issue = person.key ? 'No matching stats' : 'Missing a match value on the report';
+    }
+    if (candidates.length > 1) {
+      counts.duplicates++;
+      if (p.repeated === 'first') matches = candidates.slice(0, 1);
+      if (p.repeated === 'latest') matches = newest(candidates);
+      if (p.repeated === 'review') matches = [];
+      if (matches.length) issue = 'Several matches. Used your repeated-row setting.';
+      else {
+        counts.ambiguous++;
+        issue = 'Several possible matches. Left blank.';
+      }
+    }
+    let values = blank;
+    if (matches.length) {
+      const results = plan.outputs.map(column => compute(column, matches, plan.columns));
+      const problems = [...new Set(results.map(result => result.issue).filter(Boolean))];
+      counts.matched++;
+      if (problems.length) {
+        counts.invalid++;
+        issue = problems.join('. ');
+      }
+      values = results.map(result => result.value);
+    }
+    output[person.number - top] = values;
+    const example = [person.name, person.number, issue || 'Matched', ...values];
+    if (issue && samples.length < sampleSize) samples.push(example);
+    if (!issue && exampleMatches.length < 5) exampleMatches.push(example);
+  }
+  const status = counts.matched.toLocaleString() + ' matched, ' + counts.unmatched.toLocaleString() + ' missing, '
+    + counts.ambiguous.toLocaleString() + ' unresolved, and ' + counts.invalid.toLocaleString() + ' with calculation or combined-value issues.';
+  if (p.reviewMatches === true || p.checkOnly === true) {
+    const range = `${sheet.name}!${addressOf(top, left)}:${lastCell}`;
+    const confirmed = await ctx.prompt({
+      kind: 'review', title: p.checkOnly ? 'Check which stats match' : 'Review columns before writing',
+      description: `${status} The columns go in ${range}.`,
+      headers: ['Name or ID', 'Report row', 'What happened', ...headers], rows: [...samples, ...exampleMatches],
+    });
+    if (!confirmed) throw new Error('The columns were not written. Reopen this step to change your selections.');
+  }
+  if (p.checkOnly === true) {
+    ctx.vars[name] = counts;
+    ctx.record(counts.matched);
+    return 'Checked matches. ' + status;
+  }
+  ctx.progress(95, 100, 'Writing the new columns to ' + sheet.name + '.');
+  writeCells(sheet, { top, left }, output, {
+    header, overwrite: p.replaceFields === true,
+    formats: plan.outputs.map(item => item.format || (item.mode === 'copy' ? stats.formats[item.index] : null)),
+  });
+  ctx.vars[name] = counts;
+  if (counts.duplicates || counts.unmatched || counts.invalid) {
+    ctx.warn(status + (counts.duplicates ? ' ' + counts.duplicates.toLocaleString() + ' report rows had repeated matches.' : ''));
+  }
+  ctx.record(counts.matched);
+  return 'Added ' + headers.join(', ') + ' at ' + sheet.name + '!' + addressOf(top, left) + '. ' + status;
+}
+
+
+return {"guidedLookupDefaults":guidedLookupDefaults,"pickedHeading":pickedHeading,"validateGuidedLookup":validateGuidedLookup,"guidedLookupSummary":guidedLookupSummary,"runGuidedLookup":runGuidedLookup};
+})();
 __modules["worksheet-scores.mjs"] = (() => {
 const { writeCells } = __modules["destination.mjs"];
+
+const { guidedLookupDefaults, guidedLookupSummary, runGuidedLookup, validateGuidedLookup } = __modules["guided-lookup.mjs"];
 
 const { dataValue, emitTable, employeeName, field, numeric, options, outputFields, toggle } = __modules["relational.mjs"];
 
@@ -10561,8 +11211,8 @@ const basic = {
     summarize: p => p.firstValue ? `Extract unique values from ${p.firstValue}` : '',
   },
   'match-bring-columns': {
-    description: 'Match names in two worksheets and bring selected columns into the name list.',
-    newStepParams: { setupMode: 'columns', book: '', columnsToBring: [{ start: '', heading: '' }] },
+    description: 'Fill columns in your report by matching names or IDs to another sheet or saved stats.',
+    newStepParams: { ...guidedLookupDefaults, book: '', columnsToBring: [{ start: '', heading: '' }] },
     shared: ['book', 'sheet', 'rightSheet', 'ambiguity', 'replaceFields'],
     fields: [
       cellField('namesStart', 'First name on the report sheet', 'A2', 'Enter the first data cell below the heading.', 'A2'),
@@ -10609,23 +11259,34 @@ function configureWorksheetScoring(action) {
   }
   const config = basic[action.id];
   if (!config) return action;
+  const hasGuidedSetup = action.id === 'match-bring-columns';
   const simple = { setupMode: 'columns' };
   const advanced = { setupMode: 'advanced' };
   const existing = action.fields.map(spec => {
     if (config.shared.includes(spec.key) || (action.id === 'extract-unique' && (spec.section === 'Destination' || spec.key.startsWith('destination')))) {
-      return spec.key === 'rightSheet' ? { ...spec, label: 'Lookup worksheet' } : spec;
+      const shared = spec.key === 'rightSheet' ? { ...spec, label: 'Lookup worksheet' } : spec;
+      return hasGuidedSetup ? onlyWhen(shared, { setupMode: ['columns', 'advanced'] }) : shared;
     }
     return onlyWhen(spec, advanced);
   });
   const simpleLabel = action.id === 'extract-unique' ? 'Row, column, or first cell' : 'Column letters and first cells';
-  const mode = options('setupMode', 'Set up using', [['columns', simpleLabel], ['advanced', 'Advanced settings']], 'advanced');
+  const modes = [['columns', simpleLabel], ['advanced', 'Advanced settings']];
+  if (hasGuidedSetup) modes.unshift(['guided', 'Guided setup']);
+  const mode = options('setupMode', 'Set up using', modes, 'advanced');
   const primaryKeys = ['book', 'sheet', 'rightSheet'];
   return {
-    ...action, description: config.description, newStepParams: config.newStepParams,
+    ...action, ...(hasGuidedSetup ? {
+      label: 'Add columns from another report',
+      aliases: [...action.aliases || [], 'Match & Bring Columns', 'VLOOKUP', 'XLOOKUP', 'lookup', 'copy columns', 'agent names'],
+      validate: p => [...action.validate?.(p) || [], ...validateGuidedLookup(p)],
+    } : {}), description: config.description, newStepParams: config.newStepParams,
     fields: [mode, ...existing.filter(spec => primaryKeys.includes(spec.key)),
-      ...config.fields.map(spec => ({ ...spec, showWhen: simple })), ...existing.filter(spec => !primaryKeys.includes(spec.key))],
-    summarize: p => p.setupMode === simple.setupMode ? config.summarize(p) : action.summarize?.(p),
-    run: (ctx, p) => p.setupMode === simple.setupMode ? config.run(ctx, p, action.run) : action.run(ctx, p),
+      ...config.fields.map(spec => ({ ...spec, showWhen: simple })), ...existing.filter(spec => !primaryKeys.includes(spec.key)),
+      ...(hasGuidedSetup ? [{ key: 'outputs', raw: true, showWhen: () => false }] : [])],
+    summarize: p => hasGuidedSetup && p.setupMode === 'guided' ? guidedLookupSummary(p)
+      : p.setupMode === simple.setupMode ? config.summarize(p) : action.summarize?.(p),
+    run: (ctx, p) => hasGuidedSetup && p.setupMode === 'guided' ? runGuidedLookup(ctx, p)
+      : p.setupMode === simple.setupMode ? config.run(ctx, p, action.run) : action.run(ctx, p),
   };
 }
 
@@ -11002,7 +11663,7 @@ const { structuredActions } = __modules["structured-actions.mjs"];
 
 const { workbookActions, createWorkbook, writeWorkbook } = __modules["workbooks.mjs"];
 
-const { checkFlow, compileCondition, controlActions, indexControls, interpolate, variableKey } = __modules["flow.mjs"];
+const { branchConditionSummary, branchPathLabel, checkFlow, compileCondition, controlActions, indexControls, interpolate, variableKey } = __modules["flow.mjs"];
 
 const { reportPreparationActions } = __modules["prepare-match.mjs"];
 
@@ -11086,7 +11747,7 @@ function getParams(step, settings, variables) {
   const pickerActive = hasInlineRange(action, params);
   const resolved = Object.fromEntries(Object.entries(params).map(([key, value]) => {
     if (action.inlineRangeKey && (key === 'rangePicker' || (pickerActive && key === action.inlineRangeKey))) return [key, value];
-    const handlesVariables = rawFields.has(key) || key === 'condition' || key === 'expression' || (step.action === 'formula.apply' && key === 'formula');
+    const handlesVariables = rawFields.has(key) || ['condition', 'guidedCondition', 'pathLabel', 'expression'].includes(key) || (step.action === 'formula.apply' && key === 'formula');
     return [key, handlesVariables ? value : interpolate(value, variables)];
   }));
   if (!Object.hasOwn(step.params || {}, 'safeCSV') && Object.hasOwn(resolved, 'safeCSV')) resolved.safeCSV = settings.safeCSV !== false;
@@ -11110,6 +11771,8 @@ async function executeFlow(flow, config = {}, hooks = {}) {
   const outputs = [];
   const log = [];
   const snapshots = [];
+  const branchSelections = [];
+  let branchSelectionCount = 0;
   const requestInput = hooks.prompt || (() => { throw new Error('This workflow requires interactive input.'); });
   const startedAt = new Date().toISOString();
   const start = performance.now();
@@ -11280,14 +11943,34 @@ async function executeFlow(flow, config = {}, hooks = {}) {
     vars[`${frame.variable}_index`] = frame.index + 1;
   }
 
+  function reportBranch(step, link, matched) {
+    const fallback = step.action === 'else';
+    const detail = {
+      decisionId: steps[link.head].id,
+      pathId: matched ? step.id : null,
+      label: matched ? branchPathLabel(step, link.ordinal) : 'No path matched',
+      reason: matched && !fallback ? branchConditionSummary(step.params) : 'None of the rules matched.',
+      skipped: link.pathCount - Number(matched),
+    };
+    branchSelectionCount++;
+    if (branchSelections.length < 200) branchSelections.push(detail);
+    send({ type: 'branch', ...detail });
+  }
+
   function runControl(step, p) {
     const id = step.action;
-    const { head, next, end } = links.get(position);
+    const link = links.get(position);
+    const { head, next, end } = link;
     if (id === 'end-if') { branches.delete(head); return position + 1; }
     if (id === 'if' || id === 'else-if' || id === 'else') {
       if (branches.get(head)) return end;
       const matched = id === 'else' || ctx.condition(p.condition);
-      if (matched) { branches.set(head, true); return position + 1; }
+      if (matched) {
+        branches.set(head, true);
+        reportBranch(step, link, true);
+        return position + 1;
+      }
+      if (next === end) reportBranch(step, link, false);
       return next;
     }
     if (id === 'repeat' || id === 'for-each') {
@@ -11365,7 +12048,7 @@ async function executeFlow(flow, config = {}, hooks = {}) {
   return {
     status, flowName: flow.name, flowId: flow.id, startedAt, finishedAt: new Date().toISOString(),
     elapsed: Math.round(performance.now() - start), ...totals(), steps: log, outputs, message: completionMessage,
-    variables: finalInspector.variables, inspector: { ...finalInspector, snapshots },
+    variables: finalInspector.variables, inspector: { ...finalInspector, snapshots }, branchSelections, branchSelectionCount,
   };
 }
 
@@ -11414,6 +12097,16 @@ function settingsObject(value) {
   return Object.fromEntries(Object.entries(value).filter(([key]) => !['__proto__', 'prototype', 'constructor'].includes(key)));
 }
 
+function flowGroupLineage(value) {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set();
+  return value.flatMap(group => {
+    if (typeof group?.id !== 'string' || !group.id || typeof group.name !== 'string' || !group.name.trim() || seen.has(group.id)) return [];
+    seen.add(group.id);
+    return [{ id: group.id, name: group.name.trim() }];
+  });
+}
+
 function normalizeFlow(raw, { importFlow = false } = {}) {
   const original = raw?.flow ?? raw;
   if (!original || typeof original !== 'object' || !Array.isArray(original.steps)) throw new Error('This JSON file does not contain an Excel Forge flow.');
@@ -11438,6 +12131,8 @@ function normalizeFlow(raw, { importFlow = false } = {}) {
     }
     if (typeof rawStep.breakpoint === 'boolean') step.breakpoint = rawStep.breakpoint;
     if (Array.isArray(rawStep.dependsOn)) step.dependsOn = rawStep.dependsOn.filter(value => typeof value === 'string');
+    const groups = flowGroupLineage(rawStep.importGroups);
+    if (groups.length) step.importGroups = groups;
     return step;
   });
   return flow;
@@ -11492,7 +12187,7 @@ function downloadJson(flow) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-return {"id":id,"clone":clone,"workspace":workspace,"persist":persist,"newFlow":newFlow,"normalizeFlow":normalizeFlow,"sameFlow":sameFlow,"saveFlow":saveFlow,"duplicateFlow":duplicateFlow,"saveActionPreset":saveActionPreset,"downloadJson":downloadJson};
+return {"id":id,"clone":clone,"workspace":workspace,"persist":persist,"newFlow":newFlow,"flowGroupLineage":flowGroupLineage,"normalizeFlow":normalizeFlow,"sameFlow":sameFlow,"saveFlow":saveFlow,"duplicateFlow":duplicateFlow,"saveActionPreset":saveActionPreset,"downloadJson":downloadJson};
 })();
 __modules["editor-assists.mjs"] = (() => {
 const { addressOf } = __modules["xlsx-address.mjs"];
@@ -11714,9 +12409,18 @@ const helpTopics = [
   },
   {
     id: 'worksheet-scores',
-    title: 'Bring worksheet stats together and rank them',
-    intro: 'Use Build Scorecard to start with a name list and collect score or rank columns from any number of worksheets.',
+    title: 'Add report columns and rank scores',
+    intro: 'Use Add Columns from Another Report to fill in stats next to your names. Use Build Scorecard to combine and rank several metrics.',
     sections: [
+      {
+        title: 'Add columns from another report',
+        steps: [
+          'Choose the report you want to fill and its Agent Name or Agent ID column. Choose the stats sheet or a saved CoachingTools report, then pick the column with the same names or IDs.',
+          'Use Copy a column to bring a stat over as it appears. Use Calculate a value to divide Cash Appointments by Consumer Opportunities and display the result as a percentage.',
+          'Choose a starting column or add the columns to the right. Use Check matches to test the step and see missing names, repeat matches and unavailable calculations before writing.',
+          'For weekly results, use a date column to set a date range or rolling window. Choose the latest matching row or combine matching weeks. Combined rates total the counts before dividing.',
+        ],
+      },
       {
         title: 'Build a scorecard on one worksheet',
         steps: [
@@ -11735,9 +12439,31 @@ const helpTopics = [
         title: 'Use the individual actions',
         paragraphs: [
           'In Extract Unique Values, enter the first name cell, such as C4. To paste to Data!A1, choose Fixed cell and set the destination worksheet and cell.',
-          'In Match & Bring Columns, enter the first name cell on both sheets, add the lookup columns, and choose the first output cell. A blank output cell setting places the columns to the right of the report.',
-          'In Rank Records, enter the score column and choose whether the highest or lowest score places first. The ranks follow the original row order.',
+          'In Rank by a Column, choose the score column and whether the highest or lowest score places first. Ranks follow the original row order.',
           'Choose Advanced settings to work with saved ranges, additional matching rules, grouping, or ranking tie-break columns.',
+        ],
+      },
+    ],
+  },
+  {
+    id: 'building-paths',
+    title: 'Build paths and combine flows',
+    intro: 'Use the timeline to choose where a step or a copy of an existing flow goes.',
+    sections: [
+      {
+        title: 'Choose what happens next',
+        steps: [
+          'Add Ask a Question and list the answers. Choose Use the answer to choose what happens next to create paths named after those answers.',
+          'Use Add Step inside a path for the work specific to that answer. Add shared steps after the paths, such as Save the Excel File.',
+          'To check an earlier result, add Choose what happens next. Select the answer or result and the comparison, then add as many paths as needed. The first matching path runs. Otherwise handles answers that match none of the paths.',
+          'Test Flow shows the path that ran and the rule that selected it.',
+        ],
+      },
+      {
+        title: 'Add an existing flow',
+        steps: [
+          'Use Add an Existing Flow where you want its steps, then choose a saved flow or open a flow JSON file. You can also drag a saved flow from the Step Library to a drop area.',
+          'Review any file or answer connections, then insert the copy. Open the named group to edit its steps. Use Undo to remove the whole insertion.',
         ],
       },
     ],
@@ -11902,7 +12628,7 @@ const helpTopics = [
         title: 'Prepare input files and join the roster',
         paragraphs: [
           'Use Prepare Report to detect headers and skip repeated headings. Add the columns you want and use | between alternate names. Pick Text or ID for rep IDs with leading zeroes. Clear Keep other columns if the result should contain just the configured columns.',
-          'Use Match & Bring Columns to compare Rep ID first and normalized name second. Add Supervisor, Team, and each metric you want to bring in. Set a population column and allowed values on a field to limit that metric to the intended reps. Use the combined review to inspect duplicate, ambiguous, and unmatched rows.',
+          'Under Add Columns from Another Report, choose the advanced matching setup to compare Rep ID first and name second. Add Supervisor, Team, and each metric you want to bring in. Set a population column and allowed values to limit a metric to the intended reps. Review duplicate, ambiguous, and missing matches together.',
         ],
         examples: [{ caption: 'Three headings for the same ID column', value: 'Rep ID|Employee ID|Agent ID' }],
       },
@@ -11973,6 +12699,7 @@ const reportActions = new Set([
 
 function helpTopicFor(actionId) {
   if (actionId === 'storage.lookup') return 'saved-data';
+  if (['choose-option', 'confirm', 'if', 'else-if', 'else'].includes(actionId)) return 'building-paths';
   if (['extract-unique', 'match-bring-columns', 'rank', 'build-scorecard'].includes(actionId)) return 'worksheet-scores';
   if (actionId === 'formula.apply') return 'formulas';
   if (actionId === 'find-cell-range') return 'ranges';
@@ -12012,7 +12739,7 @@ function snapshotSamples(inspector) {
 
 function sampleRangeEditor(ui, settings) {
   const { node, btn, field } = ui;
-  const { content, close, samples, previous, remember, bookDefault, allowWording, apply } = settings;
+  const { content, close, samples, previous, remember, bookDefault, allowWording, singleCell, apply } = settings;
   let sources = previous ? [...bookSamples(previous.book, bookDefault, previous.name), ...samples] : samples.slice();
   let source, first, last, wordingCell, cells = [], dragging = false;
   let bookName = bookDefault;
@@ -12033,14 +12760,14 @@ function sampleRangeEditor(ui, settings) {
   const extend = node('input', { type: 'checkbox' });
   const extendField = node('label', { class: 'check-inline' }, extend, 'Extend selection to the next cell');
   const pickingControls = node('div', { class: 'sample-controls' }, field('Sample worksheet', sourceSelect),
-    field('Workbook alias in this flow', alias), gridPosition, extendField);
-  const useAddress = btn('Use address', () => finish('address'), { tone: 'primary', disabled: true });
+    field('Excel file name in this flow', alias), gridPosition, !singleCell && extendField);
+  const useAddress = btn(singleCell ? 'Use this cell' : 'Use address', () => finish('address'), { tone: 'primary', disabled: true });
   const useWording = btn('Find by wording', () => finish('find'), { disabled: true });
 
   function finish(mode) {
     if (!first || !last || !source) return;
     const book = bookName.trim();
-    if (!book) return showMessage('Enter the workbook alias this flow uses.');
+    if (!book) return showMessage('Enter the Excel file name used in the flow.');
     const selection = sampleSelection(first, last);
     apply({ mode, book, sheet: source.name, selection, wordingCell, wording: wordingCell && source.value(wordingCell.row, wordingCell.col).trim() });
     close();
@@ -12053,7 +12780,7 @@ function sampleRangeEditor(ui, settings) {
       cell.classList.toggle('sample-cell-selected', Boolean(isSelected));
       cell.querySelector('button').setAttribute('aria-pressed', String(Boolean(isSelected)));
     }
-    selectionText.textContent = selected ? `Selected ${selected.address}` : source ? 'Select a cell or a rectangle.' : '';
+    selectionText.textContent = selected ? `Selected ${selected.address}` : source ? (singleCell ? 'Select a cell.' : 'Select a cell or a rectangle.') : '';
     useAddress.disabled = !selected;
     const options = [];
     if (selected && allowWording) {
@@ -12081,7 +12808,7 @@ function sampleRangeEditor(ui, settings) {
   }
 
   function choose(row, col, extending) {
-    if (!extending || !first) first = { row, col };
+    if (singleCell || !extending || !first) first = { row, col };
     last = { row, col };
     renderSelection();
   }
@@ -12169,7 +12896,7 @@ function sampleRangeEditor(ui, settings) {
   rowInput.onchange = colInput.onchange = populateGrid;
   sourceSelect.onchange = selectSource;
   content.onpointerup = content.onpointercancel = () => { dragging = false; };
-  content.append(node('p', { class: 'muted' }, 'Click a cell, drag across cells, or select a starting cell and Shift-click the other corner.'),
+  content.append(node('p', { class: 'muted' }, singleCell ? 'Click the cell you want to use.' : 'Click a cell, drag across cells, or select a starting cell and Shift-click the other corner.'),
     node('div', { class: 'button-row' }, pick, upload), message, pickingControls, grid, selectionText);
   if (allowWording) content.append(wordsField);
   content.append(
@@ -12177,7 +12904,7 @@ function sampleRangeEditor(ui, settings) {
   listSources();
 }
 
-return {"snapshotSamples":snapshotSamples,"sampleRangeEditor":sampleRangeEditor};
+return {"bookSamples":bookSamples,"snapshotSamples":snapshotSamples,"sampleRangeEditor":sampleRangeEditor};
 })();
 __modules["saved-data-editor.mjs"] = (() => {
 const catalogFields = new Set(['sourceId', 'sourceSheet', 'matchColumn', 'columns', 'dateColumn']);
@@ -12406,6 +13133,1196 @@ function createSavedDataFields(provider, { node, btn, field, textControl }) {
 
 return {"createSavedDataFields":createSavedDataFields};
 })();
+__modules["branch-editor.mjs"] = (() => {
+const {
+  branchConditionSummary, branchPathLabel, branchQuestionOptions, branchStepValues, branchValuesAt,
+  conditionOperators, guidedConditionExpression, guidedConditionFor, indexControls, operatorsForCondition,
+} = __modules["flow.mjs"];
+
+
+const newRule = () => ({ source: '', type: 'text', operator: 'is', value: '', label: '' });
+const newGuidance = () => ({ mode: 'all', rules: [newRule()] });
+
+function marker(makeId, action, { name, guidance, previous } = {}) {
+  const step = { id: makeId(), action, title: name || '', enabled: true, params: {} };
+  if (guidance) {
+    step.params.guidedCondition = guidance;
+    step.params.condition = guidedConditionExpression(guidance);
+  }
+  if (previous?.section) step.section = previous.section;
+  if (previous?.importGroups?.length) step.importGroups = previous.importGroups.map(group => ({ ...group }));
+  return step;
+}
+
+function createDecisionSteps(makeId, questionStep) {
+  const choice = branchStepValues(questionStep)[0];
+  const answers = questionStep?.action === 'confirm' ? [true, false] :
+    questionStep?.action === 'choose-option' ? branchQuestionOptions(questionStep) : [];
+  if (questionStep?.action === 'choose-option' && !answers.length) throw new Error('Add answers to the question before creating its paths.');
+  const paths = answers.map((value, index) => marker(makeId, index === 0 ? 'if' : 'else-if', {
+    name: typeof value === 'boolean' ? (value ? 'Yes' : 'No') : value,
+    guidance: { mode: 'all', rules: [{ source: choice.source, label: choice.label, type: choice.type, operator: 'is', value }] },
+    previous: questionStep,
+  }));
+  if (!paths.length) paths.push(marker(makeId, 'if', { guidance: newGuidance(), previous: questionStep }));
+  return [...paths, marker(makeId, 'end-if', { previous: questionStep })];
+}
+
+function decisionAt(steps, index, links) {
+  const endIndex = links.get(index)?.end;
+  if (steps[index].action !== 'if' || endIndex == null) return null;
+  const paths = [];
+  for (let start = index; start < endIndex;) {
+    const end = links.get(start)?.next;
+    if (end == null || end <= start || end > endIndex) return null;
+    paths.push({ step: steps[start], start, end });
+    start = end;
+  }
+  return { index, endIndex, paths };
+}
+
+function replacePaths(steps, decision, paths) {
+  const replacement = paths.flatMap(({ step, start, end }, index) => {
+    const action = step.action === 'else' ? 'else' : index === 0 ? 'if' : 'else-if';
+    return [{ ...step, action }, ...steps.slice(start + 1, end)];
+  });
+  steps.splice(decision.index, decision.endIndex - decision.index, ...replacement);
+}
+
+function el(tag, className, ...children) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  node.append(...children);
+  return node;
+}
+
+function button(label, action, { disabled = false } = {}) {
+  const node = el('button', 'btn subtle', label);
+  node.type = 'button';
+  node.disabled = disabled;
+  node.addEventListener('click', action);
+  return node;
+}
+
+function field(label, control) {
+  return el('label', 'forge-field', el('span', 'field-label', label), control);
+}
+
+function select(items, value, change) {
+  const node = el('select', '');
+  for (const [key, label] of items) {
+    const option = el('option', '', label);
+    option.value = key;
+    node.append(option);
+  }
+  node.value = String(value ?? '');
+  node.addEventListener('change', () => change(node.value));
+  return node;
+}
+
+function input(value, change, { type = 'text', multiline = false, placeholder = '' } = {}) {
+  const node = el(multiline ? 'textarea' : 'input', '');
+  if (!multiline) node.type = type;
+  if (type === 'number') node.step = 'any';
+  node.value = String(value ?? '');
+  node.placeholder = placeholder;
+  node.addEventListener('change', () => change(node.value));
+  return node;
+}
+
+function pathRuleText(step) {
+  if (step.action === 'else') return 'When none of the other paths match';
+  const summary = branchConditionSummary(step.params);
+  return summary ? `When ${summary}` : 'Choose a rule for this path';
+}
+
+function updatePathCard(step) {
+  const card = [...document.querySelectorAll('.decision-path[data-step-id]')].find(node => node.dataset.stepId === step.id);
+  if (!card) return;
+  card.querySelector('.decision-path-title').textContent = branchPathLabel(step, card.dataset.pathNumber);
+  card.querySelector('.decision-path-rule').textContent = pathRuleText(step);
+}
+
+function renderBranchTimeline({
+  steps, drawStep, addStepSlot, mutate, makeId, activateStep, renderSteps, activeStepId, closedPaths = new Set(),
+}) {
+  const { links } = indexControls(steps);
+
+  function sequence(start, end, parentStep) {
+    const entries = [];
+    for (let index = start; index < end; index++) {
+      const step = steps[index];
+      const decision = decisionAt(steps, index, links);
+      if (decision && decision.endIndex < end) {
+        entries.push({ index, endIndex: decision.endIndex, step, node: decisionNode(decision) });
+        index = decision.endIndex;
+      } else {
+        entries.push({ index, endIndex: index, step, node: drawStep(step, index) });
+      }
+    }
+    if (renderSteps) return renderSteps(entries, { start, end, addStepSlot, importGroups: parentStep?.importGroups || [] });
+    return [addStepSlot(start), ...entries.flatMap(entry => [entry.node, addStepSlot(entry.endIndex + 1)])];
+  }
+
+  function decisionNode(decision) {
+    const { paths, endIndex } = decision;
+    const first = paths[0].step;
+    const hasOtherwise = paths.at(-1).step.action === 'else';
+    const conditionalCount = paths.length - Number(hasOtherwise);
+    const box = el('section', 'forge-decision', el('h3', 'decision-heading', 'Choose what happens next'));
+    box.append(el('p', 'decision-order', 'The first path that matches runs.'));
+
+    function addPath(action) {
+      const step = marker(makeId, action, { guidance: action === 'else-if' ? newGuidance() : undefined, previous: first });
+      const index = hasOtherwise ? paths.at(-1).start : endIndex;
+      mutate(() => steps.splice(index, 0, step));
+      if (action === 'else-if') activateStep(step.id);
+    }
+
+    for (const [index, path] of paths.entries()) {
+      const { step, start, end } = path;
+      const otherwise = step.action === 'else';
+      const details = el('details', 'decision-path', el('summary', 'decision-path-heading',
+        el('strong', 'decision-path-title', branchPathLabel(step, index + 1)),
+        el('span', 'decision-path-rule', pathRuleText(step)),
+      ));
+      details.open = step.id === activeStepId || !closedPaths.has(step.id);
+      details.dataset.stepId = step.id;
+      details.dataset.activeStep = String(step.id === activeStepId);
+      details.dataset.pathNumber = String(index + 1);
+      details.addEventListener('toggle', () => {
+        if (details.open) closedPaths.delete(step.id);
+        else closedPaths.add(step.id);
+      });
+      const controls = el('div', 'decision-controls', button(otherwise ? 'Edit path' : 'Edit rule', () => activateStep(step.id)));
+      if (!otherwise && conditionalCount > 1) {
+        const move = offset => mutate(() => {
+          const reordered = [...paths];
+          [reordered[index], reordered[index + offset]] = [reordered[index + offset], reordered[index]];
+          replacePaths(steps, decision, reordered);
+        });
+        controls.append(button('Move path up', () => move(-1), { disabled: index === 0 }),
+          button('Move path down', () => move(1), { disabled: index === conditionalCount - 1 }));
+      }
+      if (otherwise || conditionalCount > 1) {
+        controls.append(button('Remove path and its steps', () => mutate(() => replacePaths(steps, decision, paths.filter(item => item !== path)))));
+      }
+      details.append(el('div', 'decision-path-body', controls, ...sequence(start + 1, end, step)));
+      box.append(details);
+    }
+
+    box.append(el('div', 'decision-controls', button('Add another path', () => addPath('else-if')),
+      button('Add otherwise', () => addPath('else'), { disabled: hasOtherwise }),
+      button('Remove decision and its steps', () => mutate(() => steps.splice(decision.index, endIndex - decision.index + 1)))),
+    el('div', 'decision-continue', 'After these paths'));
+    return box;
+  }
+
+  return sequence(0, steps.length);
+}
+
+function renderBranchCondition({ steps, step, mutate }) {
+  if (!['if', 'else-if', 'else'].includes(step.action)) return null;
+  const params = step.params;
+  const panel = el('div', 'decision-condition');
+  const updateName = value => mutate(() => { params.pathLabel = value; updatePathCard(step); }, { repaint: false });
+  panel.append(field('Path name', input(params.pathLabel || step.title, updateName, { placeholder: branchPathLabel(step, 1) })));
+  if (step.action === 'else') {
+    panel.append(el('p', '', 'This path runs when none of the other rules match.'));
+    return panel;
+  }
+
+  const guidance = guidedConditionFor(params);
+  const setGuidance = (next, repaint = true) => mutate(() => {
+    params.guidedCondition = next;
+    params.condition = guidedConditionExpression(next);
+    if (!repaint) updatePathCard(step);
+  }, { repaint });
+
+  const advanced = el('details', 'decision-advanced', el('summary', '', 'Advanced rule'));
+  advanced.open = !guidance;
+  advanced.append(field('Rule expression', input(params.condition, value => mutate(() => {
+    params.condition = value;
+    delete params.guidedCondition;
+  }), { multiline: true, placeholder: 'reportType = "Retail"' })));
+  if (!guidance) {
+    panel.append(advanced, button('Build a new rule with choices', () => setGuidance(newGuidance())));
+    return panel;
+  }
+
+  const sources = branchValuesAt(steps, steps.indexOf(step));
+  if (!sources.length) panel.append(el('p', '', 'Add a question or a lookup before this decision to choose an answer or result.'));
+  function updateRule(index, update, repaint = true) {
+    const current = params.guidedCondition;
+    setGuidance({ ...current, rules: current.rules.map((rule, position) => position === index ? { ...rule, ...update } : rule) }, repaint);
+  }
+
+  if (guidance.rules.length > 1) {
+    panel.append(field('Run this path when', select([['all', 'All rules match'], ['any', 'Any rule matches']], guidance.mode,
+      mode => setGuidance({ ...params.guidedCondition, mode }))));
+  }
+
+  for (const [index, rule] of guidance.rules.entries()) {
+    const source = sources.find(item => item.source === rule.source);
+    const sourceOptions = [['', 'Choose an answer or result'], ...sources.map(item => [item.source, item.context ? `${item.label} (${item.context})` : item.label])];
+    if (!source && rule.source) sourceOptions.push([rule.source, `${rule.label || rule.source} (unavailable here)`]);
+    const row = el('div', 'decision-rule', field('Check', select(sourceOptions, rule.source, selected => {
+      const picked = sources.find(item => item.source === selected);
+      updateRule(index, picked ? { ...newRule(), source: picked.source, type: picked.type, label: picked.label, operator: operatorsForCondition(picked.type)[0] } : newRule());
+    })));
+
+    if (rule.source) {
+      const choices = operatorsForCondition(rule.type).map(operator => [operator, conditionOperators[operator].label]);
+      row.append(field('Rule', select(choices, rule.operator, operator => updateRule(index, { operator }))));
+      if (!conditionOperators[rule.operator]?.unary) {
+        const changeValue = value => updateRule(index, { value }, false);
+        let valueControl;
+        if (rule.type === 'boolean') {
+          valueControl = select([['', 'Choose Yes or No'], ['true', 'Yes'], ['false', 'No']], rule.value,
+            value => changeValue(value === '' ? '' : value === 'true'));
+        } else if (source?.options?.length) {
+          const choices = [['', 'Choose an answer'], ...source.options.map(value => [value, value])];
+          if (rule.value && !source.options.includes(rule.value)) choices.push([rule.value, `${rule.value} (unavailable)`]);
+          valueControl = select(choices, rule.value, changeValue);
+        } else {
+          valueControl = input(rule.value, changeValue, { type: ['number', 'date'].includes(rule.type) ? rule.type : 'text' });
+        }
+        row.append(field('Compare with', valueControl));
+      }
+    }
+    if (guidance.rules.length > 1) row.append(button('Remove rule', () => {
+      const current = params.guidedCondition;
+      setGuidance({ ...current, rules: current.rules.filter((_rule, position) => position !== index) });
+    }));
+    panel.append(row);
+  }
+  panel.append(button('Add another rule', () => {
+    const current = params.guidedCondition;
+    setGuidance({ ...current, rules: [...current.rules, newRule()] });
+  }), advanced);
+  return panel;
+}
+
+return {"createDecisionSteps":createDecisionSteps,"renderBranchTimeline":renderBranchTimeline,"renderBranchCondition":renderBranchCondition};
+})();
+__modules["flow-insert.mjs"] = (() => {
+const { clone, flowGroupLineage, id, normalizeFlow } = __modules["editor-storage.mjs"];
+
+const { editorParams } = __modules["editor-assists.mjs"];
+
+const { indexControls, variableKey } = __modules["flow.mjs"];
+
+
+const clean = value => typeof value === 'string' ? value.trim() : '';
+const bookOutputs = new Set(['request-file', 'create-workbook', 'duplicate-workbook', 'rename-workbook', 'combine-workbooks']);
+const bookLists = new Set(['request-files', 'request-folder']);
+const bookFields = new Set(['book', 'sourceBook', 'destinationBook', 'outputBook', 'lookupBook', 'statsBook', 'keyBook', 'rightBook', 'destBook', 'masterBook']);
+const dataInputs = new Set(['sourceData', 'rightData']);
+const dataOutputs = ['outputData', 'auditData', 'teamOutputData', 'reviewData'];
+const rangeSuffixes = ['Bounds', 'Count', 'Anchor', 'Start', 'End', 'Sheet', 'Book'];
+const resourceId = (kind, name) => JSON.stringify([kind, kind === 'book' ? name.toLowerCase() : name]);
+const issueId = (type, kind, name) => `${type}:${resourceId(kind, name)}`;
+
+function outputs(action, params) {
+  const result = [];
+  const add = (kind, field, suffixes = [], paths = [], prefix = false, fallback = '') => {
+    const name = clean(params[field]) || fallback;
+    if (name && !name.includes('{{')) result.push({ kind, field, name, suffixes, paths, prefix });
+  };
+  if (bookOutputs.has(action)) add('book', 'alias');
+  if (bookLists.has(action)) {
+    add('variable', 'alias');
+    add('book', 'alias', [], [], true);
+  }
+  if (action === 'group-workbooks') add('book', 'aliasPrefix', [], [], true);
+  if (action === 'storage.lookup') {
+    if (['variable', 'both'].includes(params.outputMode)) add('variable', 'variable', [], ['value', 'first', 'count', 'keys', 'matchedKeys', 'rows']);
+    if (params.outputMode === 'dataset') add('data', 'dataset');
+  } else {
+    const paths = action === 'enter-date-range' ? ['start', 'end'] : [];
+    add('variable', 'variable', ['repeat', 'for-each'].includes(action) ? ['_index'] : [], paths);
+  }
+  if (action === 'find-cell-range') add('variable', 'store', rangeSuffixes);
+  else if (action === 'find-position') add('variable', 'store', ['Row', 'Column', 'ColumnLetter']);
+  else add('variable', 'store');
+  add('variable', 'storeAs');
+  if (action === 'match-bring-columns' && params.setupMode === 'guided') {
+    add('variable', 'matchResult', [], ['total', 'matched', 'unmatched', 'ambiguous', 'duplicates', 'invalid'], false, 'matchResult');
+  }
+  const directLookup = action === 'match-bring-columns' && ['guided', 'columns'].includes(params.setupMode);
+  if (!directLookup) {
+    for (const field of dataOutputs) {
+      if (field !== 'outputData' || !params.destinationMode || params.destinationMode === 'legacy') add('data', field);
+    }
+  }
+  return result;
+}
+
+function exportedNames(output) {
+  return ['', ...output.suffixes, ...output.paths.map(path => `.${path}`)].map(suffix => ({
+    ...output, suffix, reference: output.name + suffix,
+  }));
+}
+
+function declarations(steps, getAction) {
+  const stepsById = new Map();
+  const resources = new Map();
+  for (const step of steps) {
+    const params = editorParams(getAction(step.action), step.params);
+    const provides = step.enabled === false ? [] : outputs(step.action, params).map(output => ({
+      ...output,
+      label: output.kind === 'variable' && clean(params.title) || output.name,
+    }));
+    stepsById.set(step.id, { params, provides });
+    for (const output of provides) {
+      for (const entry of exportedNames(output)) resources.set(resourceId(entry.kind, entry.reference), entry);
+    }
+  }
+  return { stepsById, resources };
+}
+
+function referencesIn(steps, definitions, encounter) {
+  let available = new Map();
+  let previous = new Map();
+  const stack = [];
+  for (const step of steps) {
+    if (step.enabled === false) {
+      encounter?.(step, definitions.stepsById.get(step.id), { available, previous });
+      continue;
+    }
+    if (['else', 'else-if'].includes(step.action) && stack.at(-1)?.action === 'if') {
+      const frame = stack.at(-1);
+      frame.paths.push({ available, previous });
+      frame.otherwise = step.action === 'else';
+      available = new Map(frame.available);
+      previous = new Map(frame.previous);
+    }
+    const definition = definitions.stepsById.get(step.id);
+    encounter?.(step, definition, { available, previous });
+    if (['if', 'repeat', 'for-each'].includes(step.action)) {
+      stack.push({ action: step.action, available: new Map(available), previous: new Map(previous), paths: [] });
+    }
+    if (step.action === 'end-if' && stack.at(-1)?.action === 'if') {
+      const frame = stack.pop();
+      frame.paths.push({ available, previous });
+      if (!frame.otherwise) frame.paths.push(frame);
+      const common = key => new Map([...frame.paths[0][key]].filter(([name]) => frame.paths.every(path => path[key].has(name))));
+      available = common('available');
+      previous = common('previous');
+    }
+    if (['end-repeat', 'end-for-each'].includes(step.action) && stack.at(-1)?.action === step.action.slice(4)) {
+      const frame = stack.pop();
+      available = frame.available;
+      previous = frame.previous;
+    }
+    if (!step.runWhen) {
+      if (step.action === 'rename-workbook' && clean(definition.params.book)) {
+        available.delete(resourceId('book', clean(definition.params.book)));
+      }
+      for (const output of definition.provides) {
+        for (const entry of exportedNames(output)) available.set(resourceId(entry.kind, entry.reference), entry);
+      }
+      previous.set(step.id, step);
+    }
+  }
+  return { available, previous };
+}
+
+function resourceFor(resources, kind, name) {
+  const exact = resources.get(resourceId(kind, name));
+  if (exact) return exact;
+  if (kind === 'variable') {
+    for (let dot = name.lastIndexOf('.'); dot > 0; dot = name.lastIndexOf('.', dot - 1)) {
+      const root = resources.get(resourceId(kind, name.slice(0, dot)));
+      if (root) return { ...root, suffix: root.suffix + name.slice(dot) };
+    }
+  }
+  if (kind === 'book') {
+    const numbered = name.match(/^(.+?)([ -][1-9]\d*)$/);
+    const entry = numbered && resources.get(resourceId(kind, numbered[1]));
+    if (entry?.prefix) return { ...entry, suffix: numbered[2] };
+  }
+  return null;
+}
+
+const templateToken = /\{\{\s*([\w.-]+)\s*\}\}/g;
+const expressionToken = /\{\{\s*([\w.-]+)\s*\}\}|"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|-?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?|([A-Za-z_][\w.-]*)/gi;
+const conditionWords = new Set(['AND', 'OR', 'NOT', 'CONTAINS', 'TRUE', 'FALSE', 'EMPTY', 'NULL']);
+const legacyLookupFields = new Set(['sourceData', 'rightData', 'rightBook', 'outputBook']);
+
+function condition(value, reference) {
+  return value.replace(expressionToken, (token, template, name) => {
+    if (template) return token.replace(template, () => reference('variable', template));
+    return name && !conditionWords.has(name.toUpperCase()) ? reference('variable', name) : token;
+  });
+}
+
+function configuration(value, reference, step, path = []) {
+  const key = path.at(-1);
+  if (typeof value === 'string') {
+    const literal = clean(value);
+    const { setupMode, statsType } = step.params;
+    const guidedLookup = step.action === 'match-bring-columns' && setupMode === 'guided';
+    const columnLookup = step.action === 'match-bring-columns' && setupMode === 'columns';
+    const directLookup = guidedLookup || columnLookup;
+    if (path.length === 1 && step.action === 'match-bring-columns') {
+      if (directLookup && legacyLookupFields.has(key)) return value;
+      if ((!guidedLookup || statsType === 'saved') && key === 'statsBook' || !columnLookup && key === 'lookupBook') return value;
+    }
+    if (path[0] === 'guidedCondition' && key !== 'source') return value;
+    if (key === 'condition' && path.length === 1 && ['if', 'else-if', 'stop-if'].includes(step.action)) return condition(value, reference);
+    const listKind = key === 'matchReviewData' ? 'data' :
+      (key === 'sources' && step.action === 'combine-workbooks' ||
+      key === 'items' && step.action === 'for-each' && step.params.source === 'workbooks') ? 'book' : '';
+    if (listKind && literal) {
+      return value.split(',').map(item => {
+        const entry = clean(item);
+        if (!entry) return item;
+        return entry.includes('{{') ? entry.replace(templateToken, (_token, name) => `{{${reference('variable', name)}}}`) :
+          item.replace(entry, () => reference(listKind, entry));
+      }).join(',');
+    }
+    if (literal.includes('{{')) {
+      if (step.action === 'formula.apply' && key === 'formula') return value;
+      return value.replace(templateToken, (_token, name) => `{{${reference('variable', name)}}}`);
+    }
+    if (!literal) return value;
+    if (bookFields.has(key) && !(key === 'book' && path.length === 1 && (!directLookup && step.params.sourceData || (step.action === 'storage.lookup' && !['spill', 'both'].includes(step.params.outputMode))))) {
+      if (key === 'rightBook' && path.length === 1 && step.params.rightData) return value;
+      return reference('book', literal);
+    }
+    if (dataInputs.has(key)) return reference('data', literal);
+    if ((key === 'keyVariable' && step.action === 'storage.lookup' && step.params.keyMode === 'variable') ||
+      (key === 'selection' && path[0] === 'rangePicker' && step.params.rangePicker?.mode === 'saved') ||
+      (key === 'destinationSelection' && step.params.destinationMode === 'saved') ||
+      (key === 'source' && path[0] === 'guidedCondition')) {
+      return reference('variable', literal);
+    }
+    return value;
+  }
+  if (Array.isArray(value)) return value.map(item => configuration(item, reference, step, path));
+  if (value && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value).map(([field, item]) => [field, configuration(item, reference, step, [...path, field])]));
+  }
+  return value;
+}
+
+function sameLineage(left, right) {
+  return flowGroupLineage(left).filter((item, i, groups) => groups.slice(0, i + 1).every((group, j) => group.id === right?.[j]?.id));
+}
+
+function inferFlowInsertionGroups(target, index) {
+  return sameLineage(target.steps[index - 1]?.importGroups, target.steps[index]?.importGroups);
+}
+
+function safeName(entry, used, occupied) {
+  let count = 2;
+  let name;
+  do {
+    const suffix = entry.kind === 'variable' ? `_${count}` : ` (${count})`;
+    name = entry.name.slice(0, 120 - suffix.length) + suffix;
+    count++;
+  } while (used.has(resourceId(entry.kind, name)) || occupied.has(resourceId(entry.kind, name)) ||
+    entry.suffixes.some(suffix => used.has(resourceId(entry.kind, name + suffix)) || occupied.has(resourceId(entry.kind, name + suffix))));
+  return name;
+}
+
+function isBookInput(step, params) {
+  const directLookup = step.action === 'match-bring-columns' && ['guided', 'columns'].includes(params.setupMode);
+  if (!Object.hasOwn(params, 'book') || !directLookup && params.sourceData ||
+    step.action === 'storage.lookup' && !['spill', 'both'].includes(params.outputMode)) return false;
+  return !['repeat', 'for-each'].includes(step.action) || ['worksheets', 'column'].includes(params.source);
+}
+
+function stepsOnCompatiblePaths(steps, insertion) {
+  const { links } = indexControls(steps);
+  const active = new Map();
+  const paths = steps.map((step, index) => {
+    const before = new Map(active);
+    const link = links.get(index);
+    if (!link) return before;
+    if (['if', 'else-if', 'else'].includes(step.action)) active.set(link.head, index);
+    if (step.action === 'end-if') active.delete(link.head);
+    return before;
+  });
+  const target = paths[insertion] ?? active;
+  return steps.filter((_, index) => ![...target].some(([decision, marker]) =>
+    paths[index].has(decision) && paths[index].get(decision) !== marker));
+}
+
+function reviewPathReferences(steps, getAction) {
+  const defined = declarations(steps, getAction);
+  const priorNames = new Map();
+  const priorIds = new Set();
+  const warnings = [];
+  referencesIn(steps, defined, (step, { params, provides }, { available, previous }) => {
+    if (step.enabled === false) return;
+    const messages = new Set();
+    const reference = (kind, name) => {
+      if (resourceFor(priorNames, kind, name) && !resourceFor(available, kind, name)) {
+        const kindLabel = { book: 'Excel file', variable: 'answer or result', data: 'set of rows' }[kind];
+        messages.add(`The ${kindLabel} "${name}" may be unavailable on this path. Create it before the decision or on every path that reaches this step.`);
+      }
+      return name;
+    };
+    configuration(params, reference, { ...step, params });
+    if (step.runWhen) condition(step.runWhen, reference);
+    for (const dependency of step.dependsOn || []) {
+      if (priorIds.has(dependency) && !previous.has(dependency)) {
+        messages.add('A required earlier step may be skipped on this path. Move it before the decision or select a step on this path.');
+      }
+    }
+    for (const message of messages) warnings.push({ stepId: step.id, message });
+    for (const output of provides) {
+      for (const entry of exportedNames(output)) priorNames.set(resourceId(entry.kind, entry.reference), entry);
+    }
+    priorIds.add(step.id);
+  });
+  return warnings;
+}
+
+function prepareFlowInsertion(input, target, index, {
+  bindings = {}, getAction = () => undefined, parentGroups = inferFlowInsertionGroups(target, index), settings = {},
+} = {}) {
+  const source = normalizeFlow(input);
+  if (!source.steps.length) throw new Error('Choose a flow with at least one step.');
+  if (!Number.isInteger(index) || index < 0 || index > target.steps.length) throw new Error('Choose a location in the report flow.');
+  if (target.steps.length + source.steps.length > 5000) throw new Error('The larger flow can contain up to 5,000 steps.');
+  const boundary = indexControls(source.steps).errors[0];
+  if (boundary) throw new Error(`Finish the paths or repeat steps in “${source.name}” before adding it. ${boundary.message}`);
+  const local = declarations(source.steps, getAction);
+  const host = declarations(target.steps, getAction);
+  const reachable = declarations(stepsOnCompatiblePaths(target.steps, index), getAction).resources;
+  const prior = referencesIn(target.steps.slice(0, index), host);
+  const generated = new Map();
+  const issues = new Map();
+  const errors = new Set();
+  const defaults = { ...settings, ...source.settings };
+  const hostDefaults = { ...settings, ...target.settings };
+
+  for (const { provides } of local.stepsById.values()) {
+    for (const output of provides) {
+      const key = resourceId(output.kind, output.name);
+      if (generated.has(key)) continue;
+      const linkedBook = output.kind === 'variable' && output.field === 'alias' && provides.some(other => other.kind === 'book');
+      const linkedVariable = output.kind === 'book' && output.field === 'alias' && provides.some(other => other.kind === 'variable');
+      if (linkedVariable) {
+        const alias = generated.get(resourceId('variable', output.name));
+        if (alias) generated.set(key, { ...output, name: alias.name });
+        continue;
+      }
+      const conflict = exportedNames(output).some(entry => resourceFor(reachable, entry.kind, entry.reference)) ||
+        linkedBook && resourceFor(reachable, 'book', output.name);
+      if (!conflict) continue;
+      const keyForIssue = issueId('rename', output.kind, output.name);
+      const occupied = new Map([...host.resources, ...[...generated.values()].flatMap(exportedNames)
+        .map(entry => [resourceId(entry.kind, entry.reference), entry])]);
+      if (linkedBook) {
+        for (const entry of [...local.resources.values(), ...occupied.values()]) {
+          if (entry.kind === 'book') occupied.set(resourceId('variable', entry.reference), entry);
+        }
+      }
+      const suggested = safeName(output, local.resources, occupied);
+      const rename = Object.hasOwn(bindings, keyForIssue) ? clean(bindings[keyForIssue]) : suggested;
+      if (!rename) errors.add(`Enter a name to use in the copy for “${output.name}”.`);
+      else if (output.kind === 'variable') {
+        try { variableKey(rename); } catch (error) { errors.add(error.message); }
+      }
+      if (rename !== output.name && exportedNames({ ...output, name: rename }).some(entry =>
+        resourceFor(occupied, entry.kind, entry.reference) || resourceFor(local.resources, entry.kind, entry.reference))) {
+        errors.add(`“${rename}” is already used. Choose a different name for “${output.name}”.`);
+      }
+      generated.set(key, { ...output, name: rename || suggested });
+      issues.set(keyForIssue, { id: keyForIssue, type: 'rename', kind: output.kind, name: output.name, suggested });
+    }
+  }
+  const stepIds = new Map(source.steps.map(step => [step.id, id()]));
+  const groupIds = new Map();
+  const group = { id: id(), name: clean(source.name) || 'Imported flow' };
+  const copies = new Map();
+  referencesIn(source.steps, local, (step, { params, provides }, { available }) => {
+    const reference = (kind, name) => {
+      const internal = resourceFor(available, kind, name);
+      if (internal) {
+        const renamed = generated.get(resourceId(kind, internal.name));
+        return renamed ? renamed.name + internal.suffix : name;
+      }
+      if (step.enabled === false) return name;
+      const issue = issueId('connect', kind, name);
+      if (!issues.has(issue)) {
+        const choices = [...prior.available.values()].filter(entry => entry.kind === kind && !entry.prefix)
+          .map(entry => ({ value: entry.reference, label: entry.label === entry.name ? entry.reference : entry.label + entry.suffix }));
+        const hostEntry = resourceFor(prior.available, kind, name);
+        const suggested = hostEntry ? name : '';
+        if (suggested && !choices.some(choice => choice.value === suggested)) choices.unshift({ value: suggested, label: suggested });
+        issues.set(issue, { id: issue, type: 'connect', kind, name, choices, suggested });
+      }
+      const connected = clean(bindings[issue]);
+      if (kind === 'variable' && connected) {
+        try { variableKey(connected); } catch (error) { errors.add(error.message); }
+      }
+      return connected || name;
+    };
+    const configured = configuration(params, reference, { ...step, params });
+    if (isBookInput(step, params) && !clean(params.book)) {
+      const localBooks = [...available.values()].filter(entry => entry.kind === 'book' && !entry.prefix);
+      if (localBooks.length === 1) configured.book = reference('book', localBooks[0].reference);
+      if (!localBooks.length && [...prior.available.values()].filter(entry => entry.kind === 'book').length > 1) {
+        configured.book = reference('book', '');
+      }
+    }
+    // Keep existing files portable by only storing values that changed or were already explicit.
+    const next = Object.fromEntries(Object.entries(configured).filter(([key, value]) =>
+      Object.hasOwn(step.params, key) || JSON.stringify(value) !== JSON.stringify(params[key])));
+    for (const output of provides) {
+      const renamed = generated.get(resourceId(output.kind, output.name));
+      if (renamed) next[output.field] = renamed.name;
+    }
+    if (step.action === 'formula.apply' && !step.params.mode && defaults.formulaMode && defaults.formulaMode !== hostDefaults.formulaMode) next.mode = defaults.formulaMode;
+    if (!Object.hasOwn(step.params, 'safeCSV') && defaults.safeCSV != null && defaults.safeCSV !== hostDefaults.safeCSV && Object.hasOwn(params, 'safeCSV')) next.safeCSV = defaults.safeCSV;
+    const copy = { ...clone(step), id: stepIds.get(step.id), params: next };
+    if (step.runWhen) copy.runWhen = condition(step.runWhen, reference);
+    if (step.dependsOn) copy.dependsOn = step.dependsOn.map(dependency => {
+      if (stepIds.has(dependency)) return stepIds.get(dependency);
+      if (prior.previous.has(dependency)) return dependency;
+      if (step.enabled === false) return dependency;
+      const issue = issueId('connect', 'step', dependency);
+      const choices = [...prior.previous.values()].map(earlier => ({
+        value: earlier.id, label: clean(earlier.title) || getAction(earlier.action)?.label || earlier.action,
+      }));
+      issues.set(issue, { id: issue, type: 'connect', kind: 'step', name: dependency, choices });
+      return clean(bindings[issue]) || dependency;
+    });
+    copies.set(step.id, copy);
+  });
+
+  const steps = source.steps.map(step => {
+    const copy = copies.get(step.id);
+    const nested = flowGroupLineage(step.importGroups).map(entry => {
+      if (!groupIds.has(entry.id)) groupIds.set(entry.id, id());
+      return { ...entry, id: groupIds.get(entry.id) };
+    });
+    copy.importGroups = [...flowGroupLineage(parentGroups), group, ...nested];
+    return copy;
+  });
+  return { steps, issues: [...issues.values()], errors: [...errors] };
+}
+
+return {"inferFlowInsertionGroups":inferFlowInsertionGroups,"reviewPathReferences":reviewPathReferences,"prepareFlowInsertion":prepareFlowInsertion};
+})();
+__modules["flow-insert-editor.mjs"] = (() => {
+const { normalizeFlow } = __modules["editor-storage.mjs"];
+
+const { prepareFlowInsertion } = __modules["flow-insert.mjs"];
+
+
+const resource = { book: 'Excel file', variable: 'answer or result', data: 'set of rows', step: 'earlier step' };
+const stepCount = count => `${count.toLocaleString()} ${count === 1 ? 'step' : 'steps'}`;
+
+function flowInsertEditor({ node, btn, field, filePicker }, {
+  flows, target, index, source, onInsert, onCancel, getAction, parentGroups, settings,
+}) {
+  let chosen;
+  let bindings;
+  let selectionVersion = 0;
+  const status = node('p', { class: 'muted', role: 'status', hidden: true });
+  const configuration = node('div', { class: 'flow-insert-settings' });
+  const invalid = node('p', { class: 'notice warning', role: 'alert', hidden: true });
+  const submit = btn('Add This Flow', submitFlow, { tone: 'primary', disabled: true });
+  const visible = (element, message) => {
+    element.textContent = message;
+    element.hidden = !message;
+  };
+  const library = node('select', { onchange: event => {
+    const next = flows.find(flow => flow.id === event.target.value);
+    choose(next);
+  } }, node('option', { value: '' }, flows.length ? 'Choose a saved flow' : 'No saved flows yet'),
+  ...flows.map(flow => node('option', { value: flow.id }, `${flow.name} · ${stepCount(flow.steps.length)}`)));
+  library.disabled = !flows.length;
+  if (source?.id && flows.some(flow => flow.id === source.id)) library.value = source.id;
+  const picker = btn('Open Flow JSON', () => filePicker(async file => {
+    choose(undefined);
+    const version = selectionVersion;
+    library.value = '';
+    try {
+      if (file.size > 10 * 1024 * 1024) throw new Error('Choose a flow JSON file smaller than 10 MB.');
+      visible(status, `Reading ${file.name}…`);
+      const content = await file.text();
+      if (version === selectionVersion) choose(JSON.parse(content));
+    } catch (error) {
+      if (version !== selectionVersion) return;
+      choose(undefined);
+      visible(invalid, error instanceof SyntaxError ? 'Choose a valid Excel Forge flow JSON file.' : error.message);
+    }
+  }), { tone: 'subtle' });
+
+  function prepare() {
+    return prepareFlowInsertion(chosen, target, index, { bindings, getAction, parentGroups, settings });
+  }
+
+  function bindingField(issue) {
+    const label = resource[issue.kind];
+    if (issue.type === 'rename') {
+      const control = node('input', {
+        type: 'text', value: issue.suggested, oninput: event => { bindings[issue.id] = event.target.value; },
+      });
+      return field(`“${issue.name}” is already used. Name this ${label} in the copy`, control);
+    }
+    const name = issue.name ? `“${issue.name}”` : 'the Excel file';
+    const description = issue.kind === 'step' ? 'Pick the earlier step this flow needs' : `Use an earlier ${label} for ${name}`;
+    const use = event => { bindings[issue.id] = event.target.value; };
+    if (issue.choices.length) {
+      return field(description, node('select', { onchange: use },
+        node('option', { value: '' }, issue.name ? 'Keep the current reference' : 'Choose an Excel file'),
+        ...issue.choices.map(({ value, label: option }) => node('option', { value, selected: issue.suggested === value }, option))));
+    }
+    if (issue.kind === 'step') {
+      return node('p', { class: 'muted' }, 'This flow requires a step you can connect after adding it.');
+    }
+    return field(description, node('input', { type: 'text', value: issue.name, oninput: use }),
+      'There are no earlier choices at this spot. You can connect this in the flow editor.');
+  }
+
+  function choose(input) {
+    selectionVersion++;
+    chosen = undefined;
+    bindings = {};
+    submit.disabled = true;
+    configuration.replaceChildren();
+    visible(invalid, '');
+    visible(status, '');
+    if (!input) return;
+    try {
+      chosen = normalizeFlow(input);
+      const { steps, issues, errors } = prepare();
+      visible(status, `${chosen.name || 'Imported flow'} will add ${stepCount(steps.length)} here.`);
+      if (issues.length) configuration.append(node('h3', {}, 'Connect this flow'), ...issues.map(bindingField));
+      visible(invalid, errors.join(' '));
+      submit.disabled = false;
+    } catch (error) {
+      visible(invalid, error.message);
+    }
+  }
+
+  function submitFlow() {
+    if (!chosen) return;
+    try {
+      const { steps, errors } = prepare();
+      visible(invalid, errors.join(' '));
+      if (!errors.length) onInsert(steps);
+    } catch (error) {
+      visible(invalid, error.message);
+    }
+  }
+
+  choose(source);
+  return node('div', { class: 'flow-insert-editor' },
+    field('Choose a saved flow', library), node('div', { class: 'button-row' }, picker),
+    status, configuration, invalid,
+    node('div', { class: 'button-row' }, btn('Cancel', onCancel, { tone: 'subtle' }), submit));
+}
+
+return {"flowInsertEditor":flowInsertEditor};
+})();
+__modules["guided-lookup-editor.mjs"] = (() => {
+const { guidedLookupDefaults, guidedLookupSummary, pickedHeading } = __modules["guided-lookup.mjs"];
+
+const { columnLetter } = __modules["xlsx-address.mjs"];
+
+
+const savedCatalog = new WeakMap();
+const clean = value => String(value ?? '').trim();
+const headingKey = name => name.normalize('NFKC').replace(/\s+/g, ' ').toLowerCase();
+
+function catalogFor(provider) {
+  let state = savedCatalog.get(provider);
+  if (!state) {
+    state = { files: null, headers: new Map(), task: null };
+    savedCatalog.set(provider, state);
+  }
+  return state;
+}
+
+function loadCatalog(provider, state) {
+  if (!state.task) state.task = Promise.resolve().then(() => provider.catalog()).then(files => {
+    state.files = files;
+    state.headers.clear();
+    return files;
+  }).finally(() => { state.task = null; });
+  return state.task;
+}
+
+function namesFromSteps(steps) {
+  return steps.filter(step => step.enabled !== false).flatMap(step => {
+    const p = step.params || {};
+    if (['request-file', 'create-workbook', 'combine-workbooks'].includes(step.action)) return [p.alias];
+    if (step.action === 'rename-workbook') return [p.newAlias || p.name];
+    return [p.book, p.destinationBook, p.outputBook];
+  }).filter(Boolean);
+}
+
+function columnsFromSample(sample, rowNumber) {
+  if (!sample) return [];
+  const row = Math.max(1, Number(rowNumber) || 1);
+  const headings = Array.from({ length: sample.cols }, (_, index) => clean(sample.value(row, index + 1)));
+  const duplicates = new Map();
+  for (const name of headings) {
+    const key = headingKey(name);
+    duplicates.set(key, (duplicates.get(key) || 0) + 1);
+  }
+  return headings.map((name, index) => {
+    const letter = columnLetter(index + 1);
+    const unique = name && duplicates.get(headingKey(name)) === 1;
+    return { name, letter, value: unique ? pickedHeading(name) : '#' + letter };
+  });
+}
+
+function registryColumns(columns) {
+  return (columns || []).map(column => ({
+    name: column.header || column.label,
+    letter: column.letter || column.id,
+    value: column.ref ?? column.id,
+  }));
+}
+
+function guidedLookupEditor(step, {
+  node, btn, field, mutate, textControl, earlierSteps = [], samples = [], savedDataSource, pickSample, checkMatches,
+  refresh,
+}) {
+  const p = { ...guidedLookupDefaults, ...step.params };
+  const summary = node('p', { class: 'muted', role: 'status' }, guidedLookupSummary(p));
+  const asList = (...values) => values.flat(Infinity).filter(Boolean);
+  const result = () => { summary.textContent = guidedLookupSummary(step.params); };
+  const apply = (patch, repaint = true) => {
+    mutate(() => Object.assign(step.params, patch), { repaint });
+    if (!repaint) result();
+  };
+  const input = (value, change, options = {}) => textControl
+    ? textControl(value, change, options)
+    : node(options.multiline ? 'textarea' : 'input', {
+      type: options.multiline ? '' : options.type || 'text', value: value ?? '', placeholder: options.placeholder,
+      min: options.min, max: options.max, list: options.list,
+      onchange: event => change(event.currentTarget.value),
+    });
+  const sourceInputs = ['book', 'sheet', 'statsBook', 'statsSheet', 'reportHeaderRow', 'statsHeaderRow', 'sourceId', 'sourceSheet'];
+  const edit = (key, options = {}) => input(p[key], value => {
+    if (textControl) {
+      step.params[key] = value;
+      result();
+    } else apply({ [key]: value }, false);
+  }, sourceInputs.includes(key) ? { ...options, onRefresh: refresh } : options);
+  const choice = (value, options, change) => {
+    const select = node('select', { onchange: event => change(event.currentTarget.value) },
+      options.map(([key, name]) => node('option', { value: key, selected: key === value }, name)));
+    select.value = value ?? '';
+    return select;
+  };
+  const checkbox = (key, label) => node('label', { class: 'check-inline' },
+    node('input', { type: 'checkbox', class: 'forge-checkbox', checked: Boolean(p[key]),
+      onchange: event => apply({ [key]: event.currentTarget.checked }) }),
+    label);
+  const disclosure = (label, id, ...children) => node('details', {
+    class: 'config-disclosure', dataset: { configDisclosure: 'lookup-' + id },
+  }, node('summary', {}, label), ...asList(children));
+  const group = (title, ...children) => node('fieldset', { class: 'workflow-rows' },
+    node('legend', {}, title), ...asList(children));
+
+  const allBooks = [...new Set([...namesFromSteps(earlierSteps), ...samples.map(sample => sample.book), p.book, p.statsBook].filter(Boolean))];
+  const currentSheet = (book, sheet) => samples.find(sample => (!book || sample.book === book) && (!sheet || sample.name === sheet));
+  const reportColumns = columnsFromSample(currentSheet(p.book, p.sheet), p.reportHeaderRow);
+  const statsColumns = columnsFromSample(currentSheet(p.statsBook || p.book, p.statsSheet), p.statsHeaderRow);
+
+  function workbookPicker(key, label, fallback) {
+    const selected = p[key] || '';
+    const options = [['', fallback], ...allBooks.map(book => [book, book])];
+    return [
+      allBooks.length && field(label, choice(selected, options, book => apply({
+        [key]: book, [key === 'book' ? 'sheet' : 'statsSheet']: '',
+      }))),
+      (!allBooks.length || selected && !allBooks.includes(selected))
+        ? field(label, edit(key, { placeholder: fallback }))
+        : disclosure('Type a workbook name', key + '-manual', field(label, edit(key))),
+    ];
+  }
+
+  function worksheetPicker(key, label, book) {
+    const names = [...new Set(samples.filter(sample => !book || sample.book === book).map(sample => sample.name))];
+    const selected = p[key] || '';
+    if (selected && !names.includes(selected)) names.push(selected);
+    if (names.length > 1 || (names.length && !selected)) {
+      return [
+        field(label, choice(selected, [['', 'First sheet'], ...names.map(name => [name, name])], value => apply({ [key]: value }))),
+        disclosure('Type a sheet name', key + '-manual', field(label, edit(key, { placeholder: 'First sheet' }))),
+      ];
+    }
+    return field(label, edit(key, { placeholder: 'First sheet' }));
+  }
+
+  function sampleColumnButton(label, target, save, bookDefault) {
+    if (!pickSample) return null;
+    return btn(label, () => pickSample({
+      bookDefault, allowWording: target !== 'output',
+      apply: ({ mode, book, sheet, selection, wordingCell, wording }) => {
+        if (mode === 'find' && wording && target !== 'output') {
+          save(pickedHeading(wording), book, sheet, wordingCell.row);
+          return;
+        }
+        const address = selection.address.split(':')[0];
+        const keepRange = target === 'report' || target === 'stats';
+        const first = target === 'output' ? columnLetter(selection.left) : keepRange ? selection.address : address;
+        save(first, book, sheet, Math.max(1, selection.top - 1));
+      },
+    }), { tone: 'subtle' });
+  }
+
+  function columnEditor(label, value, set, { columns = [], fallback = 'Heading or column letter', sample, sampleName } = {}) {
+    const known = columns.find(column => column.value === value
+      || value && column.letter.toLowerCase() === String(value).toLowerCase());
+    const controls = [];
+    if (columns.length) {
+      const selected = known?.value || value || '';
+      const options = columns.map(column => [column.value,
+        column.name && column.name !== column.letter ? column.name + ' (' + column.letter + ')' : column.letter]);
+      if (value && !known) options.push([value, value]);
+      const picker = choice(selected, [], set);
+      const display = (query = '') => {
+        const matches = options.filter(([, name]) => name.toLowerCase().includes(query.toLowerCase()));
+        const visible = matches.slice(0, 100);
+        if (selected && !visible.some(([key]) => key === selected)) {
+          visible.unshift(options.find(([key]) => key === selected));
+        }
+        picker.replaceChildren(node('option', { value: '' }, 'Choose a column'), ...visible.map(([key, name]) =>
+          node('option', { value: key }, name)));
+        picker.value = selected;
+      };
+      display();
+      if (options.length > 100) {
+        controls.push(field('Search headings', node('input', { type: 'search', oninput: event => display(event.currentTarget.value.trim()) })));
+      }
+      controls.push(field(label, picker));
+      controls.push(disclosure('Type a heading or cell address', 'address-' + (sampleName || label), field(label,
+        input(known?.name || value, next => set(next, false), { placeholder: fallback }))));
+    } else {
+      controls.push(field(label, input(value, next => set(next, false), { placeholder: fallback })));
+    }
+    if (sample) controls.push(sample);
+    return controls;
+  }
+
+  function setParam(key, value, repaint = true) {
+    if (repaint) apply({ [key]: value });
+    else if (!textControl) apply({ [key]: value }, false);
+    else {
+      step.params[key] = value;
+      result();
+    }
+  }
+
+  const report = group('Where are the names or IDs on your report?',
+    workbookPicker('book', 'Your workbook', 'Use the workbook from this flow'),
+    worksheetPicker('sheet', 'Your report sheet', p.book),
+    columnEditor('Column with names or IDs', p.reportKey, (value, repaint) => setParam('reportKey', value, repaint), {
+      columns: reportColumns, fallback: 'Agent Name or A2',
+      sample: sampleColumnButton('Pick from a sample workbook', 'report', (reportKey, book, sheet, reportHeaderRow) => {
+        apply({ reportKey, book, sheet, reportHeaderRow });
+      }, p.book || allBooks[0] || 'Report'),
+    }),
+    disclosure('Report heading row', 'report-heading', field('Row with column headings', edit('reportHeaderRow', { type: 'number', min: 1, max: 1048575 }),
+      'If the headings are on row 5, enter 5. An address like A6 starts at that cell.')),
+  );
+
+  const locations = [['worksheet', 'An Excel worksheet'], ['saved', 'Saved CoachingTools data']];
+  const sourceType = field('Get stats from', choice(p.statsType, locations, statsType => apply({ statsType })));
+  const savedGroup = node('div', { class: 'saved-data-field' });
+  const advancedGroup = node('div', {});
+  const outputsGroup = node('div', {});
+  function placeColumns(columns, isSaved) {
+    const statsColumn = (label, key, sample = false) => columnEditor(label, p[key], (value, repaint) => setParam(key, value, repaint), {
+      columns,
+      fallback: isSaved ? 'Header or column letter' : 'Rep Name or B2',
+      sample: sample && !isSaved && sampleColumnButton('Pick from a sample workbook', 'stats', (value, statsBook, statsSheet, statsHeaderRow) => {
+        apply({ [key]: value, statsBook, statsSheet, statsHeaderRow });
+      }, p.statsBook || p.book || allBooks[0] || 'Stats'),
+    });
+    const settings = [
+      field('If several stats rows match', choice(p.repeated, [
+        ['review', 'Leave them blank and flag them'], ['latest', 'Use the newest by date'],
+        ['first', 'Use the first row'], ['combine', 'Combine rows for the same person'],
+      ], repeated => apply({ repeated }))),
+      field('Which dates should count?', choice(p.dateMode, [
+        ['none', 'All dates'], ['range', 'A date range'], ['last-days', 'The last N days'],
+      ], dateMode => apply({ dateMode }))),
+      (p.repeated === 'latest' || p.dateMode !== 'none') && statsColumn('Date column in the stats', 'dateColumn'),
+      p.dateMode === 'range' && [
+        field('From', edit('startDate', { placeholder: 'YYYY-MM-DD or {{dates.start}}' })),
+        field('Through', edit('endDate', { placeholder: 'YYYY-MM-DD or {{dates.end}}' })),
+      ],
+      p.dateMode === 'last-days' && field('Days including today', edit('lastDays', { type: 'number', min: 1, max: 36600 })),
+      field('Compare names', choice(p.nameFormat, [
+        ['same', 'Ignore capital letters and extra spaces'], ['switch', 'Also match Last, First to First Last'],
+      ], nameFormat => apply({ nameFormat }))),
+      columnEditor('Second match column in your report (optional)', p.reportKey2,
+        (value, repaint) => setParam('reportKey2', value, repaint), { columns: reportColumns }),
+      statsColumn('Second match column in the stats (optional)', 'statsKey2'),
+      node('small', { class: 'muted' }, 'Use a second match column, such as Agent ID, when different people share a name.'),
+      field('Name for results used in later steps', edit('matchResult', { placeholder: guidedLookupDefaults.matchResult }),
+        'A decision later in the flow can use the number of missing matches or other issues.'),
+    ];
+    advancedGroup.replaceChildren(disclosure('Dates, repeated names, and matching options', 'matching-options', settings));
+    outputsGroup.replaceChildren(outputControls(columns, isSaved));
+    return statsColumn('Column with the same names or IDs', 'statsKey', true);
+  }
+
+  function outputControls(columns, isSaved) {
+    const outputs = Array.isArray(p.outputs) ? p.outputs : guidedLookupDefaults.outputs;
+    const entries = outputs.map((output, index) => {
+      if (!output || typeof output !== 'object') output = guidedLookupDefaults.outputs[0];
+      const mode = output.mode || 'copy';
+      const update = (key, value, repaint = true) => {
+        const records = (Array.isArray(step.params.outputs) ? step.params.outputs : outputs).slice();
+        records[index] = { ...records[index], [key]: value };
+        if (repaint) apply({ outputs: records });
+        else {
+          step.params.outputs = records;
+          result();
+        }
+      };
+      const text = (key, options) => input(output[key], next => update(key, next, !textControl), options);
+      const from = (key, label) => columnEditor(label, output[key],
+        (value, repaint) => update(key, value, repaint), { columns, sampleName: index + '-' + key });
+      const format = field('Show values as', choice(output.format || '', [
+        ['', mode === 'copy' && !isSaved ? 'Same as the stats' : 'Automatic'], ['number', 'Number with two decimal places'],
+        ['integer', 'Whole number'], ['percent', 'Percentage'],
+      ], value => update('format', value)));
+      const copyThen = mode === 'copy' && [
+        from('column', 'Column to copy'),
+        p.repeated === 'combine' && field('For repeated rows', choice(output.aggregate || '', [
+          ['', 'Choose how to combine'], ['sum', 'Add the values'], ['average', 'Average the values'], ['first', 'Use the first value'],
+        ], value => update('aggregate', value))),
+      ];
+      const mathThen = mode === 'math' && [
+        from('left', 'First stats column'),
+        field('Calculation', choice(output.operator || '', [
+          ['', 'Choose how to calculate'], ['add', 'Add'], ['subtract', 'Subtract'], ['multiply', 'Multiply'], ['divide', 'Divide'],
+        ], value => update('operator', value))),
+        from('right', 'Second stats column'),
+        p.repeated === 'combine' && node('small', { class: 'muted' }, 'Excel Forge totals each stats column across the matching rows, then does the calculation.'),
+      ];
+      const expressionThen = mode === 'expression' && [
+        columns.length && field('Insert a stats column', choice('', [['', 'Choose a column'], ...columns.map(column => [
+          column.value.startsWith('header:') && !String(column.name).includes(']') ? column.name : '#' + column.letter,
+          column.name && column.name !== column.letter ? column.name + ' (' + column.letter + ')' : column.letter,
+        ])], value => {
+          if (value) update('expression', clean(output.expression) + '[' + value + ']');
+        })),
+        field('Your calculation', text('expression', { multiline: true, placeholder: '[Cash Appointments] / [Consumer Opportunities]' }),
+          'Put stats headings in brackets. For a column letter, use [#D].'),
+        p.repeated === 'combine' && field('For repeated rows', choice(output.aggregate || '', [
+          ['', 'Leave the calculation blank'], ['sum', 'Total each stats column before calculating'],
+        ], value => update('aggregate', value))),
+      ];
+      return group(output.name || 'New column ' + (index + 1),
+        field('How to get the value', choice(mode, [
+          ['copy', 'Copy a column'], ['math', 'Calculate from two columns'], ['expression', 'Write a calculation'],
+        ], value => update('mode', value))),
+        copyThen, mathThen, expressionThen,
+        field(mode === 'copy' ? 'New heading (optional)' : 'New heading', text('name', { placeholder: mode === 'copy' ? 'Use the stats heading' : 'Cash Appointment Rate' })),
+        format,
+        outputs.length > 1 && btn('Remove column', () => apply({ outputs: outputs.filter((_, position) => position !== index) }), { tone: 'subtle' }),
+      );
+    });
+    return group('What should we add to your report?', entries,
+      btn('Add another column', () => apply({ outputs: [...outputs, { mode: 'copy', column: '', name: '' }] }), { tone: 'subtle' }));
+  }
+
+  function paintSaved() {
+    if (!savedDataSource) {
+      savedGroup.replaceChildren(node('p', { class: 'muted' }, 'Open Excel Forge from CoachingTools Data Manager to use saved stats.'),
+        field('Saved file ID', edit('sourceId')), field('Saved sheet', edit('sourceSheet')), ...placeColumns([], true));
+      return;
+    }
+    const state = catalogFor(savedDataSource);
+    let displayed = savedGroup.querySelector('input[type="search"]')?.value || '';
+    const status = node('small', { class: 'muted', role: 'status' });
+    const selected = state.files?.find(file => file.id === p.sourceId);
+    const available = state.headers.get(p.sourceId) || selected?.sheets;
+    const chosen = (p.sourceSheet ? available?.find(sheet => sheet.id === p.sourceSheet) : available?.[0]);
+    const search = node('input', { type: 'search', value: displayed, placeholder: 'Retail Weekly, Referral Weekly, and more',
+      oninput: event => { displayed = event.currentTarget.value; fillFiles(); } });
+    const select = node('select', { onchange: event => apply({ sourceId: event.currentTarget.value, sourceSheet: '' }) });
+    const files = (state.files || []).map(file => ({
+      id: file.id,
+      label: [file.name || file.id, file.label !== file.name ? file.label : '', file.period, file.current === false ? 'Archived' : ''].filter(Boolean).join(' · '),
+    }));
+    function fillFiles() {
+      const terms = displayed.toLowerCase().split(/\s+/).filter(Boolean);
+      const matches = files.filter(file => terms.every(term => file.label.toLowerCase().includes(term)));
+      const choices = matches.slice(0, 100);
+      const current = files.find(file => file.id === p.sourceId);
+      if (current && !choices.includes(current)) choices.unshift(current);
+      if (!current && p.sourceId) choices.unshift({ id: p.sourceId, label: p.sourceId });
+      select.replaceChildren(node('option', { value: '' }, state.files ? 'Choose a saved file' : 'Reading saved file names…'),
+        ...choices.map(item => node('option', { value: item.id }, item.label)));
+      select.value = p.sourceId || '';
+      status.textContent = state.error || (matches.length > choices.length ? 'Search to narrow the results.' : displayed && !matches.length ? 'No matching saved files.' : '');
+    }
+    fillFiles();
+    const refresh = btn('Refresh files', async () => {
+      refresh.disabled = true;
+      state.error = '';
+      try { await loadCatalog(savedDataSource, state); }
+      catch (error) { state.error = error.message; }
+      if (savedGroup.isConnected) paintSaved();
+    }, { tone: 'subtle' });
+    const read = p.sourceId && !available?.length && savedDataSource.headers && btn('Read headings for this file', async () => {
+      read.disabled = true;
+      status.textContent = 'Reading headings.';
+      try {
+        state.headers.set(p.sourceId, await savedDataSource.headers(p.sourceId));
+        if (savedGroup.isConnected) paintSaved();
+      } catch (error) {
+        status.textContent = error.message;
+        read.disabled = false;
+      }
+    }, { tone: 'subtle' });
+    const sheets = available?.length ? field('Which sheet has the stats?', choice(p.sourceSheet || '', [
+      ['', 'First sheet (' + available[0].name + ')'], ...available.map(sheet => [sheet.id, sheet.name]),
+      ...p.sourceSheet && !chosen ? [[p.sourceSheet, p.sourceSheet]] : [],
+    ], sourceSheet => apply({ sourceSheet }))) : field('Which sheet has the stats?', edit('sourceSheet', { placeholder: 'First sheet' }));
+    savedGroup.replaceChildren(...asList(field('Search saved files', search), field('Saved file', select), status, refresh, sheets, read,
+      disclosure('Type a file ID', 'manual-file', field('Saved file ID', edit('sourceId'))),
+      placeColumns(registryColumns(chosen?.columns), true)));
+    if (!state.files && !state.error) loadCatalog(savedDataSource, state).catch(error => {
+      state.error = error.message;
+    }).then(() => { if (savedGroup.isConnected) paintSaved(); });
+  }
+
+  if (p.statsType === 'saved') paintSaved();
+  const stats = group('Where are the stats?',
+    sourceType,
+    p.statsType === 'saved' ? savedGroup : [
+      workbookPicker('statsBook', 'Stats workbook', 'Same workbook as your report'),
+      worksheetPicker('statsSheet', 'Stats sheet', p.statsBook || p.book),
+      placeColumns(statsColumns, false),
+      disclosure('Stats heading row', 'stats-heading', field('Row with column headings', edit('statsHeaderRow', { type: 'number', min: 1, max: 1048575 }))),
+    ]);
+  const destination = group('Where should the new columns go?',
+    field('First new column', edit('outputColumn', { placeholder: 'Next open column on the right' }),
+      'Leave blank to add on the right, or enter a column letter. Values line up with your names.'),
+    sampleColumnButton('Pick a column from a sample workbook', 'output', (outputColumn, book, sheet) => {
+      apply({ outputColumn, book, sheet });
+    }, p.book || allBooks[0] || 'Report'),
+    checkbox('replaceFields', 'Allow replacing existing cells'),
+    checkbox('reviewMatches', 'Review matches before writing each time'),
+  );
+
+  return node('div', { class: 'lookup-guided' }, report, stats, outputsGroup, destination, advancedGroup, summary,
+    checkMatches && btn('Check matches', () => checkMatches(), { tone: 'primary' }));
+}
+
+
+return {"guidedLookupEditor":guidedLookupEditor};
+})();
 __modules["editor.mjs"] = (() => {
 const { clone, downloadJson, duplicateFlow, id, newFlow, normalizeFlow, persist, sameFlow, saveActionPreset, saveFlow, workspace } = __modules["editor-storage.mjs"];
 
@@ -12413,17 +14330,33 @@ const { actionSummary, applyInitialInputs, editorParams, priorInputContext, prio
 
 const { helpTopics, helpTopicFor } = __modules["help.mjs"];
 
-const { sampleRangeEditor, snapshotSamples } = __modules["sample-range-editor.mjs"];
+const { bookSamples, sampleRangeEditor, snapshotSamples } = __modules["sample-range-editor.mjs"];
 
 const { createSavedDataFields } = __modules["saved-data-editor.mjs"];
 
 const { workflowField } = __modules["workflow-fields.mjs"];
 
+const { createDecisionSteps, renderBranchCondition, renderBranchTimeline } = __modules["branch-editor.mjs"];
+
+const { flowInsertEditor } = __modules["flow-insert-editor.mjs"];
+
+const { reviewPathReferences } = __modules["flow-insert.mjs"];
+
+const { guidedLookupEditor } = __modules["guided-lookup-editor.mjs"];
+
+const { stepsAvailableAt } = __modules["flow.mjs"];
+
 
 const pages = [['home', 'Overview'], ['editor', 'Flow Editor'], ['run', 'Run Flow'], ['library', 'Flow Library'], ['templates', 'Templates'], ['history', 'History'], ['settings', 'Settings'], ['help', 'Help']];
 const categoryColors = { files: 'blue', workbook: 'blue', workbooks: 'blue', worksheet: 'blue', worksheets: 'blue', rows: 'green', columns: 'green', cells: 'green', cleaning: 'green', data: 'green', transforms: 'green', formulas: 'purple', calculations: 'purple', interactive: 'orange', interactions: 'orange', input: 'orange', matching: 'teal', 'saved data': 'teal', analytics: 'gold', reports: 'gold', output: 'blue', outputs: 'blue', formatting: 'pink', validation: 'red', logic: 'slate', 'workflow logic': 'slate' };
 const categoryIcons = { blue: '▤', green: '↔', purple: 'ƒ', orange: '?', teal: '⇄', gold: '↗', pink: '▨', red: '!', slate: '◇' };
-const controlBlocks = { if: 'open', 'else-if': 'middle', else: 'middle', 'end-if': 'close', repeat: 'open', 'end-repeat': 'close', 'for-each': 'open', 'end-for-each': 'close' };
+const stepDrag = 'application/x-excel-forge-step';
+const actionDrag = 'application/x-excel-forge-action';
+const flowDrag = 'application/x-excel-forge-saved-flow';
+const branchMarkers = new Set(['else-if', 'else', 'end-if']);
+const decisionMarker = action => action === 'if' || branchMarkers.has(action);
+const questionSteps = new Set(['choose-option', 'confirm', 'enter-text', 'enter-number', 'enter-date', 'enter-date-range', 'choose-options', 'request-output-name', 'select-worksheet', 'select-columns']);
+const quickSteps = ['request-file', 'match-bring-columns', 'rank', 'choose-option', 'if', 'export-workbook'];
 const optionPair = option => Array.isArray(option) ? option : typeof option === 'object' ? [option.value, option.label] : [option, option];
 const valueText = value => value && typeof value === 'object' ? JSON.stringify(value) : value ?? '';
 const truncate = (value, size = 84) => String(value).length > size ? `${String(value).slice(0, size - 1)}…` : String(value);
@@ -12516,7 +14449,7 @@ function mountApp({ actions, templates = [], formulaCatalog = [], createRun, val
   const actionMap = new Map(actions.map(action => [action.id, action]));
   const savedDataProvider = typeof savedData?.catalog === 'function' ? savedData : null;
   const savedDataFields = createSavedDataFields(savedDataProvider, { node, btn, field, textControl });
-  const shelfActions = savedDataProvider ? actions : actions.filter(action => action.id !== 'storage.lookup');
+  const shelfActions = actions.filter(action => !branchMarkers.has(action.id) && (savedDataProvider || action.id !== 'storage.lookup'));
   const actionGroups = new Map();
   for (const action of shelfActions.slice().sort((a, b) => a.label.localeCompare(b.label))) {
     if (!actionGroups.has(action.category)) actionGroups.set(action.category, []);
@@ -12525,6 +14458,9 @@ function mountApp({ actions, templates = [], formulaCatalog = [], createRun, val
   const editorDrafts = new Map();
   const results = new Map();
   const sampleBooks = new Map();
+  const lookupSampleBooks = new Map();
+  const closedImports = new Set();
+  const closedPaths = new Set();
   let page = 'home';
   let previousProject;
   let draft = null;
@@ -12538,9 +14474,8 @@ function mountApp({ actions, templates = [], formulaCatalog = [], createRun, val
   let listQuery = '';
   let listCategory = '';
   let onlyFavorites = false;
-  let layout = 'timeline';
+  let layout = 'branch';
   let inspectorTab = 'data';
-  let insertAfter = null;
   let draggedStep = '';
   let editingControl;
   let runnerOpen = false;
@@ -12620,7 +14555,6 @@ function mountApp({ actions, templates = [], formulaCatalog = [], createRun, val
     redo = cached?.redo || [];
     selected = new Set();
     anchorStep = '';
-    insertAfter = null;
     shelfQuery = '';
     activeCategory = '';
     previousProject = flow;
@@ -12637,7 +14571,13 @@ function mountApp({ actions, templates = [], formulaCatalog = [], createRun, val
 
   function mutate(change, { repaint = true } = {}) {
     snapshot();
+    const before = draft.steps.length;
     change();
+    if (draft.steps.length < before) {
+      const remaining = new Set(draft.steps.map(step => step.id));
+      selected = new Set([...selected].filter(stepId => remaining.has(stepId)));
+      if (!selected.has(anchorStep)) anchorStep = [...selected].at(-1) || '';
+    }
     if (repaint) renderEditor();
     else refreshDirty();
   }
@@ -12855,9 +14795,11 @@ function mountApp({ actions, templates = [], formulaCatalog = [], createRun, val
     try {
       const { errors = [], warnings = [] } = validateFlow?.(flow) || {};
       const unavailable = savedDataProvider ? [] : (flow?.steps || [])
-        .filter(step => step.action === 'storage.lookup' && step.enabled !== false)
+        .filter(step => step.enabled !== false && (step.action === 'storage.lookup' ||
+          step.action === 'match-bring-columns' && step.params?.setupMode === 'guided' && step.params?.statsType === 'saved'))
         .map(step => ({ stepId: step.id, message: 'Open Excel Forge from CoachingTools Data Management to run this saved-data action.' }));
-      return { errors: [...errors, ...unavailable], warnings };
+      const pathWarnings = reviewPathReferences(flow?.steps || [], key => actionMap.get(key));
+      return { errors: [...errors, ...unavailable], warnings: [...warnings, ...pathWarnings] };
     } catch (error) { return { errors: [{ message: error.message }], warnings: [] }; }
   }
 
@@ -12916,15 +14858,14 @@ function mountApp({ actions, templates = [], formulaCatalog = [], createRun, val
     let count = 0;
     for (const [group, items] of [...actionGroups].sort(([a], [b]) => a.localeCompare(b))) {
       if (activeCategory && group !== activeCategory) continue;
-      const matching = items.filter(action => [action.label, action.description, action.id, action.category, ...(action.aliases || [])]
-        .join(' ').toLowerCase().includes(query));
+      const matching = items.filter(action => matchesAction(action, query));
       if (!matching.length) continue;
       count += matching.length;
       container.append(node('section', { class: 'action-group' }, node('h3', {}, group), matching.map(action =>
         node('button', {
           type: 'button', class: 'action-item', title: action.description || action.label, draggable: true, onclick: () => addStep(action),
           ondragstart: event => {
-            event.dataTransfer.setData('application/x-excel-forge-action', action.id);
+            event.dataTransfer.setData(actionDrag, action.id);
             event.dataTransfer.effectAllowed = 'copy';
           },
         }, compactLabel(action), node('span', {}, action.label), node('span', { class: 'add-indicator', 'aria-hidden': 'true' }, '+')))));
@@ -12932,10 +14873,44 @@ function mountApp({ actions, templates = [], formulaCatalog = [], createRun, val
     if (!count) container.append(empty('No matching actions', 'Try another action name or category.'));
   }
 
+  function matchesAction(action, query) {
+    return [action.label, action.description, action.id, action.category, ...(action.aliases || [])]
+      .join(' ').toLowerCase().includes(query.toLowerCase().trim());
+  }
+
+  function pickStep(index, groups = []) {
+    showEditorDialog('Add Step', 'step-picker-dialog', (content, close) => {
+      const choices = node('div', { class: 'step-picker-list' });
+      const search = node('input', { type: 'search', placeholder: 'Search steps', 'aria-label': 'Search steps', autofocus: true,
+        oninput: () => populate(search.value) });
+      const add = action => btn(action.label, () => { close(); addStep(action, index, groups); }, { tone: 'subtle', title: action.description });
+      function populate(query) {
+        const matches = shelfActions.filter(action => matchesAction(action, query));
+        choices.replaceChildren(...matches.map(add));
+        if (!matches.length) choices.append(node('p', { class: 'muted' }, 'No steps match that search.'));
+      }
+      const common = quickSteps.map(key => actionMap.get(key)).filter(Boolean);
+      content.append(search, node('div', { class: 'step-picker-common' }, node('h3', {}, 'Common steps'), common.map(add)), choices);
+      populate('');
+    });
+  }
+
+  function savedFlowShelf() {
+    const flows = data.flows.slice().sort((a, b) => a.name.localeCompare(b.name));
+    return node('details', { class: 'saved-flow-shelf' }, node('summary', {}, 'Saved flows to insert'),
+      flows.length ? node('div', { class: 'saved-flow-drags' }, flows.map(flow => node('button', {
+        type: 'button', class: 'action-item', draggable: true, onclick: () => {
+          const { index, groups } = insertionAfterSelection();
+          openFlowInsertion(index, groups, flow);
+        },
+        ondragstart: event => { event.dataTransfer.setData(flowDrag, flow.id); event.dataTransfer.effectAllowed = 'copy'; },
+      }, node('span', {}, flow.name)))) : node('p', { class: 'muted' }, 'Save a flow to insert a copy into another flow.'));
+  }
+
   function actionShelf() {
     const list = node('div', { class: 'action-scroll' });
     populateActionShelf(list);
-    const search = node('input', { type: 'search', class: 'shelf-search', placeholder: 'Search actions', value: shelfQuery, 'aria-label': 'Search actions', oninput: event => {
+    const search = node('input', { type: 'search', class: 'shelf-search', placeholder: 'Search steps', value: shelfQuery, 'aria-label': 'Search steps', oninput: event => {
       shelfQuery = event.target.value;
       populateActionShelf(list);
     } });
@@ -12943,13 +14918,31 @@ function mountApp({ actions, templates = [], formulaCatalog = [], createRun, val
       activeCategory = event.target.value;
       populateActionShelf(list);
     } }, node('option', { value: '' }, 'All categories'), [...actionGroups.keys()].sort().map(group => node('option', { value: group, selected: group === activeCategory }, group)));
-    return node('aside', { class: 'work-pane action-pane', 'aria-label': 'Action library' },
-      node('div', { class: 'pane-heading' }, node('h2', {}, 'Actions'), badge(shelfActions.length)), node('div', { class: 'shelf-controls' }, search, category), list);
+    return node('aside', { class: 'work-pane action-pane', 'aria-label': 'Step library' },
+      node('div', { class: 'pane-heading' }, node('h2', {}, 'Step Library')), node('div', { class: 'shelf-controls' }, search, category), list, savedFlowShelf());
   }
 
-  function addStep(action, index) {
-    const location = index ?? insertAfter ?? draft.steps.length;
-    const prior = priorInputContext(draft.steps.slice(0, location), key => actionMap.get(key));
+  function insertionAfterSelection() {
+    const last = draft.steps.findLastIndex(step => selected.has(step.id));
+    return { index: last < 0 ? draft.steps.length : last + 1, groups: draft.steps[last]?.importGroups || [] };
+  }
+
+  function uniqueResultName(field, stem) {
+    const names = new Set(draft.steps.flatMap(item => [item.params?.[field], item.params?.matchResult, item.params?.variable]).filter(Boolean));
+    let name = stem;
+    for (let count = 2; names.has(name); count++) name = `${stem}${count}`;
+    return name;
+  }
+
+  function addStep(action, index, groups) {
+    const placement = index == null ? insertionAfterSelection() : { index, groups };
+    const location = placement.index;
+    if (action.id === 'if') {
+      layout = 'branch';
+      return insertStepCopies(createDecisionSteps(id), location, placement.groups);
+    }
+    const earlier = draft.steps.slice(0, location);
+    const prior = priorInputContext(stepsAvailableAt(earlier, location), key => actionMap.get(key));
     const step = {
       id: id(), action: action.id, enabled: true, title: '', description: '',
       section: draft.steps[location - 1]?.section || draft.steps[location]?.section || '',
@@ -12957,50 +14950,70 @@ function mountApp({ actions, templates = [], formulaCatalog = [], createRun, val
     };
     if (action.id === 'formula.apply') step.params.mode = data.settings.formulaMode;
     if (Object.hasOwn(step.params, 'safeCSV')) step.params.safeCSV = data.settings.safeCSV;
+    if (action.id === 'match-bring-columns') step.params.matchResult = uniqueResultName('matchResult', 'matchResult');
+    if (questionSteps.has(action.id)) step.params.variable = uniqueResultName('variable', step.params.variable || 'answer');
+    insertStepCopies([step], location, placement.groups);
+  }
+
+  function insertStepCopies(steps, location, groups) {
+    if (!steps.length) return;
     mutate(() => {
-      draft.steps.splice(location, 0, step);
-      selected = new Set([step.id]);
-      anchorStep = step.id;
-      insertAfter = null;
+      for (const step of steps) if (groups?.length) step.importGroups = clone(groups);
+      for (const group of steps[0].importGroups || []) closedImports.delete(group.id);
+      draft.steps.splice(location, 0, ...steps);
+      anchorStep = steps[0].id;
+      selected = new Set([anchorStep]);
     });
     shell.querySelector('[data-active-step="true"]')?.scrollIntoView({ block: 'nearest' });
   }
 
-  function handleDrop(event, index) {
+  function openFlowInsertion(index, groups = [], source) {
+    showEditorDialog('Add an Existing Flow', 'flow-insert-dialog', (content, close) => {
+      content.append(flowInsertEditor({ node, btn, field, filePicker }, {
+        flows: data.flows, target: draft, index, source, parentGroups: groups, settings: data.settings, getAction: key => actionMap.get(key),
+        onCancel: close, onInsert: steps => { close(); insertStepCopies(steps, index); },
+      }));
+    });
+  }
+
+  function handleDrop(event, index, groups = []) {
     event.preventDefault();
-    const draggedAction = event.dataTransfer.getData('application/x-excel-forge-action');
-    if (draggedAction && actionMap.has(draggedAction)) return addStep(actionMap.get(draggedAction), index);
-    const stepId = event.dataTransfer.getData('application/x-excel-forge-step');
+    const flow = data.flows.find(item => item.id === event.dataTransfer.getData(flowDrag));
+    if (flow) return openFlowInsertion(index, groups, flow);
+    const draggedAction = event.dataTransfer.getData(actionDrag);
+    if (draggedAction && actionMap.has(draggedAction)) return addStep(actionMap.get(draggedAction), index, groups);
+    const stepId = event.dataTransfer.getData(stepDrag);
     draggedStep = '';
     if (!stepId) return;
     const moving = selected.has(stepId) ? selected : new Set([stepId]);
     const moved = draft.steps.filter(step => moving.has(step.id));
     if (!moved.length) return;
+    if (layout === 'branch' && moved.some(step => decisionMarker(step.action))) return;
     const target = draft.steps.slice(0, index).filter(step => !moving.has(step.id)).length;
     mutate(() => {
       draft.steps = draft.steps.filter(step => !moving.has(step.id));
+      for (const step of moved) {
+        if (groups.length) step.importGroups = clone(groups);
+        else delete step.importGroups;
+      }
       draft.steps.splice(target, 0, ...moved);
     });
   }
 
-  function dropZone(index) {
-    const active = insertAfter === index;
+  function dropZone(index, groups = []) {
     const zone = node('div', {
-      class: `drop-zone ${active ? 'insert-active' : ''}`,
+      class: 'drop-zone',
       ondragover: event => {
-        if (Array.from(event.dataTransfer.types).some(type => type === 'application/x-excel-forge-action' || type === 'application/x-excel-forge-step')) {
+        if (Array.from(event.dataTransfer.types).some(type => [actionDrag, stepDrag, flowDrag].includes(type))) {
           event.preventDefault();
           event.dataTransfer.dropEffect = draggedStep ? 'move' : 'copy';
           zone.classList.add('drop-active');
         }
       },
       ondragleave: () => zone.classList.remove('drop-active'),
-      ondrop: event => { zone.classList.remove('drop-active'); handleDrop(event, index); },
-    }, btn(active ? 'Choose an action to insert' : '+', () => {
-      insertAfter = active ? null : index;
-      renderEditor();
-      shell.querySelector('.shelf-search')?.focus();
-    }, { title: 'Insert an action here', 'aria-label': 'Insert an action here' }));
+      ondrop: event => { zone.classList.remove('drop-active'); handleDrop(event, index, groups); },
+    }, btn('+ Add Step', () => pickStep(index, groups), { tone: 'subtle' }),
+    btn('Add an Existing Flow', () => openFlowInsertion(index, groups), { tone: 'subtle' }));
     return zone;
   }
 
@@ -13017,7 +15030,6 @@ function mountApp({ actions, templates = [], formulaCatalog = [], createRun, val
       selected = new Set([step.id]);
       anchorStep = step.id;
     }
-    insertAfter = null;
     renderEditor();
     [...shell.querySelectorAll('[data-step-id]')].find(control => control.dataset.stepId === step.id)?.focus({ preventScroll: true });
   }
@@ -13029,46 +15041,70 @@ function mountApp({ actions, templates = [], formulaCatalog = [], createRun, val
 
   function timelineCards() {
     const report = reports();
-    let sectionName = '';
-    let indent = 0;
     const errors = new Set(report.errors.map(item => item.stepId));
     const warnings = new Set(report.warnings.map(item => item.stepId));
-    const blockView = layout === 'branch';
-    const content = [dropZone(0)];
-    draft.steps.forEach((step, index) => {
+    const steps = draft.steps;
+    const drawStep = (step, index) => {
       const action = actionMap.get(step.action);
-      const mode = controlBlocks[step.action];
-      if (mode === 'close' || mode === 'middle') indent = Math.max(0, indent - 1);
-      if ((step.section || '') !== sectionName) {
-        sectionName = step.section || '';
-        if (sectionName) content.push(node('h3', { class: 'section-divider' }, sectionName));
-      }
-      const card = node('button', {
-        type: 'button', class: `step-card ${selected.has(step.id) ? 'selected' : ''} ${step.enabled === false ? 'step-disabled' : ''} ${blockView && mode ? 'control-step' : ''}`,
+      return node('button', {
+        type: 'button', class: `step-card ${selected.has(step.id) ? 'selected' : ''} ${step.enabled === false ? 'step-disabled' : ''}`,
         dataset: { stepId: step.id, activeStep: step.id === anchorStep ? 'true' : 'false' }, draggable: true,
         'aria-pressed': String(selected.has(step.id)), onclick: event => selectStep(step, event),
         ondragstart: event => {
           draggedStep = step.id;
-          event.dataTransfer.setData('application/x-excel-forge-step', step.id);
+          event.dataTransfer.setData(stepDrag, step.id);
           event.dataTransfer.effectAllowed = 'move';
         },
         ondragend: () => { draggedStep = ''; },
         ondragover: event => { if (event.dataTransfer.types.length) event.preventDefault(); },
-        ondrop: event => handleDrop(event, index),
+        ondrop: event => handleDrop(event, index, step.importGroups || []),
       }, node('span', { class: 'step-number' }, index + 1), compactLabel(action),
       node('span', { class: 'step-labels' }, node('strong', { dataset: { stepTitle: '' } }, step.title || action?.label || step.action), node('small', { dataset: { stepBrief: '' } }, stepBrief(step, action))),
       node('span', { class: 'step-flags' }, step.breakpoint && badge('Breakpoint', 'purple'), step.runWhen && badge('Conditional', 'teal'),
         errors.has(step.id) && badge('Fix', 'red'), !errors.has(step.id) && warnings.has(step.id) && badge('Review', 'gold'), step.enabled === false && badge('Disabled')));
-      if (blockView) {
-        const branch = node('div', { class: 'branch-node' }, card);
-        branch.style.setProperty('--branch-depth', String(Math.min(indent, 5)));
-        content.push(branch);
-      } else content.push(card);
-      if (mode === 'open' || mode === 'middle') indent += 1;
-      content.push(dropZone(index + 1));
-    });
-    if (!draft.steps.length) content.push(empty('Your timeline is empty', 'Choose an action from the library, or drag it here.'));
+    };
+    const activateStep = stepId => {
+      const step = steps.find(candidate => candidate.id === stepId);
+      if (step) selectStep(step, {});
+    };
+    const renderSteps = (entries, { start, importGroups = [] }) => renderGroupedSteps(entries, start, importGroups);
+    const content = layout === 'branch'
+      ? renderBranchTimeline({ steps, drawStep, addStepSlot: dropZone, mutate, makeId: id, activateStep, renderSteps, activeStepId: anchorStep, closedPaths })
+      : renderSteps(steps.map((step, index) => ({ step, index, endIndex: index, node: drawStep(step, index) })), { start: 0, end: steps.length });
+    if (!steps.length) content.push(empty('Your flow is empty', 'Choose Add Step or drop in a saved flow.'));
     return content;
+  }
+
+  function renderGroupedSteps(entries, start, groups) {
+    const output = [dropZone(start, groups)];
+    let section = '';
+    for (let offset = 0; offset < entries.length;) {
+      const entry = entries[offset];
+      const group = entry.step.importGroups?.[groups.length];
+      if (group) {
+        let end = offset + 1;
+        while (entries[end]?.step.importGroups?.[groups.length]?.id === group.id) end++;
+        const members = entries.slice(offset, end);
+        const groupEnd = members.at(-1).endIndex;
+        const details = node('details', { class: 'inserted-flow', open: !closedImports.has(group.id),
+          ontoggle: event => {
+            if (event.currentTarget.open) closedImports.delete(group.id);
+            else closedImports.add(group.id);
+          },
+        }, node('summary', {}, group.name), node('div', { class: 'inserted-flow-steps' }, renderGroupedSteps(members, entry.index, [...groups, group])));
+        output.push(details, dropZone(groupEnd + 1, groups));
+        offset = end;
+        section = '';
+      } else {
+        if ((entry.step.section || '') !== section) {
+          section = entry.step.section || '';
+          if (section) output.push(node('h3', { class: 'section-divider' }, section));
+        }
+        output.push(entry.node, dropZone(entry.endIndex + 1, groups));
+        offset++;
+      }
+    }
+    return output;
   }
 
   function putSteps(steps) {
@@ -13079,13 +15115,11 @@ function mountApp({ actions, templates = [], formulaCatalog = [], createRun, val
       if (step.dependsOn) copy.dependsOn = step.dependsOn.map(dependency => identities.get(dependency) || dependency);
       return copy;
     });
-    const lastSelected = draft.steps.findLastIndex(step => selected.has(step.id));
-    const to = insertAfter ?? (lastSelected >= 0 ? lastSelected + 1 : draft.steps.length);
+    const { index: to } = insertionAfterSelection();
     mutate(() => {
       draft.steps.splice(to, 0, ...copies);
       selected = new Set(copies.map(step => step.id));
       anchorStep = copies.at(-1).id;
-      insertAfter = null;
     });
   }
 
@@ -13103,21 +15137,22 @@ function mountApp({ actions, templates = [], formulaCatalog = [], createRun, val
     const picked = draft.steps.filter(step => selected.has(step.id));
     const enabled = picked.some(step => step.enabled !== false);
     const has = Boolean(picked.length);
+    const canEdit = has && !(layout === 'branch' && picked.some(step => decisionMarker(step.action)));
     return node('div', { class: 'timeline-tools' }, node('div', { class: 'button-row compact' },
-      btn('↑', () => moveSteps(-1), { title: 'Move selected steps up', 'aria-label': 'Move selected steps up', disabled: !has }),
-      btn('↓', () => moveSteps(1), { title: 'Move selected steps down', 'aria-label': 'Move selected steps down', disabled: !has }),
-      btn('Duplicate', () => putSteps(picked), { disabled: !has }),
+      btn('↑', () => moveSteps(-1), { title: 'Move selected steps up', 'aria-label': 'Move selected steps up', disabled: !canEdit }),
+      btn('↓', () => moveSteps(1), { title: 'Move selected steps down', 'aria-label': 'Move selected steps down', disabled: !canEdit }),
+      btn('Duplicate', () => putSteps(picked), { disabled: !canEdit }),
       btn('Copy', () => {
         clipboard = clone(picked);
         renderEditor();
         notify(`Copied ${picked.length} ${picked.length === 1 ? 'step' : 'steps'}.`, 'success');
-      }, { disabled: !has }), btn('Paste', () => putSteps(clipboard), { disabled: !clipboard.length }),
-      btn(enabled ? 'Disable' : 'Enable', () => mutate(() => picked.forEach(step => { step.enabled = !enabled; })), { disabled: !has }),
+      }, { disabled: !canEdit }), btn('Paste', () => putSteps(clipboard), { disabled: !clipboard.length }),
+      btn(enabled ? 'Disable' : 'Enable', () => mutate(() => picked.forEach(step => { step.enabled = !enabled; })), { disabled: !canEdit }),
       btn('Delete', () => mutate(() => {
         draft.steps = draft.steps.filter(step => !selected.has(step.id));
         selected = new Set();
         anchorStep = '';
-      }), { disabled: !has, tone: 'danger subtle' })),
+      }), { disabled: !canEdit, tone: 'danger subtle' })),
       node('details', { class: 'mini-menu' }, node('summary', {}, 'More'), node('div', { class: 'menu-panel' },
         btn('Select all steps', () => {
           selected = new Set(draft.steps.map(step => step.id));
@@ -13129,13 +15164,16 @@ function mountApp({ actions, templates = [], formulaCatalog = [], createRun, val
           if (label !== null) mutate(() => picked.forEach(step => { step.section = label.trim(); }));
         }, { disabled: !has }),
         btn('Export selected steps', () => downloadJson({ ...newFlow(), name: `${draft.name} steps`, steps: picked }), { disabled: !has }),
-        btn('Import steps', () => readFlowFile(flow => putSteps(flow.steps))))));
+        btn('Add an Existing Flow', () => {
+          const { index, groups } = insertionAfterSelection();
+          openFlowInsertion(index, groups);
+        }))));
   }
 
   function timeline() {
     return node('section', { class: 'work-pane timeline-pane', 'aria-label': 'Flow timeline' },
       node('div', { class: 'pane-heading' }, node('div', { class: 'pane-title' }, node('h2', {}, 'Timeline'), badge(`${draft.steps.length} ${draft.steps.length === 1 ? 'step' : 'steps'}`)),
-        node('div', { class: 'segmented', 'aria-label': 'Timeline view' }, ...[['timeline', 'Steps'], ['branch', 'Branches']].map(([value, label]) => btn(label, () => { layout = value; renderEditor(); }, { 'aria-pressed': String(layout === value) })))),
+        node('div', { class: 'segmented', 'aria-label': 'Timeline view' }, ...[['branch', 'Paths'], ['timeline', 'All Steps']].map(([value, label]) => btn(label, () => { layout = value; renderEditor(); }, { 'aria-pressed': String(layout === value) })))),
       stepTools(), node('div', { class: `timeline-scroll ${layout === 'branch' ? 'branch-view' : ''}` }, timelineCards()),
       node('div', { class: 'timeline-footer muted' }, selected.size > 1 ? `${selected.size} steps selected` : 'Ctrl-click or Shift-click to select multiple steps'));
   }
@@ -13374,6 +15412,47 @@ function mountApp({ actions, templates = [], formulaCatalog = [], createRun, val
       }));
   }
 
+  function lookupSamples(flowId) {
+    const files = lookupSampleBooks.get(flowId) || new Map();
+    const cached = [...files].flatMap(([alias, sample]) => bookSamples(sample.book, alias, sample.name));
+    return [...cached, ...snapshotSamples(results.get(flowId)?.inspector)];
+  }
+
+  function openLookupSample({ bookDefault, apply, allowWording = false }) {
+    const flowId = draft.id;
+    const alias = bookDefault || 'Input';
+    const files = lookupSampleBooks.get(flowId) || new Map();
+    let uploaded;
+    showEditorDialog('Pick a Cell from a Sample', 'sample-dialog', (content, close) =>
+      sampleRangeEditor({ node, btn, field }, {
+        content, close, samples: lookupSamples(flowId),
+        bookDefault: alias, singleCell: true, allowWording,
+        remember: sample => { uploaded = sample; },
+        apply: choice => {
+          if (uploaded) {
+            files.set(choice.book, uploaded);
+            if (files.size > 5) files.delete(files.keys().next().value);
+            lookupSampleBooks.set(flowId, files);
+            if (lookupSampleBooks.size > 3) lookupSampleBooks.delete(lookupSampleBooks.keys().next().value);
+          }
+          apply(choice);
+        },
+      }));
+  }
+
+  function checkLookup(step) {
+    const sampleFlow = clone(draft);
+    Object.assign(sampleFlow.steps.find(item => item.id === step.id).params, { checkOnly: true });
+    launch(sampleFlow, { mode: 'test', throughStepId: step.id });
+  }
+
+  function labelForField(spec, action) {
+    const labels = { book: 'Excel file', sheet: 'Sheet' };
+    if (spec.key === 'variable' && questionSteps.has(action.id)) return 'Save the answer as';
+    if (spec.key === 'alias' && action.id === 'request-file') return 'Name this file in the flow';
+    return labels[spec.key] || spec.label;
+  }
+
   function storageVariableControl(spec, value, change, earlierSteps, stepId) {
     const choices = new Set();
     for (const prior of earlierSteps) {
@@ -13411,17 +15490,29 @@ function mountApp({ actions, templates = [], formulaCatalog = [], createRun, val
       const title = shell.querySelector('[data-active-step="true"] [data-step-title]');
       if (title) title.textContent = value || action?.label || step.action;
     }, { placeholder: action?.label || step.action });
-    const earlierSteps = draft.steps.slice(0, draft.steps.indexOf(step));
+    const index = draft.steps.indexOf(step);
+    const earlierSteps = stepsAvailableAt(draft.steps, index);
     const previous = priorInputContext(earlierSteps, key => actionMap.get(key));
     const dependencyOptions = earlierSteps.map((prior, index) => [prior.id, `${index + 1} · ${prior.title || actionMap.get(prior.action)?.label || prior.action}`]);
     const nameSetting = node('details', { class: 'config-disclosure', dataset: { configDisclosure: 'step-details' } }, node('summary', {}, 'Step details and controls'),
       field('Display name', titleControl), field('Step instructions', textControl(step.description, value => { step.description = value; }, { multiline: true })),
       field('Section', textControl(step.section, value => { step.section = value; }, { placeholder: 'e.g. Build the scorecard' })),
-      field('Run condition', textControl(step.runWhen, value => { step.runWhen = value; }, { placeholder: "reportType = 'Retail'" }), 'Refer to a workflow variable. Leave blank to use the normal step order.'),
+      field('Only run this step when', textControl(step.runWhen, value => { step.runWhen = value; }, { placeholder: "reportType = 'Retail'" }), 'Refer to an earlier answer or result. Leave blank to run in order.'),
       dependencyOptions.length && field('Required earlier steps', fieldControl({ type: 'multiselect', options: dependencyOptions }, step.dependsOn, value => { step.dependsOn = value; }), 'Ctrl-click to choose multiple dependencies.'),
       field('Pause after this step during testing', fieldControl({ type: 'checkbox' }, step.breakpoint, value => { step.breakpoint = value; })),
-      field('Enabled', fieldControl({ type: 'checkbox' }, step.enabled !== false, value => { step.enabled = value; })));
+      !(layout === 'branch' && decisionMarker(step.action)) && field('Enabled', fieldControl({ type: 'checkbox' }, step.enabled !== false, value => { step.enabled = value; })));
     const params = editorParams(action, step.params);
+    const branchEditor = renderBranchCondition({ steps: draft.steps, step, mutate });
+    if (branchEditor) settings.append(branchEditor);
+    if (['choose-option', 'confirm'].includes(step.action)) {
+      settings.append(btn('Use the answer to choose what happens next', () => {
+        try {
+          const question = { ...step, params: editorParams(action, step.params) };
+          layout = 'branch';
+          insertStepCopies(createDecisionSteps(id, question), index + 1, step.importGroups || []);
+        } catch (error) { notify(error.message, 'danger'); }
+      }, { tone: 'subtle', disabled: draft.steps[index + 1]?.action === 'if' }));
+    }
     const sections = new Map();
     let advanced;
     if (step.action === 'find-cell-range') settings.append(btn('Pick from a sample workbook', () => openSamplePicker(step, action), { tone: 'subtle' }));
@@ -13441,7 +15532,7 @@ function mountApp({ actions, templates = [], formulaCatalog = [], createRun, val
       return sections.get(spec.section);
     }
     for (const spec of action?.fields || []) {
-      if (spec.type === 'range-picker' || !allows(spec, params)) continue;
+      if ((branchEditor && spec.key === 'condition') || spec.type === 'range-picker' || !allows(spec, params)) continue;
       const affectsVisibility = action.fields.some(candidate => typeof candidate.showWhen === 'function' || candidate.showWhen?.key === spec.key || Object.hasOwn(candidate.showWhen || {}, spec.key));
       const change = value => {
         step.params[spec.key] = value;
@@ -13484,7 +15575,7 @@ function mountApp({ actions, templates = [], formulaCatalog = [], createRun, val
         group.append(control);
       } else {
         const choices = rangeChoices(earlierSteps, action, spec, params);
-        group.append(field(spec.label, control, spec.help));
+        group.append(field(labelForField(spec, action), control, spec.help));
         if (choices.length) group.append(node('select', {
           class: 'range-reference-picker', 'aria-label': `Use a previous selection for ${spec.label}`, onchange: event => {
             const value = event.target.value;
@@ -13508,6 +15599,12 @@ function mountApp({ actions, templates = [], formulaCatalog = [], createRun, val
           'Choose ', node('code', {}, params.store), ' in a later step’s range field.'));
       }
       if (step.action === 'formula.apply' && spec.key === 'formula' && formulaCatalog.length) group.append(formulaGuide(control, step, spec));
+    }
+    if (step.action === 'match-bring-columns' && params.setupMode === 'guided') {
+      settings.append(guidedLookupEditor(step, {
+        node, btn, field, textControl, mutate, earlierSteps, samples: lookupSamples(draft.id),
+        savedDataSource: savedDataProvider, pickSample: openLookupSample, checkMatches: () => checkLookup(step), refresh: renderConfiguration,
+      }));
     }
     if (advanced) settings.append(advanced);
     const report = reports();
@@ -14236,7 +16333,9 @@ function mountRunner(container, { flow, createRun, mode = 'run', throughStepId, 
   status.setAttribute('aria-live', 'polite');
   const stepName = element('strong', '', 'Starting background worker');
   const counts = element('span', 'muted');
-  status.append(stepName, counts);
+  const branchStatus = element('span', 'muted');
+  branchStatus.hidden = true;
+  status.append(stepName, counts, branchStatus);
   const bar = element('progress', 'run-progress');
   bar.max = 1;
   bar.value = 0;
@@ -14251,6 +16350,8 @@ function mountRunner(container, { flow, createRun, mode = 'run', throughStepId, 
   let runtime;
   let done = false;
   let progress = 0;
+  const visitedBranches = [];
+  let decisionsVisited = 0;
   function onEvent(event) {
     counts.textContent = `${(event.processed || 0).toLocaleString()} records processed · ${event.filesProcessed || 0} files · ${event.warningCount || 0} warnings`;
     if (event.type === 'step') {
@@ -14264,6 +16365,12 @@ function mountRunner(container, { flow, createRun, mode = 'run', throughStepId, 
       progress = Math.max(progress, (event.index + proportion) / event.total);
       bar.value = progress;
       if (event.message) panel.lastElementChild.textContent = event.message;
+    }
+    if (event.type === 'branch') {
+      decisionsVisited++;
+      if (visitedBranches.length < 200) visitedBranches.push(event);
+      branchStatus.hidden = false;
+      branchStatus.textContent = event.pathId ? `Path taken: ${event.label}` : event.label;
     }
     if (event.type === 'log') {
       const item = element('li', `forge-run-log-${event.level}`, `${event.message}${event.elapsed == null ? '' : ` (${event.elapsed} ms)`}`);
@@ -14282,6 +16389,25 @@ function mountRunner(container, { flow, createRun, mode = 'run', throughStepId, 
     if (result.status === 'completed' || result.status === 'tested') bar.value = 1;
     panel.replaceChildren(element('h2', '', label));
     if (result.message) panel.append(element('p', result.status === 'failed' ? 'forge-run-error' : 'muted', result.message));
+    branchStatus.hidden = true;
+    const branches = result.branchSelections ?? visitedBranches;
+    if (branches.length) {
+      const decisions = element('details', 'run-branch-details');
+      decisions.open = mode === 'test';
+      const total = result.branchSelectionCount ?? decisionsVisited;
+      decisions.append(element('summary', '', `Decision results (${total.toLocaleString()})`));
+      const list = element('ul', 'run-branch-list');
+      for (const outcome of branches) {
+        const row = element('li', '');
+        row.append(element('strong', '', outcome.label));
+        const skipped = outcome.skipped ? `${outcome.skipped} ${outcome.skipped === 1 ? 'path' : 'paths'} skipped` : '';
+        row.append(element('div', 'muted', [outcome.reason, skipped].filter(Boolean).join(' · ')));
+        list.append(row);
+      }
+      decisions.append(list);
+      if (branches.length < total) decisions.append(element('p', 'muted', `Showing the first ${branches.length} decisions.`));
+      panel.append(decisions);
+    }
     if (result.outputs?.length) {
       const list = element('ul', 'forge-run-outputs');
       for (const output of result.outputs) {
@@ -14299,7 +16425,9 @@ function mountRunner(container, { flow, createRun, mode = 'run', throughStepId, 
       if (sample?.headers.length) panel.append(element('h3', '', sample.name), dataTable(sample));
     }
     panel.append(button('Download run log', () => {
-      const lines = [`${flow.name} · ${label}`, result.startedAt, ...(result.steps || []).map(item => `${item.level} | ${item.title || ''} | ${item.message}`)];
+      const stepLines = (result.steps || []).map(item => `${item.level} | ${item.title || ''} | ${item.message}`);
+      const branchLines = branches.map(item => `decision | ${item.label} | ${item.reason}`);
+      const lines = [`${flow.name} · ${label}`, result.startedAt, ...stepLines, ...branchLines];
       download('Excel-Forge-Run-Log.txt', lines.join('\n'), 'text/plain');
     }));
     onResult?.(result);

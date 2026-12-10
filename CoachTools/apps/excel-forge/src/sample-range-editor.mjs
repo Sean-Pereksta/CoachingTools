@@ -5,7 +5,7 @@ import { sampleSelection } from './editor-assists.mjs';
 const rowPage = 24;
 const colPage = 12;
 
-function bookSamples(book, alias, label) {
+export function bookSamples(book, alias, label) {
   return book.worksheets.map(sheet => ({
     book: alias, name: sheet.name, label,
     rows: Math.max(1, sheet.rowCount), cols: Math.max(1, sheet.columnCount),
@@ -24,7 +24,7 @@ export function snapshotSamples(inspector) {
 
 export function sampleRangeEditor(ui, settings) {
   const { node, btn, field } = ui;
-  const { content, close, samples, previous, remember, bookDefault, allowWording, apply } = settings;
+  const { content, close, samples, previous, remember, bookDefault, allowWording, singleCell, apply } = settings;
   let sources = previous ? [...bookSamples(previous.book, bookDefault, previous.name), ...samples] : samples.slice();
   let source, first, last, wordingCell, cells = [], dragging = false;
   let bookName = bookDefault;
@@ -45,14 +45,14 @@ export function sampleRangeEditor(ui, settings) {
   const extend = node('input', { type: 'checkbox' });
   const extendField = node('label', { class: 'check-inline' }, extend, 'Extend selection to the next cell');
   const pickingControls = node('div', { class: 'sample-controls' }, field('Sample worksheet', sourceSelect),
-    field('Workbook alias in this flow', alias), gridPosition, extendField);
-  const useAddress = btn('Use address', () => finish('address'), { tone: 'primary', disabled: true });
+    field('Excel file name in this flow', alias), gridPosition, !singleCell && extendField);
+  const useAddress = btn(singleCell ? 'Use this cell' : 'Use address', () => finish('address'), { tone: 'primary', disabled: true });
   const useWording = btn('Find by wording', () => finish('find'), { disabled: true });
 
   function finish(mode) {
     if (!first || !last || !source) return;
     const book = bookName.trim();
-    if (!book) return showMessage('Enter the workbook alias this flow uses.');
+    if (!book) return showMessage('Enter the Excel file name used in the flow.');
     const selection = sampleSelection(first, last);
     apply({ mode, book, sheet: source.name, selection, wordingCell, wording: wordingCell && source.value(wordingCell.row, wordingCell.col).trim() });
     close();
@@ -65,7 +65,7 @@ export function sampleRangeEditor(ui, settings) {
       cell.classList.toggle('sample-cell-selected', Boolean(isSelected));
       cell.querySelector('button').setAttribute('aria-pressed', String(Boolean(isSelected)));
     }
-    selectionText.textContent = selected ? `Selected ${selected.address}` : source ? 'Select a cell or a rectangle.' : '';
+    selectionText.textContent = selected ? `Selected ${selected.address}` : source ? (singleCell ? 'Select a cell.' : 'Select a cell or a rectangle.') : '';
     useAddress.disabled = !selected;
     const options = [];
     if (selected && allowWording) {
@@ -93,7 +93,7 @@ export function sampleRangeEditor(ui, settings) {
   }
 
   function choose(row, col, extending) {
-    if (!extending || !first) first = { row, col };
+    if (singleCell || !extending || !first) first = { row, col };
     last = { row, col };
     renderSelection();
   }
@@ -181,7 +181,7 @@ export function sampleRangeEditor(ui, settings) {
   rowInput.onchange = colInput.onchange = populateGrid;
   sourceSelect.onchange = selectSource;
   content.onpointerup = content.onpointercancel = () => { dragging = false; };
-  content.append(node('p', { class: 'muted' }, 'Click a cell, drag across cells, or select a starting cell and Shift-click the other corner.'),
+  content.append(node('p', { class: 'muted' }, singleCell ? 'Click the cell you want to use.' : 'Click a cell, drag across cells, or select a starting cell and Shift-click the other corner.'),
     node('div', { class: 'button-row' }, pick, upload), message, pickingControls, grid, selectionText);
   if (allowWording) content.append(wordsField);
   content.append(
