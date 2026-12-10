@@ -134,7 +134,10 @@
 .cge-comparison h3 { font-size:1.45em; margin:.25em 0 .8em }
 .cge-comparison dl { grid-template-columns:repeat(3,minmax(0,1fr)) }
 .cge-comparison dl div:first-child { color:#114b82; background:#e1f0ff }
-.cge-comparison dl div:nth-child(2) { color:#09654d; background:#ddf6eb }
+.cge-comparison { --cge-after-fill:#edf1f6; --cge-after-ink:#495c70 }
+.cge-comparison[data-direction=gain] { --cge-after-fill:#ddf6eb; --cge-after-ink:#09654d }
+.cge-comparison[data-direction=decline] { --cge-after-fill:#ffe5e9; --cge-after-ink:#aa213e }
+.cge-comparison dl div:nth-child(n+2) { color:var(--cge-after-ink); background:var(--cge-after-fill) }
 .cge-comparison dl small { font-size:.83em; font-weight:500 }
 .cge-deck .cge-hero { padding:18px 30px }
 .cge-deck .cge-hero h1 { font-size:34px; margin:4px 0 }
@@ -193,3 +196,31 @@
   .cge-deck .cge-scroll { max-width:clamp(720px,110vh,920px); margin-inline:auto }
   .cge-deck .cge-bars { margin:12px 0; gap:10px }
 }
+/* Keep the primary presentation action next to the employee picker. */
+.cge .cge-launch{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:16px;padding:22px clamp(16px,3vw,32px);margin:18px 0;border-radius:18px;color:white;background:linear-gradient(100deg,#102d43 8%,#12364aed 49%,#142c43b8),url(../assets/coaching/employee.webp) center 42%/cover;box-shadow:0 6px 18px #1232471c}
+.cge .cge-launch>div:first-child{flex:1 1 280px;overflow-wrap:anywhere}
+.cge .cge-launch span{color:#ffdc82;font-size:12px;letter-spacing:.13em;font-weight:800}
+.cge .cge-launch h3{color:white;font:600 clamp(24px,3vw,32px)/1.2 Georgia,serif;margin:5px 0}
+.cge .cge-launch p{color:#f3f9ff;margin:0;font-size:14px}
+.cge .cge-launch>div:last-child{display:grid;gap:6px}
+.cge .cge-launch button{cursor:pointer;display:flex;justify-content:center;align-items:center;gap:10px;font-weight:750;color:#162c3a;background:#ffd267;border:0;padding:14px 19px;font-size:17px;border-radius:12px}
+.cge .cge-launch button[data-configure-show]{background:#102d43d9;color:white;text-decoration:underline;text-underline-offset:4px;font-size:14px;padding:8px}
+.cge .cge-launch button:disabled{opacity:.65;cursor:default}
+.cge .cge-launch button:is(:hover,:focus-visible){outline:2px solid white;outline-offset:2px}
+.cge-builder{scroll-margin-top:88px}
+.cge-movement{margin:14px 0;background:#f2f6fa;border:1px solid #d7e2eb;border-radius:15px;padding:14px 18px;break-inside:avoid}
+.cge-movement>div{display:flex;align-items:baseline;flex-wrap:wrap;gap:6px 20px}
+.cge-movement>div:first-child{justify-content:space-between;font-size:20px}
+.cge-net{font-weight:800}
+.cge-counts,.cge-extremes{font-size:15px;margin-top:5px}
+.cge-up{color:#087252}
+.cge-down{color:#b12240}
+.cge-report .cge-prompt{color:#163e55;background:#fff5db;border-left:4px solid #dfa72b;padding:10px 16px;font-weight:600;border-radius:6px}
+.cge-scroll svg .cge-delta text{font-size:14px}
+@media screen and (max-height:900px){
+  .cge-deck .cge-movement{padding:7px 14px;margin:8px 0}
+  .cge-deck .cge-movement>div:first-child{font-size:17px}
+  .cge-deck .cge-counts,.cge-deck .cge-extremes{font-size:14px;margin-top:2px}
+  .cge-deck .cge-prompt{padding:6px 12px}
+}
+@media print{.cge-movement,.cge-delta,.cge-prompt{print-color-adjust:exact}}

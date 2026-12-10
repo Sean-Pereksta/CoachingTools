@@ -32,6 +32,55 @@
       <path d="M-10 1v-2a10 10 0 0 1 20 0v2"/><rect x="-12" y="0" width="4" height="8" rx="2"/>
       <rect x="8" y="0" width="4" height="8" rx="2"/>${symbol}</g>`;
   }
+  // Compare only adjacent completed weeks. Compute before splitting long charts.
+  const swingColor=d=>d>0?'#087252':d<0?'#b12240':'#536778';
+  const rounded=d=>Math.abs(d)<.0005?0:d;
+  function weeklyMoves(points){
+    return points.map((p,i)=>{
+      const prev=points[i-1];
+      return p.complete&&prev?.complete&&valid(p.rate)&&valid(prev.rate)&&
+        Date.parse(p.week)-Date.parse(prev.week)===604800000?rounded(p.rate-prev.rate):null;
+    });
+  }
+  function movementSummary(points){
+    const rows=points.filter(p=>p.complete&&valid(p.rate));
+    if(rows.length<2)return '';
+    let up=0,down=0,flat=0,reversals=0,previous=0,best=null,worst=null;
+    weeklyMoves(points).forEach((value,i)=>{
+      if(value===null){previous=0;return;}
+      if(value===0){flat++;return;}
+      const sign=Math.sign(value);
+      if(previous&&sign!==previous)reversals++;
+      previous=sign;
+      if(value>0){up++;if(!best||value>best.value)best={value,week:points[i].week};}
+      else{down++;if(!worst||value<worst.value)worst={value,week:points[i].week};}
+    });
+    if(!up&&!down&&!flat)return '<p>No consecutive completed weeks to compare.</p>';
+    const net=rounded(rows.at(-1).rate-rows[0].rate);
+    const rates=rows.map(p=>p.rate);
+    const headline=reversals>1?'The direction changed '+reversals+' times':up&&down?'Both gains and declines':up?'Weekly gains':down?'Weekly declines':'No weekly change';
+    const extreme=(label,item)=>item?'<span>'+label+' <b style="color:'+swingColor(item.value)+'">'+pp(item.value)+'</b> on '+short(item.week)+'</span>':'';
+    return '<section class="cge-movement" aria-label="Week-to-week movement"><div><strong>'+headline+'</strong>'+
+      '<span class="cge-net" style="color:'+swingColor(net)+'">'+pp(net)+' overall</span></div>'+
+      '<div class="cge-counts"><span>Completed weeks</span><b class="cge-up">&#8599; '+up+' up</b><b class="cge-down">&#8600; '+down+' down</b>'+
+      (flat?'<b>'+flat+' flat</b>':'')+'<span>Range '+pct(Math.min(...rates))+' to '+pct(Math.max(...rates))+'</span></div>'+
+      '<div class="cge-extremes">'+extreme('Largest rise',best)+extreme('Largest drop',worst)+'</div></section>';
+  }
+  function discussion(points){
+    const moves=weeklyMoves(points);
+    if(!moves.some(v=>v>0)||!moves.some(v=>v<0))return '';
+    return '<p class="cge-prompt">What went differently in your strongest weeks, and what could you repeat next week?</p>';
+  }
+  function trendCharts(m,showDates){
+    const moves=weeklyMoves(m.points),scale=bounds(m.points,m.goal);
+    let html='';
+    for(let i=0;i<m.points.length;i+=12){
+      const part=m.points.slice(i,i+12).map((p,j)=>({...p,dates:showDates?p.dates:[],move:moves[i+j]}));
+      html+=chart(part,m.goal,showDates?m.changes:[],scale);
+    }
+    return html;
+  }
+
   function chart(points, goal, changes, bounds, session=false) {
     const width = 920, left = 82, right = width-58, top = 38, base = 172;
     const x = i => points.length===1 ? (left+right)/2 : left + i*(right-left)/(points.length-1);
@@ -40,35 +89,46 @@
     const guide = [lo,(hi+lo)/2,hi].map(v =>
       `<path d="M62 ${y(v)}H899" stroke="#d8e3e9"/><text x="55" y="${y(v)+5}" text-anchor="end">${pct(v)}</text>`).join('');
     const target = valid(goal) ? `<path d="M62 ${y(goal)}H899" stroke="#93520a" stroke-width="2" stroke-dasharray="7 6"/>` : '';
-    const path = points.map((p,i) => !valid(p.rate) ? '' :
-      `${valid(points[i-1]?.rate)?'L':'M'}${x(i)} ${y(p.rate)}`).join(' ');
+    const ink=i=>!session?swingColor(points[i].move):i>3?'var(--cge-after-ink)':'#1762ad';
+    const path=points.map((p,i)=>valid(p.rate)&&valid(points[i-1]?.rate)?
+      `<line x1="${x(i-1)}" y1="${y(points[i-1].rate)}" x2="${x(i)}" y2="${y(p.rate)}" stroke="${ink(i)}" stroke-width="3.5" stroke-linecap="round"/>`:'').join('');
     const marks = points.map((p,i) => {
       const at=x(i), height=y(p.rate), shift=changes.some(c=>c.week===p.week);
       const dot = valid(p.rate) ? `
         ${shift?`<circle cx="${at}" cy="${height}" r="10" fill="none" stroke="#164777" stroke-width="2"/>`:''}
-        <circle cx="${at}" cy="${height}" r="6" fill="#06766d" stroke="white" stroke-width="2"/>
+        <circle cx="${at}" cy="${height}" r="6" fill="${session&&i===3?'#984a00':ink(i)}" stroke="white" stroke-width="2"/>
         <text x="${at}" y="${height-15}" font-weight="700" stroke="white" stroke-width="5" paint-order="stroke">${pct(p.rate)}</text>` : '';
       const diamond=`<path d="M${at} 182l8 8-8 8-8-8Z" fill="#984a00"/>`;
       const marker=!p.dates.length?'':session?diamond:
         `<a role="button" tabindex="0" data-cge-date="${p.dates[0]}" aria-label="Compare around coaching on ${date(p.dates[0])}">
           <title>${p.dates.map(date).join(', ')}</title><rect x="${at-16}" y="178" width="32" height="24" fill="transparent"/>${diamond}</a>`;
-      return `<g text-anchor="middle">${dot}${marker}
+      let delta='';
+      if(!session){
+        const value=p.move;
+        const label=valid(value)?(value>0?'&#8593; ':value<0?'&#8595; ':'')+pp(value).replace(' pp',''):p.complete?'&#8212;':'Open';
+        const fill=value>0?'#daf5e9':value<0?'#ffe2e7':'#edf1f5';
+        delta='<g class="cge-delta"><title>'+(!p.complete?'Week still open':valid(value)?pp(value)+' from prior week':'No comparison')+'</title>'+
+          '<rect x="'+(at-33)+'" y="244" width="66" height="26" rx="8" fill="'+fill+'"/>'+
+          '<text x="'+at+'" y="262" font-weight="700" fill="'+swingColor(value)+'">'+label+'</text></g>';
+      }
+      return `<g text-anchor="middle">${dot}${marker}${delta}
         <text x="${at}" y="212">${short(p.week)}</text>
         <text x="${at}" y="233" fill="#506177">${valid(p.rate)?count(p.den):'-'}</text>
-        ${headset(p.review,at,257)}</g>`;
+        ${headset(p.review,at,session?257:291)}</g>`;
     }).join('');
-    const qa=points.some(p=>p.review), h=qa?278:246;
+    const qa=points.some(p=>p.review), h=(qa?278:246)+(session?0:34);
     const leftEdge=(x(2)+x(3))/2, rightEdge=(x(3)+x(4))/2;
     const shade=session?`<rect x="61" width="${leftEdge-61}" height="${h}" rx="10" fill="#e1f0ff"/>
       <rect x="${leftEdge}" width="${rightEdge-leftEdge}" height="${h}" fill="#fff3d8"/>
-      <rect x="${rightEdge}" width="${900-rightEdge}" height="${h}" rx="10" fill="#ddf6eb"/>
+      <rect x="${rightEdge}" width="${900-rightEdge}" height="${h}" rx="10" fill="var(--cge-after-fill)"/>
       <path d="M${x(3)} 0V183" stroke="#ae6000" stroke-dasharray="4 5" stroke-width="2"/>`:'';
     return `<div class="cge-scroll" tabindex="0" role="region" aria-label="Weekly trend starting ${date(points[0].week)}">
       <svg viewBox="0 0 920 ${h}" fill="#17344d" font-size="15">
         ${shade}
-        ${guide}${target}<path d="${path}" fill="none" stroke="#06766d" stroke-width="3.5" stroke-linejoin="round"/>
+        ${guide}${target}${path}
         ${marks}<text x="55" y="212" text-anchor="end">Week</text><text x="55" y="233" text-anchor="end">Count</text>
-        ${qa?'<text x="55" y="262" text-anchor="end">Review</text>':''}
+        ${session?'':'<text x="45" y="262" text-anchor="end" font-size="13">± pp</text>'}
+        ${qa?'<text x="45" y="'+(session?262:296)+'" text-anchor="end">Review</text>':''}
       </svg></div>`;
   }
 
@@ -79,7 +139,8 @@
     ['callQuality','Call Quality','Evaluations']
   ];
   const kinds = [
-    ['progress','First and latest weeks'],
+    ['progress','Weekly ups and downs'],
+    ['endpoints','First and latest week bars'],
     ['months','Monthly progress'],
     ['coaching','Before and after coaching'],
     ['goal','Progress toward goal']
@@ -136,7 +197,7 @@
         const rows=s.points.map(q=>({week:q.week,...clean(q),review:review(q.week),
           dates:q.week===event.week?[day]:[]}));
         const overlap=events.some(e=>e!==event&&e.date>=rows[0]?.week&&e.date<=D.add(rows.at(-1)?.week,6));
-        return {day,points:rows,change:s.change,pending:s.pending,low:s.low,overlap,
+        return {day,points:rows,change:s.change,direction:s.direction,pending:s.pending,low:s.low,overlap,
           before:{...clean(s.before),weeks:s.before.weeks},after:{...clean(s.after),weeks:s.after.weeks}};
       }):[];
       return {key,title,unit,points,changes,comparisons,goal:D.goal(lane,key),current:period(a,b),
@@ -149,11 +210,16 @@
     const countLine=q=>count(q.den)+' '+m.unit.toLowerCase()+' · '+q.weeks+'/3 weeks';
     const note=[c.pending?'Follow-up is still open.':'',c.low?'Limited volume or incomplete weeks.':'',
       c.overlap?'Other coaching falls within this window.':''].filter(Boolean).join(' ');
-    return `<div class="cge-comparison"><span class="cge-kicker">Coaching · ${date(c.day)}</span>
+    const rounded=valid(c.change)?Number((c.change*100).toFixed(2)):null;
+    const shown=rounded===null?'Unavailable':(rounded>0?'+':'')+rounded.toFixed(Number.isInteger(rounded*10)?1:2)+' pp';
+    const explanation=rounded===null
+      ? (!(c.before.den>0)?'No measured baseline':'No measured follow-up')+' · Excluded from gains and declines'
+      : rounded===0?'No measured change':'Weighted difference';
+    return `<div class="cge-comparison" data-direction="${c.direction}"><span class="cge-kicker">Coaching · ${date(c.day)}</span>
       <h3>Observed change after coaching</h3>
       ${stats([['Before coaching',pct(c.before.rate),countLine(c.before)],
         ['After coaching',pct(c.after.rate),countLine(c.after)],
-        ['Observed change',pp(c.change),valid(c.change)?'Weighted difference':'Waiting for both periods']])}
+        ['Observed change',shown,explanation]])}
       <p>Three complete weeks on each side. The gold coaching week stays out of the comparison.
         ${valid(m.goal)?'Dashed line · Goal '+pct(m.goal)+'.':''}</p>
       ${chart(c.points,m.goal,[],bounds(c.points,m.goal),true)}
@@ -165,8 +231,7 @@
   function metricCard(m) {
     const {points,goal,current,prior,unit,minimum,changes,comparisons}=m;
     const measured=points.filter(p=>valid(p.rate)).length,dates=points.flatMap(p=>p.dates);
-    let charts='';
-    for(let i=0;i<points.length;i+=12) charts+=chart(points.slice(i,i+12),goal,changes,bounds(points,goal));
+    const charts=trendCharts(m,true);
     const turns=changes.map(c=>`<li><strong>${date(c.week)} · ${pp(c.change)}</strong> &nbsp;
       ${pct(c.before.rate)} (n = ${count(c.before.d)}) → ${pct(c.after.rate)} (n = ${count(c.after.d)})</li>`).join('');
     const qa=m.key==='callQuality';
@@ -178,12 +243,12 @@
       <div class="cge-normal">
         ${dates.length?'<p class="cge-print-dates">Coaching dates · '+dates.map(date).join(' · ')+'</p>':''}
         ${stats([['Period result',pct(current.rate)],['Goal',pct(goal)],
-          ['Change',pp(difference(prior.rate,current.rate))],[unit,count(current.den)]])}
+          ['Vs previous period',pp(difference(prior.rate,current.rate))],[unit,count(current.den)]])}
         <p>Previous period &nbsp; ${pct(prior.rate)} · ${count(prior.den)} ${unit.toLowerCase()} &nbsp; / &nbsp;
         ${measured} of ${points.length} selected weeks measured</p>
         ${measured?`<p class="cge-key">● Weekly result ${valid(goal)?'<span>┄ Goal '+pct(goal)+'</span>':''}
           ${changes.length?' ◎ Sustained shift':''} ${dates.length?' ◆ Coaching':''}</p>
-          ${charts}${qa?reviewKey:''}
+          ${movementSummary(points)}${charts}<small>Arrows compare consecutive completed weeks in percentage points (pp). Overall compares the first and last measured completed weeks.</small>${discussion(points)}${qa?reviewKey:''}
           ${turns?`<h3>Sustained shifts</h3><ul>${turns}</ul>`:''}
           <p class="cge-rule">A shift starts when two weeks together move at least 5 percentage points from the previous two weeks.
           Both newer weeks must move in that direction. Each of the four completed weeks needs at least
@@ -256,12 +321,16 @@
       if(first&&sections.includes('progress')){
         const phrase=first===last?'One complete measured week':
           `From ${pct(first.rate)} to ${pct(last.rate)}`;
-        page(phrase,`<p>Your first measured week in this period began ${date(first.week)} at ${pct(first.rate)}.
-          ${first!==last?'By the week of '+date(last.week)+', your result was '+pct(last.rate)+' ('+pp(last.rate-first.rate)+').':''}</p>`+
-          bars((first===last?[first]:[first,last]).map(p=>({...p,name:date(p.week)})),m.unit)+
-          m.points.reduce((s,p,i)=>i%12?s:s+chart(m.points.slice(i,i+12).map(q=>({...q,dates:[]})),m.goal,[],bounds(m.points,m.goal)), '')+
-          (valid(m.goal)?'<p>Dashed line · Goal '+pct(m.goal)+'. First and latest comparisons use completed weeks.</p>':'')+
-          (m.key==='callQuality'?reviewKey:''));
+        page(phrase,movementSummary(m.points)+trendCharts(m,false)+
+          '<small>Arrows compare consecutive completed weeks in percentage points (pp). Overall compares the first and last measured completed weeks. '+
+          (valid(m.goal)?'Dashed line marks the '+pct(m.goal)+' goal.':'')+'</small>'+
+          (m.key==='callQuality'?reviewKey:'')+discussion(m.points));
+      }
+      if(first&&sections.includes('endpoints')){
+        const ends=first===last?[first]:[first,last];
+        page('First and latest measured weeks',
+          bars(ends.map(p=>({...p,name:date(p.week)})),m.unit)+
+          '<p>'+(first===last?'One completed week has a measurement.':pp(rounded(last.rate-first.rate))+' from the first measured week to the latest.')+'</p>');
       }
       if(first&&sections.includes('months')){
         const byMonth=new Map();
@@ -276,7 +345,7 @@
       if(sections.includes('coaching'))for(const c of m.comparisons){
         if(sessions&&!sessions.includes(m.key+'|'+c.day)) continue;
         const movement=valid(c.change)?`Your measured result went from ${pct(c.before.rate)} to ${pct(c.after.rate)}.`:
-          'We are waiting for enough results on both sides of this date.';
+          'This session has no comparable result on one or both sides.';
         page('Around our '+date(c.day)+' coaching','<p>'+movement+'</p>'+comparison(m,c));
       }
       if(sections.includes('goal')&&valid(m.current.rate)&&valid(m.goal)){
@@ -464,12 +533,13 @@
       <span>${key==='retail'?'Cash Appointment Rate · ':''}Wiper Rate · Call Quality</span></button>`).join('');
     const teamChoices=lane?D.teams(lane):[];
     p.selected??=eligible(lane).map(([key])=>key);
-    p.sections??=kinds.map(([key])=>key);
+    p.sections??=kinds.map(([key])=>key).filter(key=>key!=='endpoints');
     const checks=(field,choices,selected)=>choices.map(([k,t])=>
       `<label><input type="checkbox" data-choice="${field}" value="${esc(k)}" ${selected.includes(k)?'checked':''}> ${esc(t)}</label>`).join('');
     el.innerHTML=`<div class="cge">
       <section class="cge-panel cge-controls" aria-label="Employee View setup">
         <h2>Choose a performance preset</h2>
+        <p>Choose an employee to review their results or start a screen-sharing presentation.</p>
         <div class="cge-presets">${presets}</div>
         ${lane?`<div class="cge-fields cge-people">
           <label>Team<select data-field="team"><option value="">All teams</option>
@@ -478,6 +548,11 @@
           <div id="cge-matches" hidden></div></div>
           <label>Employee<select data-field="rep"></select></label>
         </div><p>Names show the latest weekly coach through the selected end week.</p>
+        <section class="cge-launch" aria-label="Employee presentation">
+          <div><span>SCREEN SHARING</span><h3>Employee presentation</h3><p data-deck-info></p></div>
+          <div><button type="button" data-action="summary"><svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M12 17v4M7 21h10M10 7l5 3-5 3Z"/></svg>Start presentation</button>
+          <button type="button" data-configure-show>Choose metrics and slides &#8595;</button></div>
+        </section>
         <div class="cge-fields">
           <label>First week containing<input type="date" data-field="start" value="${esc(p.start)}"></label>
           <label>Last week containing<input type="date" data-field="end" value="${esc(p.end)}"></label>
@@ -486,12 +561,12 @@
         <p>Dates expand to whole reporting weeks. Present and print open a separate employee-only report.</p>
         <div class="cge-actions"><button type="button" data-action="present">Present full report</button>
           <button type="button" data-action="print">Print or save PDF</button></div>
-        <section class="cge-builder"><span class="cge-kicker">For screen sharing</span><h3>Summary presentation</h3>
+        <section class="cge-builder" tabindex="-1"><span class="cge-kicker">Presentation settings</span><h3>Choose what to share</h3>
           <p>Choose a path through the results. Each page covers one metric and one topic. Use the arrow keys to advance. Print includes every selected page.</p>
           <fieldset><legend>Metrics</legend>${checks('selected',eligible(lane),p.selected)}</fieldset>
           <fieldset><legend>Topics</legend>${checks('sections',kinds,p.sections)}</fieldset>
           <div class="cge-session-choices"></div>
-          <div class="cge-actions"><button type="button" data-action="summary">▶ Present summary</button></div>
+          <div class="cge-actions"><button type="button" data-action="start-selected">Start presentation with these slides</button></div>
         </section>`:''}
         <p role="status"></p>
       </section><div class="cge-output"></div></div>`;
@@ -536,6 +611,10 @@
         const day=v.dataset.cgeComparison;
         return [[key+'|'+day,metrics.find(([m])=>m===key)[1]+' · '+date(day)]];
       });
+      const chosen=eligible(lane).filter(([k])=>p.selected.includes(k)).map(([,name])=>name);
+      root.querySelector('[data-deck-info]').textContent=output.firstElementChild?
+        p.rep+' · '+(chosen.join(', ')||'Choose a metric below')+'. Opens in a separate window.':
+        'Choose an employee and reporting dates to start.';
       if(!p.sections.includes('coaching'))box.innerHTML='';
       else if(!p.context)box.innerHTML='<p>Enable “Include relevant coaching dates” above to add comparison pages.</p>';
       else if(!options.length)box.innerHTML='<p>No shareable coaching dates in these weeks for the chosen metrics.</p>';
@@ -560,6 +639,12 @@
     root.onclick=e=>{
       const btn=e.target.closest('button');
       if(!btn)return;
+      if(btn.hasAttribute('data-configure-show')){
+        const settings=root.querySelector('.cge-builder');
+        settings.focus({preventScroll:true});
+        settings.scrollIntoView({block:'start'});
+        return;
+      }
       if(btn.dataset.lane&&btn.dataset.lane!==lane){
         Object.assign(p,{lane:btn.dataset.lane,team:'',rep:'',start:null,end:null,context:false,selected:null,sessions:null});
         render(el,p);
@@ -569,9 +654,9 @@
         picker.dispatchEvent(new Event('change',{bubbles:true}));
         picker.focus();
       }else if(btn.dataset.action&&output.firstElementChild){
-        const story=btn.dataset.action==='summary';
+        const story=['summary','start-selected'].includes(btn.dataset.action);
         const html=story?summary(D,{...p,asOf}):output.innerHTML;
-        if(!html){notify('Select a metric and a topic with measured results or an available coaching date.');return;}
+        if(!html){notify('Select a metric and a topic with measured results or an available coaching date.');root.querySelector('[role=status]').scrollIntoView({block:'center'});return;}
         notify('');
         separateView(html,btn.dataset.action==='print',notify);
       }

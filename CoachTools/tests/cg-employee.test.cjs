@@ -84,3 +84,52 @@ test('summary includes only chosen sections and metrics and labels month groupin
   assert.match(html,/Sunday start/);
   assert.doesNotMatch(html,/Cash Appointment Rate|Call Quality|Looking ahead|Private|Other employee/);
 });
+
+test('employee reports and presentation slides distinguish declines and missing comparisons',()=>{
+  const D=fake(), settings={...selected,context:true,selected:['consumerRate'],sections:['coaching']};
+  const before={rate:.6,n:6,d:10,weeks:1},after={rate:0,n:0,d:10,weeks:1};
+  const points=Array.from({length:7},(_,i)=>({week:add('2026-10-18',7*i),...(i<4?before:after)}));
+  for(const build of [report,host.CGEmployee.summary]){
+    D.session=()=>({before,after,points,change:-.6,direction:'decline'});
+    const down=build(D,settings);
+    assert.match(down,/data-direction="decline"/);
+    assert.match(down,/-60\.0 pp/);
+    D.session=()=>({before:{rate:null,d:0,n:0,weeks:0},after,points,change:null,direction:'missing'});
+    const missing=build(D,settings);
+    assert.match(missing,/data-direction="missing"/);
+    assert.match(missing,/No measured baseline/);
+    assert.doesNotMatch(missing,/data-direction="(gain|decline)"/);
+  }
+});
+function weeklyFixture(rates){
+  const D=fake(),weeks=rates.map((_,i)=>add('2026-08-02',7*i));
+  D.weeks=()=>weeks;
+  D.period=(l,t,m,a)=>({rate:rates[weeks.indexOf(a)]??null,n:0,d:1000});
+  return {D,options:{...selected,start:weeks[0],end:add(weeks.at(-1),6),asOf:'2026-12-10',selected:['wiperRate'],sections:['progress']}};
+}
+test('Wiper gains, declines and reversals survive both the employee report and the presentation',()=>{
+  const {D,options}=weeklyFixture([.259,.162,.52,.25,.167,.412]);
+  for(const build of [report,host.CGEmployee.summary]){
+    const html=build(D,options);
+    for(const text of ['direction changed 3 times','+15.3 pp overall','2 up','3 down','16.2% to 52.0%','+35.8 pp','-27.0 pp','-9.7','-8.3','+24.5']){
+      assert.ok(html.includes(text),text);
+    }
+    assert.match(html,/stroke="#b12240"/);
+    assert.match(html,/stroke="#087252"/);
+  }
+});
+test('Gaps interrupt comparisons, zero counts, and open weeks do not affect the summary',()=>{
+  const {D,options}=weeklyFixture([0,.1,null,.9,.5,.99]);
+  const html=host.CGEmployee.summary(D,{...options,asOf:'2026-09-06'});
+  assert.match(html,/1 up/);
+  assert.match(html,/1 down/);
+  assert.match(html,/Both gains and declines/);
+  assert.doesNotMatch(html,/80\.0 pp|49\.0 pp|direction changed/);
+  assert.match(html,/Week still open/);
+});
+test('The first week in the next chart retains its comparison with week twelve',()=>{
+  const {D,options}=weeklyFixture([...Array(12).fill(.25),.5]);
+  const html=host.CGEmployee.summary(D,options);
+  assert.match(html,/\+25\.0 pp from prior week/);
+  assert.match(html,/11 flat/);
+});

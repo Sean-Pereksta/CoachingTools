@@ -145,3 +145,19 @@ test('KPI Impact aliases, workbook sheet fallback and ID-based QA attach to the 
   near(D.period(F,'Gold',qa,date,date,'Alex Doe').rate,.9);
 });
 
+
+test('session direction requires two measured periods, accepts zero and preserves signed declines',()=>{
+  for(const [prior,later,direction,change] of [
+    [null,8,'missing',null],[8,null,'missing',null],[null,null,'missing',null],
+    [8,3,'decline',-.5],[8,0,'decline',-.8],[0,8,'gain',.8],[0,0,'flat',0]
+  ]){
+    const rows=[stat('Alex','2026-10-04',5,10)];
+    if(prior!==null)rows.push(stat('Alex','2026-09-27',prior,10));
+    if(later!==null)rows.push(stat('Alex','2026-10-11',later,10));
+    const {D}=setup({weeklyRetail:rows});
+    const result=D.session(R,'Blue',cash,{week:'2026-10-04',rep:'Alex'},'2026-10-31');
+    assert.equal(result.direction,direction);
+    if(change===null)assert.equal(result.change,null);
+    else near(result.change,change);
+  }
+});

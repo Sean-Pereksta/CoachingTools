@@ -73,15 +73,16 @@
     const eventLink=(e,override={})=>button(esc(e.date+' · '+(e.types?.join(', ')||'Coaching')),
       ()=>CG.effect({...scope,...override,rep:e.rep,start:e.week,end:endOf(e.week),week:e.week,eventId:e.id,window:'all',filter:'focus'}),'d-link');
     const eventText=e=>eventLink(e)+'<small>'+esc(String(e.desc||'').slice(0,120))+'</small>';
-    const paintings={consumerRate:'cash',wiperRate:'wipers',callQuality:'quality'};
+    const paintings={consumerRate:'cash',wiperRate:'wipers',callQuality:'quality',insuranceRate:'insurance',commercialRate:'commercial'};
     function paintedMetrics(){
       if(tab==='overview')return '';
-      return '<div class="d-picks" role="group" aria-label="Choose a KPI">'+D.metrics(L).map(m=>{
+      return '<div class="d-picks" role="group" aria-label="Choose a KPI">'+available(L).map(m=>{
         const v=D.period(L,T,m,week,end);
-        const title=m==='consumerRate'?'Cash':m==='wiperRate'?'Wipers':'Call Quality';
+        const title=m==='consumerRate'?'Cash':m==='wiperRate'?'Wipers':m==='insuranceRate'?'Insurance':m==='commercialRate'?'Commercial':'Call Quality';
         return button('<span>'+esc(title)+'</span><strong>'+pct(v.rate)+'</strong><small>'+
           (M===m?'✓ Selected · ':'')+'Goal '+pct(D.goal(L,m))+'</small>',()=>{
             CG.scope.metric=m;
+            if(extra.includes(m))delete p.session;
             if(p.session){p.session.metric=m;p.session.eventId='';p.session.filter='focus';}
             delete p.zoom;delete p.onlyWeek;delete p.status;
             p.tables={};rerender();
@@ -207,6 +208,15 @@
       const now=points[7],old=points[6],target=D.goal(l,m);
       const measured=points.filter(v=>finite(v.rate));
       if(extra.includes(m)&&!measured.length)return '';
+      // Match Timelines' fitted change across the displayed window, preserving gaps.
+      const trend=linearTrendTotal(points.map(v=>({hasData:finite(v.rate),v:v.rate})));
+      const movement=(label,kind,value,detail)=>{
+        const n=finite(value)?Number((value*100).toFixed(2)):null;
+        const arrow=n===null?'':n>0?'&#8599; ':n<0?'&#8600; ':'&#8594; ';
+        return '<div class="d-movement '+tone(n)+'"><span>'+label+'</span><strong class="'+kind+'">'+
+          (n===null?'Unavailable':'<span aria-hidden="true">'+arrow+'</span>'+sign(n)+n.toFixed(2)+' pp')+
+          '</strong><small>'+detail+'</small></div>';
+      };
       const title=D.label(l,m),quality=m==='callQuality';
       const volume=v=>!v.d?'No measurement':quality?num(v.d)+' evaluations':count(v);
       const diff=finite(now.rate)&&finite(old.rate)?now.rate-old.rate:null;
@@ -236,9 +246,11 @@
       }).join('');
       return `<section class="d-card d-metric" data-metric="${m}" data-lane="${l}">
         <h3 class="${paintings[m]?'d-painted-title':''}" data-art="${paintings[m]||''}">${esc(title)}</h3>
-        <div class="d-row d-split"><strong class="d-big">${pct(now.rate)}</strong>
-          <span class="d-change">${diff===null?'No weekly comparison':pp(diff)+' this week'}</span></div>
-        <small>${volume(now)} · Prior week ${pct(old.rate)} (${volume(old)})</small>
+        <div class="d-row d-split"><strong class="d-big">${pct(now.rate)}</strong><small>${volume(now)}</small></div>
+        <div class="d-movements">
+          ${movement("8-week trend","d-trend-value",trend,measured.length+" of 8 weeks measured")}
+          ${movement("This week’s change","d-week-value",diff,"Prior "+pct(old.rate)+" ("+volume(old)+")")}
+        </div>
         <div class="d-mini">
           <svg viewBox="0 0 320 112" preserveAspectRatio="none" aria-hidden="true">
             <defs><linearGradient id="${id}" x2="0" y2="1"><stop stop-color="currentColor" stop-opacity=".28"/><stop offset="1" stop-color="currentColor" stop-opacity=".02"/></linearGradient></defs>
@@ -257,7 +269,7 @@
     }
     function overview(){
       return active.map(l=>'<h2>'+laneLabel(l)+' performance</h2>'+
-        '<small>Eight weeks ending '+end+'. Select any week to see each representative’s impact. Dashed lines show goals.</small>'+
+        '<small>Eight weeks ending '+end+'. Select any week to see each representative’s impact. Dashed lines show goals. Trend fits a straight line to the measured weeks, as in Timelines. Weekly change compares the last two weeks shown. Both use percentage points (pp).</small>'+
         '<div class="d-grid d-kpis">'+[...D.metrics(l),...(l==='retail'?extra:[])].map(m=>metricCard(l,m)).join('')+'</div>').join('')+
         '<div class="d-row d-split"><h2>Where did we follow up?</h2>'+
         button('Compare follow-up by coach',()=>go('opportunities',{},{compare:true}))+'</div>'+

@@ -35,7 +35,10 @@
 .cd-measure span{font-weight:650;font-size:13px}
 .cd-measure strong{display:block;color:var(--cd-ink,#123340);font-size:clamp(19px,2vw,26px);margin:3px 0}
 .cd-before{--cd-fill:#e4f1ff;--cd-ink:#155698}
-.cd-after{--cd-fill:#dff6eb;--cd-ink:#086147}
+.cd-compare{--cd-after-fill:#edf1f6;--cd-after-ink:#495c70}
+.cd-compare[data-direction=gain]{--cd-after-fill:#dff6eb;--cd-after-ink:#086147}
+.cd-compare[data-direction=decline]{--cd-after-fill:#ffe5e9;--cd-after-ink:#aa213e}
+.cd-after{--cd-fill:var(--cd-after-fill);--cd-ink:var(--cd-after-ink)}
 .cd-weeks{position:relative;display:flex;overflow-x:auto;gap:8px;padding:5px 5px 13px}
 .cd-weeks button{flex:0 0 142px;text-align:left}
 .cd-weeks strong,.cd-list strong{display:block;margin:4px 0}

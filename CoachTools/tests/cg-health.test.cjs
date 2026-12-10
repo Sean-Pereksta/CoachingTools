@@ -35,9 +35,10 @@ test('Measured zero and decline remain valid outcomes',()=>{
   assert.equal(v.change,-.75);
 });
 
-test('Practice alone preserves imported type and Quick Focus never supplies a missing type',()=>{
+test('Ordinary coaching defaults to 1:1 regardless of source labels, missing fields or practice mentions',()=>{
   const {types}=require('../shared/cg-health.js');
-  assert.deepEqual(types({raw:{coachingType:'Cash',topics:['Cash']},desc:'We roleplayed'}),['Type not recorded']);
+  assert.deepEqual(types({raw:{coachingType:'Cash',topics:['Cash']},desc:'We roleplayed'}),['1:1 Coaching']);
+  for(const e of [{},{desc:'',raw:{recordedType:'   '}},{raw:{recordedType:'Follow-up; Other'}}])assert.deepEqual(types(e),['1:1 Coaching']);
   assert.deepEqual(types({raw:{recordedType:'1:1 Coaching'},desc:'We practiced it'}),['1:1 Coaching']);
 });
 test('Description groups recognize capitalization, spacing, dashes and plurals without changing source evidence',()=>{
@@ -48,17 +49,19 @@ test('Description groups recognize capitalization, spacing, dashes and plurals w
   ]){
     for(const word of variants){
       const e={raw:{recordedType:'1:1 Coaching'},desc:'Discussed '+word+'.'};
-      assert.deepEqual(types(e),[label+' (description)']);
+      assert.deepEqual(types(e),[label]);
       assert.equal(e.raw.recordedType,'1:1 Coaching');
       assert.deepEqual(types({desc:e.desc}),types(e));
     }
   }
 });
-test('Repeated words count once, mixed descriptions match both groups and unrelated words fall back to source',()=>{
+test('Repeated words count once, mixed descriptions match both groups and unrelated words count as 1:1',()=>{
   const {types}=require('../shared/cg-health.js');
-  assert.deepEqual(types({desc:'Scorecards, score-card and team meetings'}),['Scorecard (description)','Team meeting (description)']);
+  assert.deepEqual(types({desc:'Scorecards, score-card and team meetings'}),['Scorecard','Team meeting']);
   assert.deepEqual(types({desc:'scorecarding, steam meeting, team meetinghouse',raw:{recordedType:'1:1 Coaching'}}),['1:1 Coaching']);
   assert.deepEqual(types({raw:{recordedType:'Scorecard'}}),['Scorecard']);
+  assert.deepEqual(types({raw:{recordedType:'Team-meeting'},desc:'Score card'}),['Scorecard','Team meeting']);
+  assert.deepEqual(types({raw:{recordedType:'Team meeting'},desc:'Team meeting'}),['Team meeting']);
 });
 test('Combined selection counts a dual match once but preserves separate same-week sessions as evidence',()=>{
   const {types,selectedEvents}=require('../shared/cg-health.js');
@@ -71,7 +74,7 @@ test('Combined selection counts a dual match once but preserves separate same-we
   }
   const combined=selectedEvents(groups,types(a));
   assert.deepEqual(combined,[a,b]);
-  assert.deepEqual(selectedEvents(groups,['Team meeting (description)']),[a]);
+  assert.deepEqual(selectedEvents(groups,['Team meeting']),[a]);
   const result=paired(combined,()=>session(1,4,2,4));
   assert.equal(result.n,1);
   assert.equal(result.rows[0].events.length,2);
@@ -85,4 +88,15 @@ test('Practice matches preserve context including negation, plans and late menti
   assert.equal(mention('Plan to roleplay next week').after,' next week');
   assert.equal(mention('practical advice'),null);
   assert.equal(mention(undefined),null);
+});
+
+test('A missing baseline never enters either side of the pooled result, but a measured zero does',()=>{
+  const rows=[{rep:'A',week:'2026-10-25'},{rep:'B',week:'2026-10-25'}];
+  const result=paired(rows,e=>e.rep==='A'
+    ?{...session(0,20,20,20),before:{rate:null,d:20}}
+    :session(0,10,2,10));
+  assert.equal(result.n,1);
+  assert.equal(result.missing,1);
+  assert.equal(result.before,0);
+  assert.equal(result.change,.2);
 });

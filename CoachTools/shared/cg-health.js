@@ -8,12 +8,6 @@
   const monthDay=s=>new Date(s+'T12:00:00Z').toLocaleDateString('en-US',{month:'short',day:'numeric',timeZone:'UTC'});
   const periodLabel=(a,b)=>monthDay(a)+' – '+monthDay(b)+', '+b.slice(0,4);
   const sign=x=>x>0?'+':'';
-  const importedTypes=e=>{
-    const text=String(e.raw?.recordedType??'').trim();
-    const names=[...new Set(text.split(/;#?|[,|\n]/).map(t=>t.trim()).filter(Boolean))];
-    return names.length?names:['Type not recorded'];
-  };
-
   function matchDescription(desc,pattern){
     const text=String(desc||'');
     const match=pattern.exec(text);
@@ -22,15 +16,15 @@
     return {i,j,before:(i>80?'...':'')+text.slice(Math.max(0,i-80),i),word:match[0],after:text.slice(j,j+90)+(text.length>j+90?'...':'')};
   }
   const mention=desc=>matchDescription(desc,/\b(?:role[\s-]*play(?:s|ed|ing)?|practi[cs](?:e[ds]?|ing))\b/i);
-  // Keep description-derived groups separate even if a source uses the same name.
+  // Group both sources under the same labels without changing imported records.
   const patterns=[
-    ['Scorecard (description)',/\bscore[\s\u2010-\u2015-]*cards?\b/i],
-    ['Team meeting (description)',/\bteam[\s\u2010-\u2015-]*meetings?\b/i]
+    ['Scorecard',/\bscore[\s\u2010-\u2015-]*cards?\b/i],
+    ['Team meeting',/\bteam[\s\u2010-\u2015-]*meetings?\b/i]
   ];
   const matches=e=>patterns.map(([name,re])=>({name,hit:matchDescription(e.desc,re)})).filter(x=>x.hit);
   function types(e){
-    const found=matches(e);
-    return found.length?found.map(x=>x.name):importedTypes(e);
+    const labels=patterns.filter(([,re])=>re.test(e.desc||'')||re.test(e.raw?.recordedType||'')).map(([name])=>name);
+    return labels.length?labels:['1:1 Coaching'];
   }
   // The same event can occur in both description groups. Deduplicate by event
   // identity before paired() collapses multiple events in the same rep-week.
@@ -40,6 +34,8 @@
 
   // A person coached twice in one week contributes just one paired change.
   // Weight both rates by the smaller side so their difference uses identical weights.
+  const measuredSide=x=>finite(x?.rate)&&finite(x.d)&&x.d>0;
+  const comparableSession=v=>measuredSide(v.before)&&measuredSide(v.after)&&finite(v.change);
   function paired(events,measure){
     const groups=new Map();
     for(const e of events){
@@ -50,14 +46,14 @@
     let pending=0,missing=0,weight=0,before=0,after=0,n=0;
     for(const {v} of groups.values()){
       if(v.pending){pending++;continue;}
-      if(!finite(v.change)||!v.before.d||!v.after.d){missing++;continue;}
+      if(!comparableSession(v)){missing++;continue;}
       const w=Math.min(v.before.d,v.after.d);
       n++; weight+=w; before+=w*v.before.rate; after+=w*v.after.rate;
     }
     return {n,pending,missing,rows:[...groups.values()],before:weight?before/weight:null,
       after:weight?after/weight:null,change:weight?(after-before)/weight:null};
   }
-  const changeValue=x=>finite(x)&&Math.abs(x)<1e-10?0:x;
+  const changeValue=x=>finite(x)&&Math.abs(x)<.00005?0:x;
   const heat=x=>!finite(x)?'none':Math.abs(x)<.00005?'flat':
     (x>0?'up':'down')+(Math.abs(x)>=.1-1e-10?3:Math.abs(x)>=.05-1e-10?2:1);
 
@@ -105,7 +101,7 @@
       ['Coaching date and type',x=>x.e.date,x=>x.events.map(e=>eventLink(e,{metric:m})+evidence(e,id==='chPaired'&&p.mentionsOnly)).join('')],
       ['Before',x=>x.v.before.rate,x=>value(m,x.v.before)+'<small>'+x.v.before.weeks+' / 3 weeks</small>'],
       ['After',x=>x.v.after.rate,x=>value(m,x.v.after)+'<small>'+x.v.after.weeks+' / 3 weeks</small>'],
-      ['Observed change',x=>x.v.change,x=>(x.v.pending?'Follow-up pending':!finite(x.v.change)||x.partial?'Insufficient evidence':pill(x.v.change))+
+      ['Observed change',x=>x.v.change,x=>(!measuredSide(x.v.before)?'No baseline':x.v.pending?'Follow-up pending':!comparableSession(x.v)||x.partial?'Insufficient evidence':pill(x.v.change))+
         (x.v.low?'<small>Low or incomplete sample</small>':'')+(x.v.overlap?'<small>Overlapping coaching</small>':'')]
     ],1,-1);
 
@@ -117,8 +113,8 @@
         const v=session(M,e);
         return {e,v,events:[e],partial:v.before.weeks<3||v.after.weeks<3};
       });
-      const measured=cases.filter(x=>!x.v.pending&&!x.partial&&finite(x.v.change));
-      const pending=cases.filter(x=>x.v.pending).length,improved=measured.filter(x=>x.v.change>0).length;
+      const measured=cases.filter(x=>!x.v.pending&&!x.partial&&comparableSession(x.v));
+      const pending=cases.filter(x=>x.v.pending).length,improved=measured.filter(x=>changeValue(x.v.change)>0).length;
       const meter=(a,b)=>'<div class="ch-meter"><i style="width:'+(b?100*a/b:0)+'%"></i></div>';
       return '<section class="d-card ch-lead"><div class="d-row d-split"><div><h2>'+esc(metric)+'</h2><small>'+periodLabel(week,end)+' · '+esc(T||'All teams')+'</small></div>'+
         select('healthWeeks','Trend and coaching window',[4,8,12,26].map(n=>[String(n),n+' weeks']),String(span))+'</div>'+
@@ -186,7 +182,7 @@
       const max=rows.reduce((n,x)=>Math.max(n,Math.abs(delta(x.rate,period(add(x.week,-7),add(x.week,-1)).rate)||0)),.0001);
       return '<section class="d-card ch-weekly" id="chWeekly" tabindex="-1"><div class="d-row d-split"><div><h2>Weekly changes</h2><small>Open a week for positive and negative drivers. Compare each Sunday–Saturday result with the immediately preceding week.</small></div>'+
         select('weeklyType','Sessions shown',[['','All matching types'],...weeklyTypes.map(t=>[t,t])],weeklyType)+'</div>'+
-        '<small>Description groups use wording in the notes. The filter changes session counts and records only.</small>'+
+        '<small>Scorecard and Team meeting use the description or imported type. All other sessions count as 1:1 Coaching. The filter changes session counts and records only.</small>'+
         '<div class="ch-week-grid" role="table" aria-label="Weekly changes"><div role="row" class="ch-week-head">'+
         ['Reporting week','Prior','Team rate','Weekly change','Vs goal','Sessions'].map(x=>'<span role="columnheader">'+x+'</span>').join('')+'</div>'+
         rows.map(now=>{
@@ -217,8 +213,9 @@
         cursor=j;
       }
       highlights+=esc(full?text.slice(cursor):text.slice(cursor,cursor+90)+(text.length>cursor+90?' …':''));
-      return '<div class="ch-evidence"><small>Imported type · '+esc(String(e.raw?.recordedType||'').trim()||'Type not recorded')+'</small>'+
-        found.map(x=>'<span class="ch-source">'+esc(x.name)+'</span>').join('')+
+      const original=String(e.raw?.recordedType||'').trim();
+      return '<div class="ch-evidence">'+(original?'<small>Imported type &middot; '+esc(original)+'</small>':'')+
+        types(e).map(name=>'<span class="ch-source">'+esc(name)+(found.some(x=>x.name===name)?' (description)':'')+'</span>').join('')+
         '<small class="ch-match">'+(snippets.length?highlights:esc(full?text:text.slice(0,125)))+'</small></div>';
     }
     function outcomes(){
@@ -243,7 +240,7 @@
       const disabled=new Set(p.omitTypes||[]);
       const visible=options.filter(t=>!disabled.has(t));
       let detail='';
-      const line=(t,index)=>'<div class="ch-heat-row" role="row"><strong role="rowheader">'+(patterns.some(([name])=>name===t)?esc(t.split(' (')[0])+'<small class="ch-source">From description</small>':esc(t||'Selected types together'))+'</strong>'+
+      const line=(t,index)=>'<div class="ch-heat-row" role="row"><strong role="rowheader">'+esc(t||'Selected types together')+'</strong>'+
         metrics.map(m=>{
           const groups=byType.get(m);
           const list=selectedEvents(groups,t?[t]:visible);
@@ -259,7 +256,7 @@
               '<small>Select a dated session for the individual chart. Multiple sessions in one rep-week share the same comparison.</small>'+
               beforeAfter(m,summary.rows,'chPaired')+'</div>';
           }
-          return '<div role="cell">'+button('<strong>'+(finite(summary.change)?sign(changeValue(summary.change))+(changeValue(summary.change)*100).toFixed(2)+' pp':'Awaiting data')+'</strong>'+
+          return '<div role="cell">'+button('<strong>'+(finite(summary.change)?sign(changeValue(summary.change))+(changeValue(summary.change)*100).toFixed(2)+' pp':summary.pending?'Awaiting data':'No comparison')+'</strong>'+
             '<span>'+pct(summary.before)+' → '+pct(summary.after)+'</span>'+
             '<small>'+summary.n+' / '+summary.rows.length+' rep-week'+(summary.rows.length===1?'':'s')+' measured · '+list.length+' session'+(list.length===1?'':'s')+'</small>',
             ()=>{p.heatKey=active?'':key;rerender();if(!active)document.querySelector('.ch-outcome')?.scrollIntoView({block:'nearest'})},
@@ -268,8 +265,8 @@
       const matrix=[null,...visible].map(line).join('');
       return '<section id="chCoaching" class="d-card" tabindex="-1"><div><h2>Average change after coaching</h2>'+
         '<small>'+periodLabel(start,end)+' · '+esc(L==='retail'?'Retail':'Referral')+' · Select a colored box to see the sessions. Other factors can also affect these results.</small></div>'+
-        '<p>Descriptions mentioning a scorecard or team meeting take priority over the imported type. Open a box to check the original type and highlighted wording, which can include plans or negations.</p>'+
-        '<small>A note mentioning both appears in both rows. The combined row counts each session once and measures each rep-week once. Other sessions use their imported type when available.</small>'+
+        '<p>Scorecard and Team meeting match the description or imported type. All other sessions count as 1:1 Coaching, even when the imported type is blank.</p>'+
+        '<small>Open a box to check the original wording. A session matching both categories appears in both rows. The combined row counts each session once and measures each rep-week once.</small>'+
         '<div class="d-row ch-switch">'+button('Roleplay or practice mentioned',()=>{
           p.mentionsOnly=!p.mentionsOnly;delete p.heatKey;p.tables={};rerender();
         },'','data-focus="practice-mentions" aria-pressed="'+!!p.mentionsOnly+'"')+

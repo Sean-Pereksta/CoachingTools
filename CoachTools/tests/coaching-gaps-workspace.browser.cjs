@@ -33,7 +33,8 @@ async function seed() {
     ['Morgan Wells','Taylor Park','11/08/2026','Wipers','1:1 Coaching','Discuss replacement timing'],
     ['Sam Rivera','Casey Hall','12/05/2026','Wipers','1:1 Coaching','Review offer']];
   const checklist = [['Coach Assigned','Associate Name','Incident Date','Date Served','Action Taken','Incident','Corrective','Description'],
-    ['Jordan Lee','Avery Reed','10/24/2026','10/24/2026','Served','Appointment behavior','Written warning','Confidential checklist']];
+    ['Jordan Lee','Avery Reed','10/24/2026','10/24/2026','Served','Appointment behavior','Written warning','Confidential checklist'],
+    ['Jordan Lee','Blair Ellis','11/30/2026','11/30/2026','Served','Appointment behavior','Written warning','Follow up with Blair']];
   for (const [key,name,aoa] of [
     ['weeklyRetail','Retail Weekly',retail],['weeklyReferral','Referral Weekly',referral],
     ['qa','QA',qa],['documentedCoaching','Documented Coaching',coaching],['checklist','Checklist',checklist]
@@ -145,6 +146,15 @@ async function run(){
     const referralKeys=['referral/wiperRate','referral/callQuality'];
     assert.deepEqual(await keys(),retail);
     assert.deepEqual(await cards.locator('.d-big').allTextContents(),['68.0%','24.0%','90.0%']);
+    // Wipers rose on the eight-week fitted line but slipped from 26% to 24% this week.
+    const movement=async (card,selector)=>{
+      const value=(await card.locator(selector).innerText()).replace(/\u2212/g,'-');
+      return Number(value.match(/[+-]?\d+(?:\.\d+)?/)?.[0]);
+    };
+    assert.ok(Math.abs(await movement(cards.nth(1),'.d-trend-value')-5/3)<.05);
+    assert.equal(await movement(cards.nth(1),'.d-week-value'),-2);
+    assert.equal(await movement(cards.nth(2),'.d-trend-value'),7);
+    assert.equal(await movement(cards.nth(2),'.d-week-value'),1);
     assert.equal(await cards.locator('.d-week-links button').count(),24);
     await snap('dashboard');
     await cards.first().locator('.d-week-links button').nth(1).press('Enter');
@@ -165,6 +175,19 @@ async function run(){
     assert.deepEqual(await keys(),referralKeys);
     await teamPicker.selectOption('');
     assert.deepEqual(await keys(),[...retail,'retail/insuranceRate','retail/commercialRate',...referralKeys]);
+    for(const card of await cards.all()){
+      assert.ok(await card.locator('.d-trend-value').isVisible());
+      assert.ok(await card.locator('.d-week-value').isVisible());
+      const painted=await card.locator('h3').evaluate(async el=>{
+        const url=getComputedStyle(el).backgroundImage.match(/url\("([^"]+)"\)/)?.[1];
+        if(!url)return false;
+        const image=new Image();
+        image.src=url;
+        await image.decode();
+        return image.naturalWidth>0;
+      });
+      assert.ok(painted,'Every Overview KPI needs loaded header artwork');
+    }
     await content.locator('[data-metric=insuranceRate]').getByText('Team impact →').click();
     assert.equal(await content.locator('[data-field=pair]').inputValue(),'retail/insuranceRate');
     assert.match(await content.locator('tbody').innerText(),/95\.0%/);
@@ -225,6 +248,37 @@ async function run(){
     assert.equal(await disclosure.getAttribute('aria-expanded'),'true');
     assert.ok(await content.locator('.ch-heat-tile').first().isVisible());
     assert.equal(await content.locator('#crSummary').count(),1);
+    const groups=content.locator('#crSummary button[data-priority-group]');
+    const people=page.locator('dialog.cr-people[open]');
+    assert.equal(await groups.count(),4);
+    let populated;
+    for(const group of await groups.all()){
+      const expected=Number(await group.locator('strong').first().innerText());
+      await group.press('Enter');
+      await people.waitFor();
+      const names=people.locator('button.cr-rep');
+      assert.equal(await names.count(),expected);
+      assert.equal(new Set(await names.allTextContents()).size,expected);
+      if(!expected)assert.match(await people.innerText(),/No representatives match/);
+      if((await group.innerText()).includes('Checklist follow-up')){
+        assert.equal(expected,1);
+        assert.match(await names.innerText(),/Blair Ellis/);
+      }
+      if(expected)populated=group;
+      await page.keyboard.press('Escape');
+      await people.waitFor({state:'hidden'});
+      assert.ok(await group.evaluate(el=>document.activeElement===el));
+    }
+    assert.ok(populated,'At least one priority group must contain a representative');
+    await populated.click();
+    const person=people.locator('button.cr-rep').first();
+    const personName=(await person.innerText()).match(/Avery Reed|Blair Ellis/)[0];
+    await person.click();
+    await page.waitForFunction(()=>CG.page==='details');
+    assert.ok((await content.innerText()).includes(personName));
+    await page.click('#cgBack');
+    await groups.first().waitFor();
+    if(await people.isVisible())await page.keyboard.press('Escape');
     const mentions=content.locator('[data-focus=practice-mentions]');
     assert.equal(await mentions.getAttribute('aria-pressed'),'false');
     await mentions.click();
@@ -247,12 +301,18 @@ async function run(){
     assert.match(await employeeCash.innerText(),/\+15\.0 pp/);
     await employeeCash.locator('[data-cge-back]:visible').click();
     assert.ok(await employeeCash.locator('.cge-normal').isVisible());
+    const launch=content.getByRole('button',{name:'Start presentation',exact:true});
+    assert.ok(await launch.isEnabled());
+    await content.locator('[data-configure-show]').click();
+    assert.ok(await content.locator('.cge-builder').evaluate(el=>el===document.activeElement));
     await content.locator('[data-choice=selected][value=wiperRate]').uncheck();
     await content.locator('[data-choice=sessions][value="consumerRate|2026-11-03"]').uncheck();
     const [deck]=await Promise.all([page.waitForEvent('popup'),content.locator('[data-action=summary]').click()]);
     await deck.waitForSelector('.cge-slide:visible');
     assert.equal(await deck.evaluate(()=>window.opener),null);
     assert.doesNotMatch(await deck.content(),/Jordan Lee|Blair Ellis|Sam Rivera|Wiper Rate|Private session|Confidential checklist|Written warning|Nov 3, 2026 coaching/i);
+    assert.ok(await deck.locator('.cge-slide:visible .cge-movement').isVisible());
+    assert.ok(await deck.locator('.cge-slide:visible .cge-delta').count()>1);
     await deck.keyboard.press('ArrowRight');
     assert.match(await deck.locator('.cge-slide:visible').innerText(),/Month by month/);
     await deck.keyboard.press('ArrowRight');

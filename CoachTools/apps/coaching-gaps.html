@@ -6573,6 +6573,22 @@ function taSortHeader(label, key, state, type){
   const ic = active ? (state.dir === 'asc' ? '▲' : '▼') : '↕';
   return `<th class="sortTh" data-ta-sort="${escAttr(type)}:${escAttr(key)}">${escAttr(label)} <span class="sortIc">${ic}</span></th>`;
 }
+// A measured 0% is valid. Missing windows stay visible in session history
+// but must not enter directional counts, follow-up flags or type averages.
+function taMeasuredDelta(before,after){
+  return Number.isFinite(before)&&Number.isFinite(after) ? after-before : NaN;
+}
+function taMovement(delta){
+  if(!Number.isFinite(delta))return 'Insufficient data';
+  const points=Number((delta*100).toFixed(2));
+  return points>0?'Improved':points<0?'Worsened':'Flat';
+}
+function taChangeBadge(delta){
+  if(!Number.isFinite(delta))return 'Unavailable';
+  const points=Number((delta*100).toFixed(2));
+  const cls=points>0?'metricGood':points<0?'metricBad':'';
+  return '<span class="'+cls+'">'+(points>0?'+':'')+points.toFixed(2)+' pp</span>';
+}
 function openTeamAnalysisSessionModal(session){
   if(!session) return;
   ITEM_MODAL.open = true;
@@ -6587,7 +6603,7 @@ function openTeamAnalysisSessionModal(session){
         <span class="pill">KPI lane: <strong>${escAttr(session.kpiLabel)}</strong></span>
         <span class="pill">Before (3w): <strong>${fmtPct1(session.before)}</strong></span>
         <span class="pill">After (3w): <strong>${fmtPct1(session.after)}</strong></span>
-        <span class="pill">Net: <strong>${fmtPp(session.delta)}</strong></span>
+        <span class="pill">Net: <strong>${taChangeBadge(session.delta)}</strong></span>
         <span class="pill">Impact: <strong>${escAttr(session.impact)}</strong></span>
       </div>
       <div class="coachItemDesc" style="margin-top:10px">${escAttr(session.desc || 'No documentation text found.')}</div>
@@ -6772,16 +6788,17 @@ function renderTeamAnalysisView(ctx){
   for(const row of repIntel){
     const repKey = personKey(row.rep);
     const repCoachings = (coachingByRepKey.get(repKey) || []).filter(c=>last6.includes(c.wk));
-    const postDelta = Number.isFinite(row.w6.rate) && Number.isFinite(row.wp.rate) ? (row.w6.rate-row.wp.rate) : 0;
-    if(repCoachings.length){
+    const postDelta = taMeasuredDelta(row.wp.rate,row.w6.rate);
+    if(repCoachings.length && Number.isFinite(postDelta)){
       coachedTotal++;
-      if(postDelta > 0.005) coachedImproved++;
-      else if(postDelta < -0.005){ coachedWorse++; if(row.belowGoalAny) wastedCoaching.push(row); }
+      const movement=taMovement(postDelta);
+      if(movement==='Improved') coachedImproved++;
+      else if(movement==='Worsened'){ coachedWorse++; if(row.belowGoalAny) wastedCoaching.push(row); }
       else { coachedFlat++; if(row.belowGoalAny) wastedCoaching.push(row); }
     }
     for(const c of repCoachings){
       const bucket = isTeamMeetingCoaching(c) ? coachTypeLift.teamMeeting : (isScorecardCoaching(c) ? coachTypeLift.scorecard : coachTypeLift.direct);
-      bucket.n++; bucket.lift += postDelta;
+      if(Number.isFinite(postDelta)){ bucket.n++; bucket.lift += postDelta; }
       for(const lane of ['callQuality','consumerRate']){
         if(!coachMatchesLane(c, lane)) continue;
         const snap = laneRows[lane].find(x=>x.rep===row.rep);
@@ -6789,8 +6806,8 @@ function renderTeamAnalysisView(ctx){
         const idx = snap.c13.findIndex(x=>x.wk===c.wk);
         const before = idx>0 ? avg(snap.c13.slice(Math.max(0, idx-3), idx).filter(x=>x.hasData).map(x=>x.v)) : NaN;
         const after = idx>=0 ? avg(snap.c13.slice(idx+1, idx+4).filter(x=>x.hasData).map(x=>x.v)) : NaN;
-        const delta = Number.isFinite(before) && Number.isFinite(after) ? (after-before) : NaN;
-        const impact = !Number.isFinite(delta) ? 'No sufficient data' : (delta>0.01 ? 'Helpful' : (delta<-0.01 ? 'Worsened' : 'Flat'));
+        const delta = taMeasuredDelta(before,after);
+        const impact = taMovement(delta);
         coachingSessions.push({
           rep: row.rep, lane, kpiLabel: laneLabel[lane], week:c.wk, dateLabel:mmddyy(c.date),
           typeLabel:(c.types||[]).join(', ') || c.type || c.category || 'Coaching',
@@ -6800,7 +6817,7 @@ function renderTeamAnalysisView(ctx){
       }
     }
   }
-  const typeRows = Object.values(coachTypeLift).map(x=>({ ...x, avgLift:x.n ? x.lift/x.n : 0 })).sort((a,b)=>b.avgLift-a.avgLift);
+  const typeRows = Object.values(coachTypeLift).map(x=>({ ...x, avgLift:x.n ? x.lift/x.n : NaN })).sort((a,b)=>Number.isFinite(b.avgLift)-Number.isFinite(a.avgLift)||b.avgLift-a.avgLift);
 
   const behaviorPairs = {};
   const repeatedBehaviorFailures = [];
@@ -6912,7 +6929,7 @@ function renderTeamAnalysisView(ctx){
   const decayTopRows = taBoxRows('decay', decayRows.sort((a,b)=>(a.change||0)-(b.change||0)), topN);
   const impactRows = taBoxRows('impact', impactRanked, topN);
   const attributionRows = taBoxRows('attribution', negativeAttribution, topN);
-  const coachingSessionRows = taBoxRows('coachingSessions', coachingSessions.slice().sort((a,b)=>((b.delta||-99)-(a.delta||-99))), topN);
+  const coachingSessionRows = taBoxRows('coachingSessions', coachingSessions.slice().sort((a,b)=>Number.isFinite(b.delta)-Number.isFinite(a.delta)||b.delta-a.delta), topN);
   const behaviorTopRows = taBoxRows('behavior', behaviorRows, topN);
   const momentumRows = taBoxRows('momentum', repIntel.slice().sort((a,b)=>b.trendDelta-a.trendDelta), topN);
   const openItemsSorted = taSortRows(checklist.open, taChecklistSortOpen);
@@ -6936,7 +6953,7 @@ function renderTeamAnalysisView(ctx){
       <section class="intelCard intelRisk"><h3 class="intelTitle">🟥 KPI Decay — ${laneLabel[selectedLane]} (Goal ${fmtPct0(goals[selectedLane])})</h3><div class="intelMetrics"><div class="intelMetric"><div class="k">Below-goal decaying reps</div><div class="v">${decayRows.filter(r=>r.cls==='Below goal and decaying').length}</div></div><div class="intelMetric"><div class="k">Above-goal but declining</div><div class="v">${decayRows.filter(r=>r.cls==='Above goal but declining').length}</div></div></div><details><summary>Prior 6 vs last 6 KPI average (real KPI weeks only)</summary><ul class="intelList">${decayTopRows.map(r=>`<li><button class="repNameBtn" data-rep="${escAttr(r.rep)}">${escAttr(r.rep)}</button> • prior ${fmtPct1(r.prior)} → last ${fmtPct1(r.curr)} (${fmtPp(r.change)}) • <strong>${r.cls}</strong><div class="whyLine">Why this rep is here: ${escAttr(r.why)}</div></li>`).join('')||'<li>No rows.</li>'}</ul>${taShowMoreHtml('decay', decayRows, topN)}</details></section>
       <section class="intelCard intelOpportunity"><h3 class="intelTitle">🟡 Coaching Impact & Load Optimization</h3><div class="intelMetrics"><div class="intelMetric"><div class="k">Top leverage reps</div><div class="v">${top3Impact.length}</div></div><div class="intelMetric"><div class="k">Uncoached leverage</div><div class="v">${notCoachedHighImpact.length}</div></div></div><details><summary>Prioritize high impact + high risk + unresolved corrective</summary><ul class="intelList">${impactRows.map((r,i)=>`<li>#${i+1} <button class="repNameBtn" data-rep="${escAttr(r.rep)}">${escAttr(r.rep)}</button> • Potential Consumer Appointment Rate lift ${fmtPct1((r.impactScore/Math.max(1,allOpps)))} • ${Number(r.w6?.opps||0)} Consumer Opportunities<div class="whyLine">Why this rep is here: weighted drag ${fmtPct1(r.gap)} below goal with risk ${fmtPct0(r.riskPct/100)}.</div></li>`).join('')||'<li>No rows.</li>'}</ul>${taShowMoreHtml('impact', impactRanked, topN)}</details></section>
       <section class="intelCard intelPerformance"><h3 class="intelTitle">🔵 Team Performance Attribution</h3><div class="intelMetrics"><div class="intelMetric"><div class="k">Current team rate</div><div class="v">${fmtPct1(teamRate)}</div></div><div class="intelMetric"><div class="k">If all at median</div><div class="v">${fmtPct1(ifMedianRate)}</div></div></div><details><summary>Weighted negative drag with corrective status</summary><ul class="intelList">${attributionRows.map(r=>{ const corr = correctiveStatusByLane.callQuality.find(x=>x.rep===r.rep)||correctiveStatusByLane.consumerRate.find(x=>x.rep===r.rep); return `<li><button class="repNameBtn" data-rep="${escAttr(r.rep)}">${escAttr(r.rep)}</button> • opp ${fmtPct1(r.oppShare)} • miss ${fmtPct1(r.missShare)} • watch ${corr?'Yes':'No'} • corrective ${corr?.hasCorrective?'Yes':'No'} • moved ${escAttr(corr?.postMovement||'—')}<div class="whyLine">Why this rep is here: weighted drag is high due to ${Number(r.w6?.opps||0)} consumer opportunities at ${fmtPct1(r.w6?.rate)}.</div></li>`; }).join('')||'<li>No rows.</li>'}</ul>${taShowMoreHtml('attribution', negativeAttribution, topN)}</details></section>
-      <section class="intelCard intelPerformance"><h3 class="intelTitle">🧠 Coaching Effectiveness Score</h3><div class="intelMetrics"><div class="intelMetric"><div class="k">Improved / Flat / Worse</div><div class="v">${coachedTotal?`${fmtPct0(coachedImproved/coachedTotal)} / ${fmtPct0(coachedFlat/coachedTotal)} / ${fmtPct0(coachedWorse/coachedTotal)}`:'—'}</div></div><div class="intelMetric"><div class="k">Post-corrective I/F/W</div><div class="v">${pcImproved} / ${pcFlat} / ${pcWorsened}</div></div></div><details><summary>KPI-only before/after windows</summary><ul class="intelList">${typeRows.map(t=>`<li>${escAttr(t.name)} • avg lift ${fmtPp(t.avgLift)} (${t.n} sessions)</li>`).join('')}${coachingSessionRows.map((s,i)=>`<li><button class="btn" data-ta-session="${i}">${escAttr(s.rep)} • ${escAttr(s.kpiLabel)} • ${escAttr(s.dateLabel)}</button> • ${fmtPct1(s.before)} → ${fmtPct1(s.after)} (${fmtPp(s.delta)}) • ${escAttr(s.impact)}<div class="whyLine">Why this session is here: 3-week before/after valid KPI averages.</div></li>`).join('')}<li>Wasted coaching flags (below-goal only): ${wastedCoaching.slice(0,6).map(r=>escAttr(r.rep)).join(', ')||'None'}</li></ul>${taShowMoreHtml('coachingSessions', coachingSessions, topN)}</details></section>
+      <section class="intelCard intelPerformance"><h3 class="intelTitle">🧠 Coaching Effectiveness Score</h3><div class="intelMetrics"><div class="intelMetric"><div class="k">Improved / Flat / Worse</div><div class="v">${coachedTotal?`${fmtPct0(coachedImproved/coachedTotal)} / ${fmtPct0(coachedFlat/coachedTotal)} / ${fmtPct0(coachedWorse/coachedTotal)}`:'—'}</div></div><div class="intelMetric"><div class="k">Post-corrective I/F/W</div><div class="v">${pcImproved} / ${pcFlat} / ${pcWorsened}</div></div></div><p class="whyLine">Coached reps and type averages compare Cash rates in the latest six weeks with the preceding six. Only reps measured in both periods count. Each matching session contributes its rep’s change to the type average.</p><details><summary>Coaching types and individual sessions</summary><ul class="intelList">${typeRows.map(t=>`<li>${escAttr(t.name)} • average change ${taChangeBadge(t.avgLift)} (${t.n} measured sessions)</li>`).join('')}${coachingSessionRows.map((s,i)=>`<li><button class="btn" data-ta-session="${i}">${escAttr(s.rep)} • ${escAttr(s.kpiLabel)} • ${escAttr(s.dateLabel)}</button> • ${fmtPct1(s.before)} → ${fmtPct1(s.after)} (${taChangeBadge(s.delta)}) • ${escAttr(s.impact)}<div class="whyLine">Session comparisons use measured weeks in the three weeks on each side. Both sides need data.</div></li>`).join('')}<li>Wasted coaching flags (below-goal only): ${wastedCoaching.slice(0,6).map(r=>escAttr(r.rep)).join(', ')||'None'}</li></ul>${taShowMoreHtml('coachingSessions', coachingSessions, topN)}</details></section>
       <section class="intelCard intelRecovery"><h3 class="intelTitle">🟢 Momentum & Recovery</h3><div class="intelMetrics"><div class="intelMetric"><div class="k">Recovery after pickup</div><div class="v">${fmtPct0(mean(repIntel.map(r=>1-clamp01(r.redNoCoach/Math.max(1,(r.cq6?.red6||0)+(r.cr6?.red6||0)+1)))))}</div></div><div class="intelMetric"><div class="k">Trend 📈/➡️/📉</div><div class="v">${repIntel.filter(r=>r.trendDelta>0.01).length} / ${repIntel.filter(r=>Math.abs(r.trendDelta)<=0.01).length} / ${repIntel.filter(r=>r.trendDelta<-0.01).length}</div></div></div><details><summary>Post-corrective recovery (3 valid weeks before/after if available)</summary><ul class="intelList">${momentumRows.map(r=>`<li><button class="repNameBtn" data-rep="${escAttr(r.rep)}">${escAttr(r.rep)}</button> • trend ${fmtPp(r.trendDelta)}<div class="whyLine">Why this rep is here: momentum using real KPI weeks only.</div></li>`).join('')||'<li>No rows.</li>'}</ul>${taShowMoreHtml('momentum', repIntel, topN)}</details></section>
       <section class="intelCard intelRisk"><h3 class="intelTitle">🔴 Behavior Drivers & Failures</h3><div class="intelMetrics"><div class="intelMetric"><div class="k">Top behavior signal</div><div class="v">${topBehaviors[0] ? escAttr(topBehaviors[0][0]) : '—'}</div></div><div class="intelMetric"><div class="k">Repeated behavior failures</div><div class="v">${repeatedBehaviorFailures.length}</div></div></div><details><summary>Time ranges: last 6 weeks (primary), prior 6 and last 13 for context</summary><ul class="intelList">${behaviorTopRows.map(b=>`<li>${escAttr(b.incident)} • ${b.count} occurrences • red overlaps ${b.overlap} • after coaching ${b.repeatedAfterCoaching?'Yes':'No'} • after corrective ${b.repeatedAfterCorrective?'Yes':'No'}<div class="whyLine">Why this behavior is here: ${escAttr(b.why)}</div></li>`).join('')||'<li>No rows.</li>'}</ul>${taShowMoreHtml('behavior', behaviorRows, topN)}</details></section>
       <section class="intelCard intelRisk"><h3 class="intelTitle">🔴 Team Risk Matrix — ${laneLabel[selectedLane]} (Goal ${fmtPct0(goals[selectedLane])})</h3><div class="riskBucketGrid"><div class="riskBucket"><div class="h">High Risk / Uncoached</div><div class="n">${riskBuckets.highUncoached.length}</div><div>${riskBuckets.highUncoached.map(r=>`<button class="repNameBtn" data-rep="${escAttr(r.rep)}">${escAttr(r.rep)}</button><div class="whyLine">${escAttr(r.why)}</div>`).join('')||'—'}</div></div><div class="riskBucket"><div class="h">High Risk / Coached no response</div><div class="n">${riskBuckets.highNoResponse.length}</div><div>${riskBuckets.highNoResponse.map(r=>`<button class="repNameBtn" data-rep="${escAttr(r.rep)}">${escAttr(r.rep)}</button><div class="whyLine">${escAttr(r.why)}</div>`).join('')||'—'}</div></div><div class="riskBucket"><div class="h">Medium Risk</div><div class="n">${riskBuckets.medium.length}</div><div>${riskBuckets.medium.map(r=>`<button class="repNameBtn" data-rep="${escAttr(r.rep)}">${escAttr(r.rep)}</button><div class="whyLine">${escAttr(r.why)}</div>`).join('')||'—'}</div></div><div class="riskBucket"><div class="h">Improving</div><div class="n">${riskBuckets.improving.length}</div><div>${riskBuckets.improving.map(r=>`<button class="repNameBtn" data-rep="${escAttr(r.rep)}">${escAttr(r.rep)}</button><div class="whyLine">${escAttr(r.why)}</div>`).join('')||'—'}</div></div><div class="riskBucket"><div class="h">Stable / Watch</div><div class="n">${riskBuckets.stable.length + riskBuckets.watch.length}</div><div>${riskBuckets.stable.concat(riskBuckets.watch).map(r=>`<button class="repNameBtn" data-rep="${escAttr(r.rep)}">${escAttr(r.rep)}</button><div class="whyLine">${escAttr(r.why)}</div>`).join('')||'—'}</div></div></div></section>
