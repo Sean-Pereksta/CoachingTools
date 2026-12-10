@@ -301,12 +301,18 @@ async function run(){
     assert.match(await employeeCash.innerText(),/\+15\.0 pp/);
     await employeeCash.locator('[data-cge-back]:visible').click();
     assert.ok(await employeeCash.locator('.cge-normal').isVisible());
+    const launch=content.getByRole('button',{name:'Start presentation',exact:true});
+    assert.ok(await launch.isEnabled());
+    await content.locator('[data-configure-show]').click();
+    assert.ok(await content.locator('.cge-builder').evaluate(el=>el===document.activeElement));
     await content.locator('[data-choice=selected][value=wiperRate]').uncheck();
     await content.locator('[data-choice=sessions][value="consumerRate|2026-11-03"]').uncheck();
     const [deck]=await Promise.all([page.waitForEvent('popup'),content.locator('[data-action=summary]').click()]);
     await deck.waitForSelector('.cge-slide:visible');
     assert.equal(await deck.evaluate(()=>window.opener),null);
     assert.doesNotMatch(await deck.content(),/Jordan Lee|Blair Ellis|Sam Rivera|Wiper Rate|Private session|Confidential checklist|Written warning|Nov 3, 2026 coaching/i);
+    assert.ok(await deck.locator('.cge-slide:visible .cge-movement').isVisible());
+    assert.ok(await deck.locator('.cge-slide:visible .cge-delta').count()>1);
     await deck.keyboard.press('ArrowRight');
     assert.match(await deck.locator('.cge-slide:visible').innerText(),/Month by month/);
     await deck.keyboard.press('ArrowRight');
