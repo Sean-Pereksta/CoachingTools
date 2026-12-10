@@ -134,7 +134,10 @@
 .cge-comparison h3 { font-size:1.45em; margin:.25em 0 .8em }
 .cge-comparison dl { grid-template-columns:repeat(3,minmax(0,1fr)) }
 .cge-comparison dl div:first-child { color:#114b82; background:#e1f0ff }
-.cge-comparison dl div:nth-child(2) { color:#09654d; background:#ddf6eb }
+.cge-comparison { --cge-after-fill:#edf1f6; --cge-after-ink:#495c70 }
+.cge-comparison[data-direction=gain] { --cge-after-fill:#ddf6eb; --cge-after-ink:#09654d }
+.cge-comparison[data-direction=decline] { --cge-after-fill:#ffe5e9; --cge-after-ink:#aa213e }
+.cge-comparison dl div:nth-child(n+2) { color:var(--cge-after-ink); background:var(--cge-after-fill) }
 .cge-comparison dl small { font-size:.83em; font-weight:500 }
 .cge-deck .cge-hero { padding:18px 30px }
 .cge-deck .cge-hero h1 { font-size:34px; margin:4px 0 }

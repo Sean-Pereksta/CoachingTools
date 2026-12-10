@@ -169,7 +169,7 @@
       <svg viewBox="0 0 840 342" role="img" aria-label="${h(label)}" xmlns="http://www.w3.org/2000/svg" text-anchor="middle" fill="#13384a" font-size="15">
         ${region(0,360,'#e4f1ff','Before coaching')}
         ${region(360,120,'#fff4d9','Coaching')}
-        ${region(480,360,'#dff6eb','After coaching')}
+        ${region(480,360,'var(--cd-after-fill)','After coaching')}
         ${ticks.map(v=>`<line x1="0" x2="840" y1="${y(v)}" y2="${y(v)}" stroke="#193249" opacity=".11"/>`).join('')}
         ${finite(goal)?`<line x1="0" x2="840" y1="${y(goal)}" y2="${y(goal)}" stroke="#755128" stroke-width="2" stroke-dasharray="7 6"/>`:''}
         <path d="M420 58V276" stroke="#af6a00" stroke-width="2" stroke-dasharray="3 4"/>
@@ -177,10 +177,10 @@
         ${s.points.map((r,i)=>{
           const prev=s.points[i-1];
           return finite(r.rate)&&finite(prev?.rate)?
-            `<line x1="${x(i-1)}" y1="${y(prev.rate)}" x2="${x(i)}" y2="${y(r.rate)}" stroke="#173d51" stroke-width="3"/>`:'';
+            `<line x1="${x(i-1)}" y1="${y(prev.rate)}" x2="${x(i)}" y2="${y(r.rate)}" stroke="${i>3?'var(--cd-after-ink)':'#1762ad'}" stroke-width="3"/>`:'';
         }).join('')}
         ${s.points.map((r,i)=>`<g transform="translate(${x(i)},0)">
-          ${finite(r.rate)?`<circle cy="${y(r.rate)}" r="7" fill="${i===3?'#a55f00':i<3?'#1762ad':'#007350'}" stroke="white" stroke-width="3"/>
+          ${finite(r.rate)?`<circle cy="${y(r.rate)}" r="7" fill="${i===3?'#a55f00':i<3?'#1762ad':'var(--cd-after-ink)'}" stroke="white" stroke-width="3"/>
             <text y="${y(r.rate)-15}" font-size="17" font-weight="700" paint-order="stroke" stroke="white" stroke-width="4">${rate(r.rate)}</text>`:
             '<text y="180">—</text>'}
           <text y="296" font-weight="700">${date(r.week,false)}</text>
@@ -203,14 +203,17 @@
       s.before.low||s.after.low?'Low volume. Interpret this comparison cautiously.':'',
       s.overlap?'Other coaching overlaps this window. Several events may affect the result.':''
     ].filter(Boolean);
-    return `<div class="cd-compare">
+    const explanation=s.change===null
+      ? (!(s.before.d>0)?'No measured baseline':'No measured follow-up')+' · Excluded from gains and declines'
+      : s.pending?'Follow-up pending':s.direction==='flat'?'No measured change':'Weighted difference';
+    return `<div class="cd-compare" data-direction="${s.direction}">
       <div class="cd-kicker">${h(CGData.label(p.lane,p.metric))} · ${date(e.date)}</div>
       <h3>${h(e.rep)} · Observed change after coaching</h3>
       <div class="cd-note"><strong>${h(type(e))}</strong>${e.raw?.coach?' · '+h(e.raw.coach):''}<p>${h(e.desc||'No description recorded.')}</p></div>
       <div class="cd-numbers">
         ${measure('Before',rate(s.before.rate),sample(s.before),'cd-before')}
         ${measure('After',rate(s.after.rate),sample(s.after),'cd-after')}
-        ${measure('Observed change',signed(s.change),s.pending?'Follow-up pending':'Weighted difference',tone(s.change))}
+        ${measure('Observed change',signed(s.change),explanation,'cd-after')}
       </div>
       ${plot(p,e,s,events)}
       <p class="cd-hint">The coaching week stays visible for context. Each side pools counts from up to three complete calendar weeks as of ${date(p.asOf)}. The change alone cannot establish what caused it.</p>

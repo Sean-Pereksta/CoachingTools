@@ -89,3 +89,14 @@ test('Practice matches preserve context including negation, plans and late menti
   assert.equal(mention('practical advice'),null);
   assert.equal(mention(undefined),null);
 });
+
+test('A missing baseline never enters either side of the pooled result, but a measured zero does',()=>{
+  const rows=[{rep:'A',week:'2026-10-25'},{rep:'B',week:'2026-10-25'}];
+  const result=paired(rows,e=>e.rep==='A'
+    ?{...session(0,20,20,20),before:{rate:null,d:20}}
+    :session(0,10,2,10));
+  assert.equal(result.n,1);
+  assert.equal(result.missing,1);
+  assert.equal(result.before,0);
+  assert.equal(result.change,.2);
+});

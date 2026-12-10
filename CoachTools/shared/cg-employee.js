@@ -40,13 +40,14 @@
     const guide = [lo,(hi+lo)/2,hi].map(v =>
       `<path d="M62 ${y(v)}H899" stroke="#d8e3e9"/><text x="55" y="${y(v)+5}" text-anchor="end">${pct(v)}</text>`).join('');
     const target = valid(goal) ? `<path d="M62 ${y(goal)}H899" stroke="#93520a" stroke-width="2" stroke-dasharray="7 6"/>` : '';
-    const path = points.map((p,i) => !valid(p.rate) ? '' :
-      `${valid(points[i-1]?.rate)?'L':'M'}${x(i)} ${y(p.rate)}`).join(' ');
+    const ink=i=>!session?'#06766d':i>3?'var(--cge-after-ink)':'#1762ad';
+    const path=points.map((p,i)=>valid(p.rate)&&valid(points[i-1]?.rate)?
+      `<line x1="${x(i-1)}" y1="${y(points[i-1].rate)}" x2="${x(i)}" y2="${y(p.rate)}" stroke="${ink(i)}" stroke-width="3.5" stroke-linecap="round"/>`:'').join('');
     const marks = points.map((p,i) => {
       const at=x(i), height=y(p.rate), shift=changes.some(c=>c.week===p.week);
       const dot = valid(p.rate) ? `
         ${shift?`<circle cx="${at}" cy="${height}" r="10" fill="none" stroke="#164777" stroke-width="2"/>`:''}
-        <circle cx="${at}" cy="${height}" r="6" fill="#06766d" stroke="white" stroke-width="2"/>
+        <circle cx="${at}" cy="${height}" r="6" fill="${session&&i===3?'#984a00':ink(i)}" stroke="white" stroke-width="2"/>
         <text x="${at}" y="${height-15}" font-weight="700" stroke="white" stroke-width="5" paint-order="stroke">${pct(p.rate)}</text>` : '';
       const diamond=`<path d="M${at} 182l8 8-8 8-8-8Z" fill="#984a00"/>`;
       const marker=!p.dates.length?'':session?diamond:
@@ -61,12 +62,12 @@
     const leftEdge=(x(2)+x(3))/2, rightEdge=(x(3)+x(4))/2;
     const shade=session?`<rect x="61" width="${leftEdge-61}" height="${h}" rx="10" fill="#e1f0ff"/>
       <rect x="${leftEdge}" width="${rightEdge-leftEdge}" height="${h}" fill="#fff3d8"/>
-      <rect x="${rightEdge}" width="${900-rightEdge}" height="${h}" rx="10" fill="#ddf6eb"/>
+      <rect x="${rightEdge}" width="${900-rightEdge}" height="${h}" rx="10" fill="var(--cge-after-fill)"/>
       <path d="M${x(3)} 0V183" stroke="#ae6000" stroke-dasharray="4 5" stroke-width="2"/>`:'';
     return `<div class="cge-scroll" tabindex="0" role="region" aria-label="Weekly trend starting ${date(points[0].week)}">
       <svg viewBox="0 0 920 ${h}" fill="#17344d" font-size="15">
         ${shade}
-        ${guide}${target}<path d="${path}" fill="none" stroke="#06766d" stroke-width="3.5" stroke-linejoin="round"/>
+        ${guide}${target}${path}
         ${marks}<text x="55" y="212" text-anchor="end">Week</text><text x="55" y="233" text-anchor="end">Count</text>
         ${qa?'<text x="55" y="262" text-anchor="end">Review</text>':''}
       </svg></div>`;
@@ -136,7 +137,7 @@
         const rows=s.points.map(q=>({week:q.week,...clean(q),review:review(q.week),
           dates:q.week===event.week?[day]:[]}));
         const overlap=events.some(e=>e!==event&&e.date>=rows[0]?.week&&e.date<=D.add(rows.at(-1)?.week,6));
-        return {day,points:rows,change:s.change,pending:s.pending,low:s.low,overlap,
+        return {day,points:rows,change:s.change,direction:s.direction,pending:s.pending,low:s.low,overlap,
           before:{...clean(s.before),weeks:s.before.weeks},after:{...clean(s.after),weeks:s.after.weeks}};
       }):[];
       return {key,title,unit,points,changes,comparisons,goal:D.goal(lane,key),current:period(a,b),
@@ -149,11 +150,16 @@
     const countLine=q=>count(q.den)+' '+m.unit.toLowerCase()+' · '+q.weeks+'/3 weeks';
     const note=[c.pending?'Follow-up is still open.':'',c.low?'Limited volume or incomplete weeks.':'',
       c.overlap?'Other coaching falls within this window.':''].filter(Boolean).join(' ');
-    return `<div class="cge-comparison"><span class="cge-kicker">Coaching · ${date(c.day)}</span>
+    const rounded=valid(c.change)?Number((c.change*100).toFixed(2)):null;
+    const shown=rounded===null?'Unavailable':(rounded>0?'+':'')+rounded.toFixed(Number.isInteger(rounded*10)?1:2)+' pp';
+    const explanation=rounded===null
+      ? (!(c.before.den>0)?'No measured baseline':'No measured follow-up')+' · Excluded from gains and declines'
+      : rounded===0?'No measured change':'Weighted difference';
+    return `<div class="cge-comparison" data-direction="${c.direction}"><span class="cge-kicker">Coaching · ${date(c.day)}</span>
       <h3>Observed change after coaching</h3>
       ${stats([['Before coaching',pct(c.before.rate),countLine(c.before)],
         ['After coaching',pct(c.after.rate),countLine(c.after)],
-        ['Observed change',pp(c.change),valid(c.change)?'Weighted difference':'Waiting for both periods']])}
+        ['Observed change',shown,explanation]])}
       <p>Three complete weeks on each side. The gold coaching week stays out of the comparison.
         ${valid(m.goal)?'Dashed line · Goal '+pct(m.goal)+'.':''}</p>
       ${chart(c.points,m.goal,[],bounds(c.points,m.goal),true)}
@@ -276,7 +282,7 @@
       if(sections.includes('coaching'))for(const c of m.comparisons){
         if(sessions&&!sessions.includes(m.key+'|'+c.day)) continue;
         const movement=valid(c.change)?`Your measured result went from ${pct(c.before.rate)} to ${pct(c.after.rate)}.`:
-          'We are waiting for enough results on both sides of this date.';
+          'This session has no comparable result on one or both sides.';
         page('Around our '+date(c.day)+' coaching','<p>'+movement+'</p>'+comparison(m,c));
       }
       if(sections.includes('goal')&&valid(m.current.rate)&&valid(m.goal)){

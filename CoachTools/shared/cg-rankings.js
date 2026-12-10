@@ -111,6 +111,39 @@
     return out.sort(compareSummaryPriority);
   }
 
+  function showGroup(node,trigger,group,ctx,filterLabel){
+    const {label,members,tone,reason}=group;
+    const dialog=document.createElement('dialog');
+    dialog.className='cr-people';
+    dialog.setAttribute('aria-labelledby','cr-group-title');
+    dialog.innerHTML=`<header><div><span class="cr-kicker">Team summary &middot; ${h(ctx.team)}</span>
+      <h2 id="cr-group-title">${h(label)} (${members.length})</h2>
+      <p>${h(CGData.label(ctx.lane,ctx.metric))} &middot; ${dates(ctx.start,ctx.end)} &middot; ${h(filterLabel)}</p></div>
+      <button type="button" autofocus class="cr-close">Close &times;</button></header>
+      <div class="cr-members">${members.length?'<p>Select a name for Rep Details. People are listed in Team Summary priority order.</p>':'<p>No representatives match this category for the selected period and filters.</p>'}
+      ${members.map(s=>`<article><div><button type="button" class="cr-rep">${h(s.repName)} &rarr;</button>
+        ${chip(reason(s.advisory),tone)}</div>
+        <small>Weekly average ${pct(s.avgKpi)} &middot; ${s.withDataN} measured week${s.withDataN===1?'':'s'} &middot; Trend ${h(fmtPp(s.trendTotal).replace('pp',' pp'))}</small>
+        <p>${h(s.advisory.nextStep)}</p></article>`).join('')}</div>`;
+    node.append(dialog);
+    dialog.addEventListener('close',()=>dialog.remove(),{once:true});
+    dialog.querySelector('.cr-close').onclick=()=>dialog.close();
+    dialog.onclick=e=>{
+      if(e.target!==dialog)return;
+      const r=dialog.getBoundingClientRect();
+      if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)dialog.close();
+    };
+    dialog.querySelectorAll('.cr-rep').forEach((button,i)=>{
+      button.onclick=()=>{
+        dialog.close();
+        trigger.focus({preventScroll:true});
+        CG.details({...ctx,rep:members[i].repName});
+      };
+    });
+    trigger.focus({preventScroll:true});
+    dialog.showModal();
+  }
+
   function mount(el,scope,p){
     el.querySelector('#crSummary')?.remove();
     const node=document.createElement('section');
@@ -165,14 +198,23 @@
         return;
       }
       const count=f=>rows.filter(r=>f(r.advisory)).length;
+      // Counts and drill-downs share the same scoped, priority-sorted representatives.
+      const groups=[
+        ['High concern','cr-red','of '+rows.length+' measured reps',a=>a.severity==='high',a=>a.concernText],
+        ['Medium concern','cr-amber','Review coaching mix',a=>a.severity==='medium',a=>a.concernText],
+        ['High or medium 1:1 need','cr-blue','Prioritize these conversations',a=>['High','Medium'].includes(a.oneToOneNeed),a=>a.oneToOneNeed+' 1:1 need'],
+        ['Checklist follow-up','cr-purple','Gaps in nearby 1:1 coaching',a=>a.checklistHitsWithoutNearbyMeaningfulCoaching>0,a=>{
+          const n=a.checklistHitsWithoutNearbyMeaningfulCoaching;
+          return n+' checklist '+(n===1?'item':'items')+' without nearby 1:1 coaching';
+        }]
+      ].map(([label,tone,sub,match,reason])=>({label,tone,sub,reason,members:rows.filter(s=>match(s.advisory))}));
       const totals=rows.map(r=>r.coachTotal);
       const low=Math.max(0,Math.floor(quantile(totals,.25)));
       node.insertAdjacentHTML('beforeend',`
         <div class="cr-stats">
-          ${stat('High concern',count(a=>a.severity==='high'),'of '+rows.length+' measured reps','cr-red')}
-          ${stat('Medium concern',count(a=>a.severity==='medium'),'Review coaching mix','cr-amber')}
-          ${stat('High or medium 1:1 need',count(a=>['High','Medium'].includes(a.oneToOneNeed)),'Prioritize these conversations','cr-blue')}
-          ${stat('Checklist follow-up',count(a=>a.checklistHitsWithoutNearbyMeaningfulCoaching>0),'Reps with a gap in nearby 1:1 coaching','cr-purple')}
+          ${groups.map((g,i)=>`<button type="button" class="cr-stat cr-group ${g.tone}" data-priority-group="${i}" aria-haspopup="dialog">
+            <small>${h(g.label)}</small><strong>${g.members.length}</strong><small>${h(g.sub)}</small>
+            <span>View people &rarr;</span></button>`).join('')}
         </div>
         <details class="cr-method"><summary>Coaching mix, filters and scoring</summary>
           <p>Coaching filter · ${h(preset?preset.coachingTerms.join(', '):coachingFilterLabel())}. Checklist filter · ${h(preset?preset.checklistTerms.join(', '):checklistFilterLabel())}. Priority also considers unfiltered coaching to distinguish direct sessions from scorecards and team meetings.</p>
@@ -185,6 +227,9 @@
             ${stat('At least 70% fewer',count(a=>a.coachingLossPct>=.7),'After excluding indirect coaching')}
           </div>
         </details><div class="cr-list"></div>`);
+      node.querySelectorAll('[data-priority-group]').forEach(trigger=>{
+        trigger.onclick=()=>showGroup(node,trigger,groups[+trigger.dataset.priorityGroup],ctx,preset?'Quick Focus':'Timelines filters');
+      });
       const list=node.querySelector('.cr-list');
       rows.forEach((s,i)=>{
         const a=s.advisory,flag=classifyRep(s,low,goal,goal);

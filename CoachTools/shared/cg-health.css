@@ -89,3 +89,7 @@
 .cgd .ch-evidence{white-space:normal;overflow-wrap:anywhere;max-width:44ch;line-height:1.45;margin-bottom:8px}
 .cgd .ch-evidence .ch-match{white-space:pre-wrap}
 .cgd .ch-match mark{background:#ffe29a;color:#392900;border-radius:3px;padding:0 2px;font-weight:750}
+
+/* The average follows the observed direction. Missing and flat comparisons stay neutral. */
+.cgd .ch-outcome .ch-stat:nth-child(3):not(:has(.d-up)){background:#edf1f7;color:#344d68}
+.cgd .ch-outcome .ch-stat:nth-child(3):has(.d-down){background:linear-gradient(130deg,#ffd8db,#fff3f4);color:#902432}

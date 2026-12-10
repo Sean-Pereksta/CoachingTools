@@ -34,6 +34,8 @@
 
   // A person coached twice in one week contributes just one paired change.
   // Weight both rates by the smaller side so their difference uses identical weights.
+  const measuredSide=x=>finite(x?.rate)&&finite(x.d)&&x.d>0;
+  const comparableSession=v=>measuredSide(v.before)&&measuredSide(v.after)&&finite(v.change);
   function paired(events,measure){
     const groups=new Map();
     for(const e of events){
@@ -44,14 +46,14 @@
     let pending=0,missing=0,weight=0,before=0,after=0,n=0;
     for(const {v} of groups.values()){
       if(v.pending){pending++;continue;}
-      if(!finite(v.change)||!v.before.d||!v.after.d){missing++;continue;}
+      if(!comparableSession(v)){missing++;continue;}
       const w=Math.min(v.before.d,v.after.d);
       n++; weight+=w; before+=w*v.before.rate; after+=w*v.after.rate;
     }
     return {n,pending,missing,rows:[...groups.values()],before:weight?before/weight:null,
       after:weight?after/weight:null,change:weight?(after-before)/weight:null};
   }
-  const changeValue=x=>finite(x)&&Math.abs(x)<1e-10?0:x;
+  const changeValue=x=>finite(x)&&Math.abs(x)<.00005?0:x;
   const heat=x=>!finite(x)?'none':Math.abs(x)<.00005?'flat':
     (x>0?'up':'down')+(Math.abs(x)>=.1-1e-10?3:Math.abs(x)>=.05-1e-10?2:1);
 
@@ -99,7 +101,7 @@
       ['Coaching date and type',x=>x.e.date,x=>x.events.map(e=>eventLink(e,{metric:m})+evidence(e,id==='chPaired'&&p.mentionsOnly)).join('')],
       ['Before',x=>x.v.before.rate,x=>value(m,x.v.before)+'<small>'+x.v.before.weeks+' / 3 weeks</small>'],
       ['After',x=>x.v.after.rate,x=>value(m,x.v.after)+'<small>'+x.v.after.weeks+' / 3 weeks</small>'],
-      ['Observed change',x=>x.v.change,x=>(x.v.pending?'Follow-up pending':!finite(x.v.change)||x.partial?'Insufficient evidence':pill(x.v.change))+
+      ['Observed change',x=>x.v.change,x=>(!measuredSide(x.v.before)?'No baseline':x.v.pending?'Follow-up pending':!comparableSession(x.v)||x.partial?'Insufficient evidence':pill(x.v.change))+
         (x.v.low?'<small>Low or incomplete sample</small>':'')+(x.v.overlap?'<small>Overlapping coaching</small>':'')]
     ],1,-1);
 
@@ -111,8 +113,8 @@
         const v=session(M,e);
         return {e,v,events:[e],partial:v.before.weeks<3||v.after.weeks<3};
       });
-      const measured=cases.filter(x=>!x.v.pending&&!x.partial&&finite(x.v.change));
-      const pending=cases.filter(x=>x.v.pending).length,improved=measured.filter(x=>x.v.change>0).length;
+      const measured=cases.filter(x=>!x.v.pending&&!x.partial&&comparableSession(x.v));
+      const pending=cases.filter(x=>x.v.pending).length,improved=measured.filter(x=>changeValue(x.v.change)>0).length;
       const meter=(a,b)=>'<div class="ch-meter"><i style="width:'+(b?100*a/b:0)+'%"></i></div>';
       return '<section class="d-card ch-lead"><div class="d-row d-split"><div><h2>'+esc(metric)+'</h2><small>'+periodLabel(week,end)+' · '+esc(T||'All teams')+'</small></div>'+
         select('healthWeeks','Trend and coaching window',[4,8,12,26].map(n=>[String(n),n+' weeks']),String(span))+'</div>'+
@@ -254,7 +256,7 @@
               '<small>Select a dated session for the individual chart. Multiple sessions in one rep-week share the same comparison.</small>'+
               beforeAfter(m,summary.rows,'chPaired')+'</div>';
           }
-          return '<div role="cell">'+button('<strong>'+(finite(summary.change)?sign(changeValue(summary.change))+(changeValue(summary.change)*100).toFixed(2)+' pp':'Awaiting data')+'</strong>'+
+          return '<div role="cell">'+button('<strong>'+(finite(summary.change)?sign(changeValue(summary.change))+(changeValue(summary.change)*100).toFixed(2)+' pp':summary.pending?'Awaiting data':'No comparison')+'</strong>'+
             '<span>'+pct(summary.before)+' → '+pct(summary.after)+'</span>'+
             '<small>'+summary.n+' / '+summary.rows.length+' rep-week'+(summary.rows.length===1?'':'s')+' measured · '+list.length+' session'+(list.length===1?'':'s')+'</small>',
             ()=>{p.heatKey=active?'':key;rerender();if(!active)document.querySelector('.ch-outcome')?.scrollIntoView({block:'nearest'})},

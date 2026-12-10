@@ -83,10 +83,16 @@
 .cgd .d-metric{--line:#1564aa;gap:9px;border-top:4px solid var(--line);container-type:inline-size}
 .cgd .d-metric[data-metric=wiperRate]{--line:#008071}
 .cgd .d-metric[data-metric=callQuality]{--line:#8050b3}
-.cgd .d-metric[data-metric=insuranceRate]{--line:#a14a26}
-.cgd .d-metric[data-metric=commercialRate]{--line:#526393}
+.cgd .d-metric[data-metric=insuranceRate]{--line:#995700}
+.cgd .d-metric[data-metric=commercialRate]{--line:#ad4134}
 .cgd .d-metric h3{color:var(--line);font-size:19px}
-.cgd .d-change{padding:5px 9px;background:#f0f5f6;border-radius:8px;font-size:13px}
+.cgd .d-movements{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.cgd .d-movement{display:grid;align-content:start;gap:3px;border-radius:11px;padding:10px;background:#eff3f8;color:#3a5167;font-size:13px;font-weight:650}
+.cgd .d-movement.d-up{color:#006146;background:#e2f7ef}
+.cgd .d-movement.d-down{color:#a3213c;background:#ffedf0}
+.cgd .d-movement strong{font-size:clamp(14px,4.8cqw,20px);font-variant-numeric:tabular-nums}
+.cgd .d-movement small{color:#42576a;font-weight:450;font-size:12px}
+@container(max-width:255px){.cgd .d-movements{grid-template-columns:1fr}}
 .cgd .d-mini svg{display:block;width:100%;height:112px;color:var(--line)}
 .cgd .d-week-links{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));margin-top:-112px}
 .cgd .d-week-links button{display:grid;gap:3px;min-width:0;background:transparent;padding:116px 0 4px;border:1px solid transparent;font-size:12px;font-weight:450;color:var(--calm);border-radius:5px}
@@ -149,6 +155,11 @@ html body[data-cg-section="overview"]:not([data-cg-page=details]){
 .cgd .d-row>button:not(.d-link):is([aria-pressed=true],:hover){color:white;background:var(--accent)}
 .cgd .d-pair-hidden{display:none}
 .cgd .d-picks,.cgd .d-buckets{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(218px,100%),1fr));gap:16px}
+body[data-cg-page=roster][data-cg-metric=commercialRate]{
+  --accent:#aa3e31;--deep-accent:#702b22;--wash:#ffded6;--pale:#fff6f3;--rim:#e6a191;
+}
+.cgd [data-art=insurance]{--paint:url(../assets/coaching/insurance.webp);--base:#744404}
+.cgd [data-art=commercial]{--paint:url(../assets/coaching/commercial.webp);--base:#83342b}
 .cgd [data-art=cash]{--paint:url(../assets/coaching/cash.webp);--base:#0c417c}
 .cgd [data-art=wipers]{--paint:url(../assets/coaching/wipers.webp);--base:#034953}
 .cgd [data-art=quality]{--paint:url(../assets/coaching/quality.webp);--base:#48256f}

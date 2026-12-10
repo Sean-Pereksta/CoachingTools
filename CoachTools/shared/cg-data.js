@@ -382,7 +382,11 @@
     }));
     const overlap=(data().allEvents.get(rep)||[]).some(e=>
       e.id!==event.id && e.date>=a && e.date<=b && e.date<=cutoff && relevant(e,m));
-    return {before,after,points,change:delta(after.rate,before.rate),pending:b>cutoff,overlap,
+    // A measured zero is valid. An absent denominator on either side has no direction.
+    const change=before.d>0&&after.d>0?delta(after.rate,before.rate):null;
+    const rounded=change===null?null:Number((change*100).toFixed(2));
+    const direction=change===null?'missing':rounded>0?'gain':rounded<0?'decline':'flat';
+    return {before,after,points,change,direction,pending:b>cutoff,overlap,
       low:before.low || after.low || before.weeks<3 || after.weeks<3};
   }
 
