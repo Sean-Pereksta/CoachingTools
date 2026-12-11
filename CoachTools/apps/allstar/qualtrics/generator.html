@@ -13,7 +13,14 @@
 <script src="executive-email.js" onerror="this.onerror=null;this.src='qualtrics/executive-email.js'"></script>
 <script src="individual-messages.js" onerror="this.onerror=null;this.src='qualtrics/individual-messages.js'"></script>
 <script src="individual-ui.js" onerror="this.onerror=null;this.src='qualtrics/individual-ui.js'"></script>
+<link rel="stylesheet" href="weekly-review-ui.css">
+<script src="weekly-review-model.js"></script>
+<script src="weekly-review-archive.js"></script>
+<script src="weekly-review-adapter.js"></script>
+<script src="weekly-review-emails.js"></script>
+<script src="weekly-review-ui.js"></script>
 <style>
+.weeklyWorkspaceReady.weeklyReviewActive > .topbar{display:none}
 .sheetPicker{width:min(620px,94vw);max-height:90vh;overflow:auto;border:1px solid var(--line);border-radius:16px;padding:22px;color:#17243a;box-shadow:0 20px 70px #10182840;overflow-wrap:anywhere}
 .sheetPicker::backdrop{background:#14243b88}
 .sheetPicker h2{margin:0 0 8px}
@@ -121,11 +128,12 @@ label{color:#526174;font-size:10.5px}input,select,textarea{border-color:#d6dee8;
 .sourceTree button:focus-visible{outline:2px solid #2563eb;outline-offset:-2px}
 </style>
 </head>
-<body>
+<body class="weeklyReviewActive">
 <header class="topbar">
   <div class="brand"><h1>Coaching Email Generator</h1><div>Qualtrics uploads → saved rules → coach-ready email reports</div></div>
   <nav class="tabs">
-    <button class="tabBtn active" data-tab="keyfiles">1. Data / Key Files</button>
+    <button class="tabBtn active" data-tab="weekly">Weekly Review</button>
+    <button class="tabBtn" data-tab="keyfiles">1. Data / Key Files</button>
     <button class="tabBtn" data-tab="reportfiles">2. Report Files</button>
     <button class="tabBtn" data-tab="rules">3. Build Rules</button>
     <button class="tabBtn" data-tab="report">4. Action Report</button>
@@ -139,6 +147,7 @@ label{color:#526174;font-size:10.5px}input,select,textarea{border-color:#d6dee8;
 </header>
 
 <main class="wrap">
+  <section class="view active" id="view-weekly"><div id="weeklyReviewRoot" aria-label="Weekly Review"><p role="status">Opening Weekly Review…</p></div></section>
   <section class="view" id="view-rules">
     <div class="stepBanner">
       <strong>Step 3 — Build Rules</strong>
@@ -490,7 +499,7 @@ label{color:#526174;font-size:10.5px}input,select,textarea{border-color:#d6dee8;
     </div>
   </section>
 
-  <section class="view active" id="view-keyfiles">
+  <section class="view" id="view-keyfiles">
     <div class="card" id="keyBatchCard">
       <div class="row"><h2>Add key files</h2><span class="spacer"></span><button type="button" class="btn" id="toggleKeyBatch" aria-expanded="true">Use individual uploads</button></div>
       <div id="keyBatchTools">
@@ -784,7 +793,7 @@ const STORES = { rules:'rules', history:'problemHistory', settings:'settings' };
 const CONCERN_HISTORY_LOAD_KEY = 'concernHistoryLoadedFile.v1';
 const state = {
   db:null,
-  activeTab:'keyfiles',
+  activeTab:'weekly',
   rules:[],
   currentRuleId:null,
   currentHeaders:[],
@@ -4553,11 +4562,26 @@ function makeEmailHtml(title,rows,isExec=false){
   const head='<head><meta name="viewport" content="width=device-width,initial-scale=1"><style>@media(max-width:700px){.urgencyTableScroll{overflow-x:auto!important;-webkit-overflow-scrolling:touch}.urgencyTeamBlock{padding:8px!important}.executiveCategoryRollup>div{display:block!important}.executiveCategoryRollup>div>div{margin-bottom:8px!important}.urgencyRuleCoachingBoxes>div:last-child{display:block!important}.urgencyRuleCoachingBoxes>div:last-child>div{margin-bottom:8px!important}}@media print{.urgencyTeamBlock{break-inside:auto!important}.urgencyTeamBlock tr{break-inside:avoid!important;page-break-inside:avoid!important}.executiveCoachRollup,.executiveCategoryRollup{break-inside:auto!important}}</style></head>';
   return html.replace('<html>','<html>'+head);
 }
+let qualtricsPdfReady;
+async function pdfExportWindow(){
+  if(window.html2pdf) return window;
+  if(window.parent!==window && window.parent.html2pdf) return window.parent;
+  if(!qualtricsPdfReady){
+    qualtricsPdfReady=new Promise((resolve,reject)=>{
+      const script=document.createElement('script');
+      script.src='../../../vendor/html2pdf.bundle.min.js';
+      script.onload=()=>window.html2pdf ? resolve(window) : reject(Error('The PDF exporter did not load.'));
+      script.onerror=()=>reject(Error('The bundled PDF exporter could not be opened.'));
+      document.head.appendChild(script);
+    }).catch(error=>{qualtricsPdfReady=null; throw error;});
+  }
+  return qualtricsPdfReady;
+}
 async function exportUrgencyEmailPdf(){
   if(!state.report){ toast('Generate a report first.'); return; }
   if(state.report.weeklyStatsFilterStale){ toast('Generate the report again to apply the Weekly Stats filter before downloading.'); return; }
-  const exporter=window.html2pdf||(window.parent!==window?window.parent.html2pdf:null);
-  if(!exporter){ toast('PDF export is not available in this browser session.'); return; }
+  let renderer;
+  try{renderer=await pdfExportWindow();}catch(error){toast(error.message);return;}
   const parsed=new DOMParser().parseFromString(makeEmailHtml('Executive Coaching Opportunity Review',state.report.flagged,true),'text/html');
   const host=document.createElement('div');
   host.style.cssText='position:fixed;left:-20000px;top:0;width:1060px;background:#fff;padding:16px;z-index:-1';
@@ -4565,7 +4589,9 @@ async function exportUrgencyEmailPdf(){
   const body=document.createElement('div'); body.innerHTML=parsed.body.innerHTML; host.appendChild(body); document.body.appendChild(host);
   try{
     setStatus('Building the Qualtrics email PDF with Team Urgency Summary...');
-    await exporter().set({margin:[.25,.25,.3,.25],filename:'Qualtrics_Team_Urgency_'+String(state.report.reportDate||ymd(new Date()))+'.pdf',image:{type:'jpeg',quality:.96},html2canvas:{scale:1.35,useCORS:true,logging:false},jsPDF:{unit:'in',format:'letter',orientation:'landscape'},pagebreak:{mode:['css','legacy'],avoid:['tr']}}).from(host).save();
+    // html2pdf validates arrays in its own window, including margins and page-break rules.
+    const options={margin:[.25,.25,.3,.25],filename:'Qualtrics_Team_Urgency_'+String(state.report.reportDate||ymd(new Date()))+'.pdf',image:{type:'jpeg',quality:.96},html2canvas:{scale:1.35,useCORS:true,logging:false},jsPDF:{unit:'in',format:'letter',orientation:'landscape'},pagebreak:{mode:['css','legacy'],avoid:['tr']}};
+    await renderer.html2pdf().set(renderer.JSON.parse(JSON.stringify(options))).from(host).save();
     setStatus('Qualtrics email PDF exported.');
   }catch(err){ console.error(err); toast('PDF export failed: '+(err?.message||err)); }
   finally{ host.remove(); }
@@ -7132,7 +7158,19 @@ async function openBlankRuleForm(){
   els.ruleTitle?.focus();
 }
 function flashBtn(btn){ if(!btn) return; btn.classList.remove('flash'); void btn.offsetWidth; btn.classList.add('flash'); setTimeout(()=>btn.classList.remove('flash'),900); }
-function switchTab(tab){ state.activeTab=tab; if(tab==='rules')renderRules(); document.querySelectorAll('.tabBtn').forEach(b=>b.classList.toggle('active',b.dataset.tab===tab)); document.querySelectorAll('.view').forEach(v=>v.classList.toggle('active',v.id===`view-${tab}`)); impactRenderAllViews(); if(tab==='history')state.renderHistoryBrowser?.(); if(tab==='report'){ renderEmailWorkflowStatus(); renderConcernHistoryStatus(); } if(tab==='individual'){ renderIndividualDataSelection(); renderIndividualScope(); renderIndividualRosterStatus(); renderIndividualSummary(); renderIndividualReview(); } }
+function switchTab(tab){
+  const returningToWeekly=tab==='weekly' && state.activeTab!=='weekly';
+  state.activeTab=tab;
+  document.body.classList.toggle('weeklyReviewActive',tab==='weekly');
+  if(tab==='rules')renderRules();
+  document.querySelectorAll('.tabBtn').forEach(b=>b.classList.toggle('active',b.dataset.tab===tab));
+  document.querySelectorAll('.view').forEach(v=>v.classList.toggle('active',v.id===`view-${tab}`));
+  impactRenderAllViews();
+  if(returningToWeekly) $('weeklyReviewRoot').dispatchEvent(new Event('weekly-review-open'));
+  if(tab==='history')state.renderHistoryBrowser?.();
+  if(tab==='report'){ renderEmailWorkflowStatus(); renderConcernHistoryStatus(); }
+  if(tab==='individual'){ renderIndividualDataSelection(); renderIndividualScope(); renderIndividualRosterStatus(); renderIndividualSummary(); renderIndividualReview(); }
+}
 function metricSourceValidation(config,label='Stat'){
   if(config?.metric==='cashAppointmentRate'){
     const mode=config.cashSourceMode==='auto'?'consumerRatio':(config.cashSourceMode||'consumerRatio');
@@ -7249,7 +7287,7 @@ function bind(){
 }
 async function init(){
   bind();bindRuleStudio(); loadExecutiveHistorySettings(); loadCoachLookbackWeeks(); loadCoachAliasOverrides(); loadHireDateSettings(); loadEmailIntro(); loadOtherRuleSelection(); loadReportSettings(); loadReportAudienceSettings(); loadUrgencyCoverageControls(); els.reportDate.value=ymd(new Date()); loadWeeklyStatsFilter();
-  switchTab('keyfiles');
+  switchTab('weekly');
   rebuildCoachAliasIndex();
   renderHireDateControls(); renderCoreChips(); renderDashboardFileList(); renderUploadReadiness(); renderOtherRulePicker(); renderStatCountSelectors(currentRule()); updateStatCountFieldVisibility(); renderReportAudienceControls(); populateOrgSummarySelect(); markRulePreviewStale('Select a saved rule, then use Refresh Preview when ready.');
   state.db=await openDB(); const savedRules=await getAll(STORES.rules);state.rules=savedRules.map(normalizeRule);state.historyDeferred=true; await Promise.all([loadConcernHistorySnapshot(),loadIndividualMessageSettings()]); renderConcernHistoryStatus();
@@ -7259,6 +7297,12 @@ async function init(){
   if(state.ruleStudioEnabled&&state.rules[0])await beginRuleStudio(state.rules[0]);else renderStudioControls();
   setStatus(`Ready. Loaded ${state.rules.length} saved rule set(s) and ${state.concernHistoryLoad?.totalAppearances||0} prior concern appearances.`);
   if(window.parent!==window) window.parent.postMessage({type:'qualtrics-generator-ready'},'*');
+  await window.QualtricsWeeklyReviewUI.mount($('weeklyReviewRoot'), {
+    openMessages: () => switchTab('report'),
+    openIndividual: () => switchTab('individual'),
+    openTools: () => switchTab('keyfiles')
+  });
+  document.body.classList.add('weeklyWorkspaceReady');
 }
 init().catch(err=>{ console.error(err); setStatus('Startup error: '+(err.message||err)); });
 </script>
