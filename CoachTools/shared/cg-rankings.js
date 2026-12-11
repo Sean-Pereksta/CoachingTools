@@ -10,19 +10,43 @@
   const severity=s=>s==='high'?'cr-red':s==='medium'?'cr-amber':'';
   let query='';
 
-  // Keep the existing score calculation and all diagnostic tables. Only
-  // materialize the detailed tables for coaches whose rows are expanded.
+  // The ranking window selects red weeks. The filtered coaching index can
+  // also supply follow-up in the first week outside that window.
+  function coverage(summaries){
+    let total=0,met=0,direct=0,streaks=0,streaksMet=0;
+    for(const rep of summaries){
+      const cells=rep.cells;
+      if(!cells.length)continue;
+      const start=reportWeekStart(cells.at(-1).wk).toISOString().slice(0,10);
+      const nextKey=CGData.weekKey(CGData.add(start,7));
+      const following=coachingByRepWeek.get(rep.repKey)?.get(nextKey)||[];
+      const next={coachCount:following.length,meaningfulCoachCount:following.filter(c=>!isWeakCoachingRow(c)).length};
+      for(let i=0;i<cells.length;i++){
+        const c=cells[i];
+        if(!c.hasData||!c.isBelow)continue;
+        const after=cells[i+1]||next;
+        total++;
+        if(c.coachCount||after.coachCount)met++;
+        if(c.meaningfulCoachCount||after.meaningfulCoachCount)direct++;
+      }
+      for(const run of rep.runs2plus){
+        streaks++;
+        if(run.coached||(run.end===cells.length-1 && next.coachCount))streaksMet++;
+      }
+    }
+    return {total,met,direct,streaks,streaksMet,rate:total?met/total:null};
+  }
+
   function render(el,rows,ctx,tables){
     const D=CGData,lane=mode,metric=getKpiDef().key,start=D.day(ctx.sd),end=D.day(ctx.ed);
-    const data=rows.map(r=>({...r,total:r.repSummaries.reduce((n,x)=>n+x.seg2plus,0),
-      met:r.repSummaries.reduce((n,x)=>n+x.seg2plusCoached,0)}))
+    const data=rows.map(r=>({...r,...r.followUp}))
       .sort((a,b)=>Number(!!b.total)-Number(!!a.total)||b.originalScore-a.originalScore||a.teamName.localeCompare(b.teamName));
     const n=data.filter(r=>r.total).length;
     el.innerHTML=`<div class="cr">
-      <header class="cr-head"><div><span class="cr-kicker">${icon} Historical streak coverage</span>
-      <h2>Coach rankings</h2><p>${h(D.label(lane,metric))} · ${dates(start,end)} · ${n} of ${rows.length} teams with qualifying streaks</p>
+      <header class="cr-head"><div><span class="cr-kicker">${icon} Red-week coaching coverage</span>
+      <h2>Coach rankings</h2><p>${h(D.label(lane,metric))} · ${dates(start,end)} · ${n} of ${rows.length} teams with red weeks</p>
       </div><label>Find a coach<input type="search" value="${h(query)}" placeholder="Coach name"></label></header>
-      <p>Scores show how often a coach followed up on runs of two or more below-goal weeks. Coaching during the run or the next week counts within this reporting window.</p>
+      <p>The score is the percentage of measured below-goal rep-weeks with matching coaching that week or the following week. Each red week counts once, including isolated weeks. Loaded follow-up in the week after the reporting period counts. Streak coverage tracks runs of two or more red weeks separately.</p>
       <div class="cr-list"></div><p role="status" hidden>No coaches match this search.</p>
     </div>`;
     const list=el.querySelector('.cr-list');
@@ -37,8 +61,8 @@
       row.innerHTML=`<div class="cr-band">
         <div class="cr-name"><span class="cr-place">${r.total?'#'+rank:'—'}</span>
           <div><strong>${h(r.teamName)}</strong><small>${r.repSummaries.length} ${r.repSummaries.length===1?'rep':'reps'} with enough data</small></div></div>
-        <div class="cr-coverage"><div>${r.total?chip('Grade '+r.grade,tone)+' <b>'+score(r.originalScore)+'</b>':chip('No qualifying streaks')}
-          <small>${r.met} of ${r.total} ${r.total===1?'streak':'streaks'} coached</small></div>
+        <div class="cr-coverage"><div>${r.total?chip('Grade '+r.grade,tone)+' <b>'+score(r.originalScore)+'</b>':chip('No red weeks')}
+          <small>${r.met} of ${r.total} red weeks coached</small><small>${r.streaksMet} of ${r.streaks} streaks coached · ${pct(r.streaks?r.streaksMet/r.streaks:null)}</small></div>
           <div class="cr-track"><i style="width:${r.originalScore}%"></i></div></div>
         <button class="cr-break" aria-expanded="${open}">Score details ${open?'−':'+'}</button>
         <button class="cr-primary">Team summary →</button>
@@ -51,7 +75,7 @@
         if(!expanded||detail.hasChildNodes()) return;
         detail.innerHTML=`<div class="cr-stats">
           ${stat('Adjusted grade',r.total?r.adjustedGrade+' · '+score(r.adjustedScore):'—','Excludes scorecards and team meetings')}
-          ${stat('Relative score drop',r.total?score(r.dropPct):'—',r.total?r.dropLabel:'No qualifying streaks')}
+          ${stat('Relative score drop',r.total?score(r.dropPct):'—',r.total?r.dropLabel:'No red weeks')}
           ${stat('False comfort',r.falseComfort.label,'Indirect '+pct(r.indirectPct)+' · Direct '+pct(r.directPct))}
           ${stat('Corrective log',r.correctiveLog.label,r.neededAndAlreadyCorrectiveCount+' of '+r.needsCorrectiveCount+' covered · '+pct(r.correctiveCoveragePct))}
           ${stat('Coaching conversion',r.conversion.label,'Average trend · Direct '+fmtPp(r.conversion.directTrend)+' ('+r.conversion.directN+') · Indirect '+fmtPp(r.conversion.indirectTrend)+' ('+r.conversion.indirectN+')')}
@@ -152,7 +176,7 @@
     node.tabIndex=-1;
     el.append(node);
     const D=CGData,{lane,team,asOf}=scope;
-    const key=JSON.stringify([lane,team,scope.metric,scope.week,asOf]);
+    const key=JSON.stringify([lane,team,scope.metric,scope.week,asOf,scope.healthStart,scope.healthEnd]);
     if(p.summaryScope&&p.summaryScope!==key){
       delete p.summaryRange;
       delete p.summaryFilter;
@@ -163,15 +187,15 @@
       const range=p.summaryRange;
       const metric=range?.metric||scope.metric;
       const week=scope.week||D.sun(D.add(asOf,-6));
-      const span=p.summaryWeeks||8;
-      const start=range?.start||D.add(week,-7*(span-1)),end=range?.end||D.add(week,6);
+      const span=p.summaryWeeks;
+      const start=range?.start||(span?D.add(week,-7*(span-1)):scope.healthStart),end=range?.end||(span?D.add(week,6):scope.healthEnd);
       const ctx={lane,team,metric,start,end,asOf},goal=D.goal(lane,metric);
-      const focus=Object.values(PRESET_DEFS).find(x=>x.kpi===metric);
+      const focus=D.focusPreset(metric);
       const preset=p.summaryFilter==='timeline'?null:focus;
       node.innerHTML=`<header class="cr-head"><div><span class="cr-kicker">Coaching priorities · ${h(team||'All teams')}</span>
         <h2>Team summary</h2><p>${h(D.label(lane,metric))} · ${dates(start,end)} · Goal ${pct(goal)}</p></div>
         <div class="cr-choices">${focus?'<label>Count matching records<select data-summary-filter><option value="focus">Quick Focus</option><option value="timeline">Timelines filters</option></select></label>':''}
-        <label>Summary period<select data-summary-period>${range?'<option value="rankings">Coach Rankings dates</option>':''}
+        <label>Summary period<select data-summary-period><option value="" ${!range&&!span?'selected':''}>Team Health period</option>${range?'<option value="rankings" selected>Coach Rankings dates</option>':''}
         ${[4,8,13,26].map(n=>'<option value="'+n+'" '+(!range&&span===n?'selected':'')+'>Last '+n+' weeks</option>').join('')}</select></label></div></header>`;
       const filter=node.querySelector('[data-summary-filter]');
       if(filter){
@@ -270,5 +294,5 @@
       requestAnimationFrame(()=>{if(node.isConnected){node.focus({preventScroll:true});node.scrollIntoView({block:'start'});}});
     }
   }
-  window.CGRankings={mount,render};
+  window.CGRankings={mount,render,coverage};
 })();

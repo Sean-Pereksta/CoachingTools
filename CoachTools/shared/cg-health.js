@@ -58,14 +58,16 @@
     (x>0?'up':'down')+(Math.abs(x)>=.1-1e-10?3:Math.abs(x)>=.05-1e-10?2:1);
 
   function render(c){
-    const {D,L,T,M,A,week,end,goal,metric,p,add,endOf,period,esc,pct,num,pp,tone,ratio,
+    const {D,L,T,M,A,goal,metric,p,healthStart:start,healthEnd:finish,healthWeek,add,endOf,period,esc,pct,num,pp,tone,ratio,
       table,button,select,details,eventLink,rerender,chart}=c;
-    const span=[4,8,12,26].includes(+p.healthWeeks)?+p.healthWeeks:12;
-    const start=add(week,-7*(span-1)),prior=add(week,-7);
-    const weeks=D.weeks(start,end),metrics=D.metrics(L);
-    const points=weeks.map(w=>({week:w,...period(w,endOf(w))}));
-    const compare=period(prior,endOf(prior)),current=points.at(-1);
-    const records=new Map(metrics.map(m=>[m,D.events(L,T,m,add(start,-7),end)]));
+    const priorStart=add(start,healthWeek?-7:-60),priorEnd=add(start,-1);
+    const metrics=D.metrics(L);
+    const points=D.weeks(start,finish).map(week=>{
+      const from=week<start?start:week,to=endOf(week)>finish?finish:endOf(week);
+      return {week,from,to,...period(from,to)};
+    });
+    const current=period(start,finish),compare=period(priorStart,priorEnd);
+    const records=new Map(metrics.map(m=>[m,D.events(L,T,m,add(D.sun(start),-7),finish)]));
     const events=records.get(M)||[],selected=events.filter(e=>e.date>=start);
     const history=new Map(), cache=new Map();
     const drivers=w=>{
@@ -106,7 +108,8 @@
     ],1,-1);
 
     function headline(){
-      const comparable=drivers(week).filter(x=>finite(x.change)),up=comparable.filter(x=>x.change>0).length;
+      const changes=D.reps(L,T,start,finish).map(rep=>delta(period(start,finish,rep).rate,period(priorStart,priorEnd,rep).rate)).filter(finite);
+      const up=changes.filter(x=>changeValue(x)>0).length;
       const latest=new Map();
       for(const e of selected)if(!latest.has(e.rep)||latest.get(e.rep).date<e.date)latest.set(e.rep,e);
       const cases=Array.from(latest.values(),e=>{
@@ -116,12 +119,11 @@
       const measured=cases.filter(x=>!x.v.pending&&!x.partial&&comparableSession(x.v));
       const pending=cases.filter(x=>x.v.pending).length,improved=measured.filter(x=>changeValue(x.v.change)>0).length;
       const meter=(a,b)=>'<div class="ch-meter"><i style="width:'+(b?100*a/b:0)+'%"></i></div>';
-      return '<section class="d-card ch-lead"><div class="d-row d-split"><div><h2>'+esc(metric)+'</h2><small>'+periodLabel(week,end)+' · '+esc(T||'All teams')+'</small></div>'+
-        select('healthWeeks','Trend and coaching window',[4,8,12,26].map(n=>[String(n),n+' weeks']),String(span))+'</div>'+
+      return '<section class="d-card ch-lead"><div class="d-row d-split"><div><h2>'+esc(metric)+'</h2><small>'+periodLabel(start,finish)+' · '+esc(T||'All teams')+'</small></div></div>'+
         '<div class="ch-stats">'+
-        stamp('Weighted team rate',pct(current.rate),vol(M,current)+' · Goal '+pct(goal))+
-        stamp('Weekly change',pill(delta(current.rate,compare.rate)),monthDay(prior)+' week · '+pct(compare.rate)+' · '+vol(M,compare))+
-        stamp('Reps improving',ratio(up,comparable.length),meter(up,comparable.length)+up+' of '+comparable.length+' measured both weeks')+
+        stamp('Weighted team rate',pct(current.rate),vol(M,current)+' · '+current.weeks+' measured weeks · Goal '+pct(goal))+
+        stamp(healthWeek?'Change vs prior week':'Change vs prior 60 days',pill(delta(current.rate,compare.rate)),periodLabel(priorStart,priorEnd)+' · '+pct(compare.rate)+' · '+vol(M,compare)+' · '+compare.weeks+' measured weeks')+
+        stamp('Reps improving',ratio(up,changes.length),meter(up,changes.length)+up+' of '+changes.length+' measured in both periods')+
         stamp('Improving after coaching',ratio(improved,measured.length),meter(improved,measured.length)+improved+' of '+measured.length+' measured · '+pending+' pending · '+(cases.length-pending-measured.length)+' incomplete')+
         '</div><div class="d-row d-split"><small>Each rep counts once after their latest matching session. Both sides need three measured weeks by '+A+'.</small>'+
         (cases.length?button((p.showLatest?'Hide':'Review')+' latest sessions',()=>{p.showLatest=!p.showLatest;rerender()},'','data-focus="latest-cases" aria-expanded="'+!!p.showLatest+'"'):'')+'</div>'+
@@ -178,9 +180,9 @@
     }
 
     function weekly(){
-      const rows=points.slice().reverse().filter((x,i)=>x.d||byWeek.has(x.week)||i===0||period(add(x.week,-7),add(x.week,-1)).d);
+      const rows=points.filter(pt=>pt.from===pt.week&&pt.to===endOf(pt.week)).reverse().filter((x,i)=>x.d||byWeek.has(x.week)||i===0||period(add(x.week,-7),add(x.week,-1)).d);
       const max=rows.reduce((n,x)=>Math.max(n,Math.abs(delta(x.rate,period(add(x.week,-7),add(x.week,-1)).rate)||0)),.0001);
-      return '<section class="d-card ch-weekly" id="chWeekly" tabindex="-1"><div class="d-row d-split"><div><h2>Weekly changes</h2><small>Open a week for positive and negative drivers. Compare each Sunday–Saturday result with the immediately preceding week.</small></div>'+
+      return '<section class="d-card ch-weekly" id="chWeekly" tabindex="-1"><div class="d-row d-split"><div><h2>Weekly changes</h2><small>Open a week for positive and negative drivers. Only complete Sunday–Saturday weeks inside the selected period appear here. Each is compared with its preceding week.</small></div>'+
         select('weeklyType','Sessions shown',[['','All matching types'],...weeklyTypes.map(t=>[t,t])],weeklyType)+'</div>'+
         '<small>Scorecard and Team meeting use the description or imported type. All other sessions count as 1:1 Coaching. The filter changes session counts and records only.</small>'+
         '<div class="ch-week-grid" role="table" aria-label="Weekly changes"><div role="row" class="ch-week-head">'+
@@ -264,7 +266,7 @@
         }).join('')+'</div>';
       const matrix=[null,...visible].map(line).join('');
       return '<section id="chCoaching" class="d-card" tabindex="-1"><div><h2>Average change after coaching</h2>'+
-        '<small>'+periodLabel(start,end)+' · '+esc(L==='retail'?'Retail':'Referral')+' · Select a colored box to see the sessions. Other factors can also affect these results.</small></div>'+
+        '<small>'+periodLabel(start,finish)+' · '+esc(L==='retail'?'Retail':'Referral')+' · Select a colored box to see the sessions. Other factors can also affect these results.</small></div>'+
         '<p>Scorecard and Team meeting match the description or imported type. All other sessions count as 1:1 Coaching, even when the imported type is blank.</p>'+
         '<small>Open a box to check the original wording. A session matching both categories appears in both rows. The combined row counts each session once and measures each rep-week once.</small>'+
         '<div class="d-row ch-switch">'+button('Roleplay or practice mentioned',()=>{
@@ -278,7 +280,7 @@
           '<div class="d-scroll" tabindex="0" role="region" aria-label="Coaching outcomes by type"><div class="ch-matrix" role="table" aria-label="Average observed change by coaching type" style="--ch-cols:'+metrics.length+'"><div role="row" class="ch-heat-row"><span role="columnheader">Coaching type</span>'+
           metrics.map(m=>'<strong role="columnheader">'+esc(D.label(L,m))+'</strong>').join('')+'</div>'+matrix+'</div></div>'+detail+
           '<small>Each column uses that KPI’s Quick Focus matches. Each coached rep-week counts once per row. Compare the three weeks before and after, skipping the coaching week and missing volume. Wait for the full follow-up window through '+A+'. Weight each measurable pair by its smaller volume. Unlike the headline, this includes repeat weeks and partial samples. Overlapping sessions can affect results.</small>':
-          (p.mentionsOnly?'<p>No matching wording in available descriptions. Practice status is unknown.</p>':'<p>No matching sessions in the selected window. Check the coaching source or choose more weeks.</p>'))+'</section>';
+          (p.mentionsOnly?'<p>No matching wording in available descriptions. Practice status is unknown.</p>':'<p>No matching sessions in the selected window. Check the coaching source or choose another period.</p>'))+'</section>';
     }
     const jump=id=>{
       const node=document.getElementById(id);
@@ -289,7 +291,7 @@
     const links='<nav aria-label="Team health sections" class="d-row ch-jump">'+
       [['chWeekly','Weekly changes'],['chCoaching','Change by coaching type'],['chTrend','Trend and sessions'],['crSummary','Team summary']]
         .map(([id,label])=>button(label+' ↓',()=>jump(id))).join('')+'</nav>';
-    return '<div class="ch-health">'+links+headline()+weekly()+outcomes()+'<div id="chTrend" tabindex="-1">'+chart(points,selected)+'</div></div>';
+    return '<div class="ch-health">'+headline()+links+'<div id="chTrend" tabindex="-1">'+chart(points,selected)+'</div>'+weekly()+outcomes()+'</div>';
   }
   const api={render,paired,mention,types,selectedEvents};
   if(typeof module==='object'&&module.exports)module.exports=api;

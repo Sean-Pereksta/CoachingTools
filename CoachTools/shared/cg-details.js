@@ -224,11 +224,14 @@
 
   function filters(p,events,detail) {
     const types=[...new Set(events.flatMap(e=>e.types||[]))].sort();
+    const preset=CGData.focusPreset(p.metric);
+    const topic=preset?.coachingTerms[0];
+    const topicName=topic==='appt rate'?'Appt Rate':topic==='wiper'?'Wipers':preset?.label;
     const people=[...new Set(events.map(e=>e.rep).concat(p.person||[]))].sort();
     return `<div class="cd-filters">
       ${detail?'':`<label>Representative<select data-field="person">${options([['','All representatives'],...people.map(v=>[v,v])],p.person||'')}</select></label>`}
       <label>Search names, topics or notes<input type="search" data-field="query" value="${h(p.query)}" placeholder="Name or keyword"></label>
-      <label>Coaching type<select data-field="type">${options([['','All types'],...types.map(v=>[v,v])],p.type||'')}</select></label>
+      <label>Coaching type<select data-field="type">${options([...(preset?[['@focus',topicName+' (Quick Focus)']]:[]),['','All types'],...types.map(v=>[v,v])],p.type||'')}</select></label>
       <label>Topic matching<select data-field="filter">${options([['focus','Quick Focus matches'],['all','All coaching'],['timeline','Active Timelines filters']],p.filter)}</select></label>
       <label>Session dates<select data-field="window">${options([['scope','Selected period'],['all','All dates through as-of']],p.window||'scope')}</select></label>
     </div>`;
@@ -249,7 +252,8 @@
       all.sort((x,y)=>y.date.localeCompare(x.date));
     }
     if (!detail && p.person===undefined) p.person=p.rep||'';
-    if (p.type && !all.some(e=>e.types.includes(p.type))) p.type='';
+    if (p.type==='@focus' && !CGData.focusPreset(p.metric)) p.type='';
+    if (p.type && p.type!=='@focus' && !all.some(e=>e.types.includes(p.type))) p.type='';
     host.innerHTML=`<div class="cd-kicker">Coaching effectiveness</div><h3>Select a documented session</h3>
       <small>${p.window==='all'?'Through '+date(b):range(a,b)} · ${h(p.team||'All teams')} · ${h(p.lane)}</small>
       ${filters(p,all,detail)}
@@ -261,7 +265,7 @@
     function draw(reveal=false) {
       const q=(p.query||'').trim().toLowerCase();
       events=all.filter(e=>(detail||!p.person||p.person===e.rep)
-        && (!p.type||e.types.includes(p.type))
+        && (!p.type||(p.type==='@focus'?matching.has(e.id):e.types.includes(p.type)))
         && (p.filter==='all'||(p.filter==='timeline'?coachingPassesFilters(e.raw):matching.has(e.id)))
         && (!q||[e.rep,e.date,type(e),e.desc].join(' ').toLowerCase().includes(q)));
       const next=p.week && CGData.add(p.week,7);
@@ -291,6 +295,14 @@
       const key=e.target.dataset.field;
       if (!key) return;
       p[key]=e.target.value;
+      if(key==='filter' && p.type==='@focus' && p.filter!=='focus'){
+        p.type='';
+        host.querySelector('[data-field="type"]').value='';
+      }
+      if(key==='type' && p.type==='@focus'){
+        p.filter='focus';
+        host.querySelector('[data-field="filter"]').value='focus';
+      }
       p.page=0;
       if (key==='window') {
         sessions(host,p,detail);
@@ -429,7 +441,6 @@
   function rosterSession(host,p){
     p.window ||= 'all';
     p.filter ||= 'focus';
-    if(p.eventId && !CGData.events(p.lane,p.team,p.metric,'1900-01-01',p.asOf,p.rep).some(e=>e.id===p.eventId)) p.filter='all';
     sessions(host,p,true);
   }
   window.CGDetails={render,timeline,fromTimeline,rosterSession};

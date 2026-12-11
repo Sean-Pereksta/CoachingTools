@@ -183,9 +183,15 @@
     g.rows.push({date,values});
     for(const m of Object.keys(values)) s.fields.add(m);
   }
+  // Insurance and commercial use the appointment coaching topic while keeping
+  // their own KPI numerator, denominator and goal.
+  function focusPreset(m){
+    if(m==='insuranceRate'||m==='commercialRate') return PRESET_DEFS.cash;
+    return Object.values(PRESET_DEFS).find(p=>p.kpi===m);
+  }
   function relevant(e,m) {
     if(!m) return true;
-    const preset=Object.values(PRESET_DEFS).find(p=>p.kpi===m);
+    const preset=focusPreset(m);
     return !preset || coachingMatchesFocus(e,preset);
   }
   function build(){
@@ -321,7 +327,7 @@
   function opportunities(l,t,m,asOf){
     if(!t) return teams(l).flatMap(team=>opportunities(l,team,m,asOf));
     const target=goal(l,m), rows=[], limit=add(asOf,-59), covered=coverage();
-    if(!Number.isFinite(target) || !metrics(l).includes(m)) return rows;
+    if(!Number.isFinite(target) || !(metrics(l).includes(m)||(l==='retail'&&focusPreset(m)))) return rows;
     // Date of eligibility is the Saturday closing the measured week.
     for(const week of weeks(limit,asOf)){
       const end=add(week,6), due=add(week,13);
@@ -404,7 +410,7 @@
     }
     return out;
   }
-  root.CGData=Object.freeze({day,add,sun,weeks,weekKey,metrics,label,goal,lanes,teams,
+  root.CGData=Object.freeze({day,add,sun,weeks,weekKey,metrics,focusPreset,label,goal,lanes,teams,
     earliest,latest,reps,period,events,evidence,session,turns,drivers,opportunities,
     response,coverage,confirmCoverage,invalidate,sources,counts,statRows});
 })(window);

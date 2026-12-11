@@ -161,3 +161,40 @@ test('session direction requires two measured periods, accepts zero and preserve
     else near(result.change,change);
   }
 });
+
+test('Appointment coaching uses the same topic across three distinct retail rates',()=>{
+  const date='2026-10-04';
+  const row={...stat('Alex',date,3,10),'Insurance Appointments':4,'Insurance Opportunities':5,
+    'Commercial Appointments':1,'Commercial Opportunities':4};
+  const {D}=setup({weeklyRetail:[row],documentedCoaching:[
+    coaching('Alex',date),coaching('Alex',date,'Call Quality'),
+    {...coaching('Alex',date,'1:1'),Description:'Discussed appointment rate'}]});
+  for(const [metric,rate] of [[cash,.3],['insuranceRate',.8],['commercialRate',.25]]){
+    near(D.period(R,'Blue',metric,date,date).rate,rate);
+    assert.equal(D.events(R,'Blue',metric,date,date).length,2);
+    assert.ok(D.events(R,'Blue',metric,date,date).every(e=>!e.types.includes('Call Quality')));
+  }
+});
+
+test('Ranking credits each red week once and follows the final week across a year boundary',()=>{
+  const {D,ctx}=setup({});
+  ctx.reportWeekStart=ctx.CoachToolsGapsWeeks.weekStartFromKey;
+  ctx.coachingByRepWeek=new Map([['alex',new Map([['2026-W01',[{weak:false}]]])]]);
+  ctx.isWeakCoachingRow=r=>r.weak;
+  vm.runInContext(read('shared/cg-rankings.js'),ctx);
+  const cells=['2025-11-23','2025-11-30','2025-12-07','2025-12-14','2025-12-21'].map((date,i)=>({
+    wk:D.weekKey(date),hasData:true,isBelow:i!==0&&i!==2,coachCount:i===0?1:0,meaningfulCoachCount:i===0?1:0
+  }));
+  const value=ctx.CGRankings.coverage([{repKey:'alex',cells,runs2plus:[{end:4,coached:false}]}]);
+  assert.equal(value.met,1);
+  assert.equal(value.total,3);
+  assert.equal(value.rate,1/3);
+  assert.equal(value.direct,1);
+  assert.equal(value.streaksMet,1);
+  assert.equal(value.streaks,1);
+  cells[3].coachCount=2;
+  const within=ctx.CGRankings.coverage([{repKey:'alex',cells,runs2plus:[{end:4,coached:true}]}]);
+  assert.equal(within.met,2);
+  assert.equal(within.direct,1);
+  assert.equal(ctx.CGRankings.coverage([]).rate,null);
+});

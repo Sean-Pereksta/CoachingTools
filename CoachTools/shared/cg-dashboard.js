@@ -59,35 +59,36 @@
     const add=D.add, endOf=w=>add(w,6), first=add(A,-59);
     const last=D.sun(add(A,-6)); // Latest Saturday on or before the as-of date.
     const candidate=p.week||s.week;
-    const week=(candidate && candidate<=last)?D.sun(candidate):last;
+    const healthWeek=tab==='health' && p.healthWeek && p.healthWeek<=last ? D.sun(p.healthWeek) : '';
+    const week=tab==='health' ? healthWeek||last : candidate && candidate<=last ? D.sun(candidate) : last;
     delete p.week;
     CG.scope.week=week;
     const end=endOf(week), goal=D.goal(L,M), metric=D.label(L,M);
+    const healthStart=healthWeek||first, healthEnd=healthWeek?end:A;
     const period=(start,end,rep)=>D.period(L,T,M,start,end,rep);
     const rerender=()=>render(el,tab,p);
     const cmd=fn=>`data-command="${commands.push(fn)-1}"`;
     const button=(label,fn,css='',attrs='')=>`<button type="button" class="${css}" ${cmd(fn)} ${attrs}>${label}</button>`;
     const go=(dest,override={},params={})=>CG.go(dest,{...params,dScope:{...scope,...override}});
-    const details=(rep,w,start=w,end=endOf(w),extra={})=>CG.details({...scope,rep,week:w,start,end,...extra});
+    const details=(rep,w,start=w,end=endOf(w),extra={})=>CG.details({...scope,rep,week:w,start,end,...(tab==='roster'?{type:'@focus',filter:'focus'}:{}),...extra});
     const repLink=(rep,w,start,finish,extra)=>button(esc(rep),()=>details(rep,w,start,finish,extra),'d-link');
     const eventLink=(e,override={})=>button(esc(e.date+' · '+(e.types?.join(', ')||'Coaching')),
-      ()=>CG.effect({...scope,...override,rep:e.rep,start:e.week,end:endOf(e.week),week:e.week,eventId:e.id,window:'all',filter:'focus'}),'d-link');
+      ()=>CG.effect({...scope,...override,rep:e.rep,start:e.week,end:endOf(e.week),week:e.week,eventId:e.id,window:'all',filter:'focus',...(tab==='roster'?{type:'@focus'}:{})}),'d-link');
     const eventText=e=>eventLink(e)+'<small>'+esc(String(e.desc||'').slice(0,120))+'</small>';
     const paintings={consumerRate:'cash',wiperRate:'wipers',callQuality:'quality',insuranceRate:'insurance',commercialRate:'commercial'};
     function paintedMetrics(){
       if(tab==='overview')return '';
       return '<div class="d-picks" role="group" aria-label="Choose a KPI">'+available(L).map(m=>{
-        const v=D.period(L,T,m,week,end);
+        const v=D.period(L,T,m,tab==='health'?healthStart:week,tab==='health'?healthEnd:end);
         const title=m==='consumerRate'?'Cash':m==='wiperRate'?'Wipers':m==='insuranceRate'?'Insurance':m==='commercialRate'?'Commercial':'Call Quality';
         return button('<span>'+esc(title)+'</span><strong>'+pct(v.rate)+'</strong><small>'+
           (M===m?'✓ Selected · ':'')+'Goal '+pct(D.goal(L,m))+'</small>',()=>{
             CG.scope.metric=m;
-            if(extra.includes(m))delete p.session;
-            if(p.session){p.session.metric=m;p.session.eventId='';p.session.filter='focus';}
+            if(p.session){p.session.metric=m;p.session.eventId='';p.session.filter='focus';p.session.type='@focus';}
             delete p.zoom;delete p.onlyWeek;delete p.status;
             p.tables={};rerender();
           },'d-pick','data-art="'+paintings[m]+'" data-focus="pick-'+m+'" aria-pressed="'+(M===m)+'"');
-      }).join('')+'</div><small class="d-caption">'+laneLabel(L)+' · Results for '+week+' through '+end+'. Select a painting to change the KPI.</small>';
+      }).join('')+'</div><small class="d-caption">'+laneLabel(L)+' · Results for '+(tab==='health'?healthStart:week)+' through '+(tab==='health'?healthEnd:end)+'. Select a painting to change the KPI.</small>';
     }
     const filterBar=()=>{
       const pair=active.flatMap(l=>available(l).map(m=>[l+'/'+m,laneLabel(l)+' · '+D.label(l,m)]));
@@ -97,7 +98,7 @@
       return card('<div class="d-tools">'+
         select('team','Coach or team',[['','All teams'],...teams.map(t=>[t,t])],T)+
         (tab==='overview'?'':'<div class="'+(active.length>1||available(L).length>D.metrics(L).length?'':'d-pair-hidden')+'">'+select('pair','Lane and KPI',pair,L+'/'+M)+'</div>')+input('asOf','Reporting as of',A,'date','max="'+today+'"')+
-        (tab!=='opportunities' ? select('week','Completed week',weeks.map(w=>[w,w+' → '+endOf(w)]),week) : '')+
+        (tab==='health' ? select('healthWeek','Team Health period',[['','Last 60 days'],...weeks.map(w=>[w,'Week of '+w+' → '+endOf(w)])],healthWeek) : tab!=='opportunities' ? select('week','Completed week',weeks.map(w=>[w,w+' → '+endOf(w)]),week) : '')+
         '</div>')+paintedMetrics();
     };
 
@@ -187,14 +188,14 @@
           const reps=getTeamRepSummary(T,weeks,getGoalFracForKpi(els.kpiSel.value),
             els.oppSel.value||'',parseFloat(els.oppMin.value)||0,sd,ed)
             .filter(x=>x.withDataN>0 && x.withDataN/weeks.length>=min);
-          const historical=computeCoachCard(reps);
-          score=historical.seg2plus ? 'Grade '+gradeFromScore(historical.score)+' · '+pct(historical.coverage)+' →':'No qualifying streaks →';
+          const historical=CGRankings.coverage(reps);
+          score=historical.total ? 'Grade '+gradeFromScore(historical.rate*100)+' · '+pct(historical.rate)+' →':'No red weeks →';
           note=(getKpiDef()?.label||'KPI')+' · '+D.day(sd)+' through '+D.day(ed)+' · Coach Rankings filters';
         } finally { teamIndex=savedIndex; }
       }
       return '<header class="d-banner"><div>'+tag(active.map(laneLabel).join(' + ')+' · As of '+A)+
         '<h2>'+esc(T||'All teams')+'</h2></div><div>'+
-        button(tag('Historical streak score')+'<strong>'+esc(score)+'</strong><small>'+esc(note)+'</small>',()=>CG.go('rankings'),'d-score')+'</div></header>';
+        button(tag('Red weeks coached')+'<strong>'+esc(score)+'</strong><small>'+esc(note)+'</small>',()=>CG.go('rankings'),'d-score')+'</div></header>';
     }
     function impactRoster(l,m,w){
       go('roster',{lane:l,metric:m},{span:'custom',start:w,finish:endOf(w),
@@ -279,7 +280,7 @@
           button('Team trend and drivers →',()=>go('health',{},{week}))+
           button('Representative calendars →',()=>go('roster'))+
           button('Historical coach scores →',()=>CG.go('rankings'))+'</div>'+
-          '<small>Historical scores use the original streak and coverage rules. Check the filters on Coach Rankings.</small>');
+          '<small>Coach Rankings scores each red week and also shows streak coverage.</small>');
     }
 
     function roster(){
@@ -303,33 +304,31 @@
       const rows=D.reps(L,T,start,finish).filter(rep=>!p.find||rep.toLowerCase().includes(p.find.toLowerCase())).map(rep=>{
         const current=period(start,finish,rep), prior=period(priorStart,priorEnd,rep);
         const change=finite(prior.rate)&&finite(current.rate)?current.rate-prior.rate:null;
-        return {rep,current,prior,change,event:byRep.get(rep)?.[0],red:latestRed.get(rep)};
+        return {rep,current,prior,change,event:byRep.get(rep)?.reduce((latest,e)=>!latest||latest.date<e.date?e:latest,null),red:latestRed.get(rep)};
       });
       // The table calls cell renderers only for its visible page. Avoid computing
       // seven-week comparisons for everyone else on search, sort or pagination.
       function effectiveness(x){
-        const supported=D.metrics(L).includes(M);
-        const events=supported ? byRep.get(x.rep)||[] : [];
+        const events=byRep.get(x.rep)||[];
         const summary=CGHealth.paired(events,e=>D.session(L,T,M,e,A));
         const {n,pending,missing,before,after}=summary;
         const change=finite(summary.change)&&Math.abs(summary.change)<.00005?0:summary.change;
         const state=!finite(change)||change===0?'neutral':change>0?'positive':'negative';
         const result=finite(change)?sign(change)+(change*100).toFixed(2)+' pp':
-          !supported?'No preset':pending?'Pending':missing?'Insufficient data':'No matching sessions';
+          pending?'Pending':missing?'Insufficient data':'No matching sessions';
         const measured=num(n)+' measured rep-week'+(n===1?'':'s');
         const hint=laneLabel(L)+' · '+metric+' · '+start+' through '+finish+'. '+result+' · '+measured+'. '+
-          (supported?'Quick Focus sessions are grouped once per representative and coaching week. '+
+          ('Quick Focus sessions are grouped once per representative and coaching week. '+
             'Compare three complete weeks before and after, excluding the coaching week, as of '+A+'. '+
             'Both sides use the smaller measured volume as the weight. '+
             (n?'Weighted before '+pct(before)+' and after '+pct(after)+'. ':'')+
-            pending+' pending, '+missing+' without paired evidence. Observed changes can have other causes. ':
-            'This metric has no Quick Focus preset. ')+
+            pending+' pending, '+missing+' without paired evidence. Observed changes can have other causes. ')+
           'Open the chart to explore individual sessions across all dates.';
         const id='d-effect-hint-'+commands.length;
         return button('<span>'+CG.icon('effectiveness')+' Coaching effectiveness</span><strong>'+result+
           '</strong><small>'+measured+'</small>',()=>{
             CG.go('roster',{...structuredClone(p),reveal:true,session:{...scope,rep:x.rep,start,end:finish,
-              eventId:x.event?.id,window:'all',filter:'focus'}});
+              eventId:x.event?.id,window:'all',filter:'focus',type:'@focus'}});
           },'d-show-effect d-effect-'+state,'aria-label="Coaching effectiveness for '+esc(x.rep)+
             '" aria-expanded="'+(p.session?.rep===x.rep)+'" data-focus="effect-'+esc(x.rep)+
             '" title="'+esc(hint)+'" aria-describedby="'+id+'"')+
@@ -355,54 +354,56 @@
           ['Volume',x=>x.current.d,x=>count(x.current)],
           ['Change',x=>x.change,x=>pp(x.change)+'<small>Prior '+pct(x.prior.rate)+'</small>'],
           ['Impact on team rate',x=>x.current.impact,x=>button(pp(x.current.impact),()=>details(x.rep,latest,start,finish),'d-link','aria-label="'+esc('Explain '+x.rep+' impact on team rate')+'"')],
-          [extra.includes(M)?'Latest coaching (all topics)':'Latest relevant coaching',x=>x.event?.date,x=>x.event?eventLink(x.event):'-'],
-          ['Follow-up',x=>x.red?.status,x=>extra.includes(M)?'No preset':x.red?button(status(x.red)+'<small>'+esc(x.red.week)+'</small>',()=>details(x.rep,x.red.week),'d-link'):'-'],
+          ['Latest relevant coaching',x=>x.event?.date,x=>x.event?eventLink(x.event):'-'],
+          ['Follow-up',x=>x.red?.status,x=>x.red?button(status(x.red)+'<small>'+esc(x.red.week)+'</small>',()=>details(x.rep,x.red.week),'d-link'):'-'],
           ['Weekly calendar',x=>period(latest>start?latest:start,finish,x.rep).rate,calendar]
         ]));
     }
 
     function chart(points,events){
-      const turns=D.turns(M,points);
-      const center=points.findIndex(x=>x.week===p.zoom);
-      const zoomed=center>=0;
-      const visible=zoomed?points.slice(Math.max(0,center-1),center+2):points;
-      const values=[goal,...visible.map(x=>x.rate)].filter(finite);
-      const lo=values.length?Math.min(...values)-.04:0;
-      const hi=values.length?Math.max(...values)+.04:1;
-      const y=v=>146-128*(v-lo)/(hi-lo);
-      const width=100*visible.length;
-      let marks=finite(goal)?`<path d="M0 ${y(goal)}H${width}" stroke="#986420" stroke-width="2" stroke-dasharray="6 4"/>`:'';
-      let previous=null;
-      const controls=visible.map((pt,i)=>{
-        const x=50+100*i, measured=finite(pt.rate);
-        const turn=turns.find(t=>t.week===pt.week);
-        const n=events.filter(e=>e.week===pt.week).length;
-        if(measured){
-          if(previous) marks+=`<path d="M${previous.x} ${previous.y}L${x} ${y(pt.rate)}" stroke="currentColor" stroke-width="3"/>`;
-          marks+=`<circle cx="${x}" cy="${y(pt.rate)}" r="${turn?9:5}" fill="${turn?'#f9ca76':'white'}" stroke="currentColor" stroke-width="3"/>`;
-          previous={x,y:y(pt.rate)};
+      const turns=D.turns(M,points.filter(pt=>pt.from===pt.week&&pt.to===endOf(pt.week)));
+      const measured=points.filter(pt=>finite(pt.rate));
+      const max=Math.max(1,Math.ceil(Math.max(goal||0,...measured.map(pt=>pt.rate))*4)/4);
+      const height=144, width=points.length*100, y=r=>8+height*(1-r/max);
+      const ticks=[max,max*.75,max*.5,max*.25,0];
+      const plotLine=(rate,attrs)=>'<path d="M0 '+y(rate)+'H'+width+'" '+attrs+' vector-effect="non-scaling-stroke"/>';
+      let marks=ticks.map(t=>plotLine(t,'stroke="#c8d7d9"')).join('');
+      if(finite(goal))marks+=plotLine(goal,'stroke="#996000" stroke-dasharray="6 4" stroke-width="2"');
+      let previous=null,markers='';
+      const controls=points.map((pt,i)=>{
+        const x=i*100+50,Y=y(pt.rate),turn=turns.some(t=>t.week===pt.week);
+        if(finite(pt.rate)){
+          if(previous) marks+='<path d="M'+previous.x+' '+previous.Y+'L'+x+' '+Y+'" stroke="currentColor" stroke-width="3" vector-effect="non-scaling-stroke"/>';
+          markers+='<i class="'+(turn?'turn':'')+'" style="left:'+100*x/width+'%;top:'+Y+'px"></i>';
+          previous={x,Y};
         }else previous=null;
-        return button(date(pt.week)+'<strong>'+pct(pt.rate)+'</strong><small>'+count(pt)+'</small>'+
-          (n?'<small class="d-up">◆ '+n+' session'+(n===1?'':'s')+'</small>':'')+
-          (turn?'<small class="d-open">Turning point</small>':''),
-          ()=>{p.zoom=pt.week;rerender()},'','data-focus="w'+pt.week+'" aria-pressed="'+(pt.week===p.zoom)+'" title="Focus '+pt.week+'"');
+        const n=events.filter(e=>e.week===pt.week).length;
+        const label=pt.from+' through '+pt.to+' · '+pct(pt.rate)+' · '+count(pt)+' · '+n+' matching sessions';
+        return button('<span>'+date(pt.from)+'</span><strong>'+pct(pt.rate)+'</strong>',()=>{
+          p.zoom=p.zoom===pt.week?'':pt.week;rerender();
+        },'','data-focus="w'+pt.week+'" aria-label="'+esc(label)+'" aria-pressed="'+(p.zoom===pt.week)+'" title="'+esc(label)+'"');
       }).join('');
-      const from=visible[0].week,to=endOf(visible.at(-1).week);
-      const records=events.filter(e=>e.date>=from&&e.date<=to);
-      const selected=zoomed ? '<h3>Relevant coaching · '+from+' → '+to+'</h3>'+
-        (records.length ? table('events','Coaching in focused weeks',records,[
+      const pt=points.find(v=>v.week===p.zoom);
+      const records=pt?events.filter(e=>e.week===pt.week):[];
+      const selected=pt?'<h3>'+pt.from+' through '+pt.to+' · '+pct(pt.rate)+'</h3><p>'+count(pt)+' · '+esc(unit(L,M))+'</p>'+
+        (records.length?table('events','Coaching in selected week',records,[
           ['Representative',e=>e.rep,e=>repLink(e.rep,e.week)],['Session',e=>e.date,eventText]
-        ],1,-1):empty('No matching sessions in these weeks.')):'';
-      return card('<div class="d-row d-split"><h2>Weighted team trend</h2>'+
-        button('Reset chart',()=>{delete p.zoom;rerender()},'',zoomed?'':'disabled')+'</div>'+
-        '<small>Dashed line · Goal '+pct(goal)+'. Select a week for nearby coaching. Gold points mark sustained shifts across two weeks on each side.</small>'+
-        '<div class="d-scroll" tabindex="0" role="region" aria-label="Weekly results"><div class="d-plot '+(zoomed?'d-zoom':'')+'" style="min-width:'+visible.length*91+'px">'+
-        `<svg aria-hidden="true" viewBox="0 0 ${width} 164" preserveAspectRatio="none">${marks}</svg><div class="d-points" style="grid-template-columns:repeat(${visible.length},1fr)">${controls}</div></div></div>`+
-        turns.filter(t=>t.week>=from&&t.week<=to).map(t=>'<small>'+t.week+' · '+pct(t.before.rate)+' ('+count(t.before)+') → '+pct(t.after.rate)+' ('+count(t.after)+') '+pp(t.change)+'</small>').join('')+selected);
+        ],1,-1):empty('No matching coaching in this week.')):'';
+      const explanation=M==='callQuality'?'Each evaluation counts equally. The team score is the sum of QA scores divided by the number of evaluations.':
+        'The weekly team rate is total '+(M==='consumerRate'?'cash appointments divided by total consumer opportunities':L==='retail'?'wiper count divided by total wiper jobs':'wipers accepted divided by total wipers asked')+'. Reps with more measured volume contribute more to the rate.';
+      return card('<h2>'+esc(metric)+' by week</h2><p>'+esc(explanation)+'</p>'+
+        '<small>'+healthStart+' through '+healthEnd+' · '+measured.length+' of '+points.length+' weeks measured. Dates at the edges include only days in the selected period.</small>'+
+        '<div class="d-trend-key"><span>Team result</span>'+(finite(goal)?'<span>Goal '+pct(goal)+'</span>':'')+'</div>'+
+        '<div class="d-trend-scroll"><div class="d-trend-layout" style="--weeks:'+points.length+'">'+
+        '<div class="d-trend-scale" aria-hidden="true">'+ticks.map(t=>'<span>'+num(t*100)+'%</span>').join('')+'</div>'+
+        '<div class="d-trend-graph" aria-hidden="true"><svg viewBox="0 0 '+width+' 160" preserveAspectRatio="none">'+marks+'</svg>'+markers+'</div>'+
+        '<div class="d-trend-weeks">'+controls+'</div></div></div>'+
+        '<small>Select a date for volume and matching coaching. Gaps indicate weeks without measurements.</small>'+
+        turns.map(t=>'<small>Gold point · '+t.week+' · Two-week rate shifted from '+pct(t.before.rate)+' to '+pct(t.after.rate)+' ('+pp(t.change)+').</small>').join('')+selected);
     }
 
     function health(){
-      return CGHealth.render({D,L,T,M,A,week,end,goal,metric,p,add,endOf,period,esc,pct,num,pp,tone,ratio,
+      return CGHealth.render({D,L,T,M,A,week,end,goal,metric,p,healthStart,healthEnd,healthWeek,add,endOf,period,esc,pct,num,pp,tone,ratio,
         table,button,select,details,eventLink,rerender,chart});
     }
 
@@ -439,7 +440,7 @@
       tab==='roster'?sessionPanel()+roster():tab==='health'?health():overview();
     el.innerHTML='<div class="cgd">'+(tab==='overview'?banner():'')+filterBar()+body+'</div>';
     const root=el.firstElementChild;
-    if(tab==='health')window.CGRankings?.mount(root,{...scope,week},p);
+    if(tab==='health')window.CGRankings?.mount(root,{...scope,week,healthStart,healthEnd},p);
     const panel=root.querySelector('.d-session-panel');
     if(panel){
       CGDetails.rosterSession(panel.querySelector('[data-sessions]'),p.session);
@@ -480,9 +481,10 @@
       else if(field==='team'||field==='asOf') CG.scope[field]=value;
       else if(field==='week') CG.scope.week=value;
       else p[field]=value;
-      if(field==='asOf')delete CG.scope.week;
+      if(field==='asOf'){delete CG.scope.week;if(p.healthWeek>D.sun(add(value,-6)))delete p.healthWeek;}
+      if(field==='healthWeek'){delete p.summaryRange;delete p.summaryWeeks;delete p.openWeeks;}
       if(field==='team'||field==='pair')delete p.session;
-      if(['pair','team','asOf','week'].includes(field)) delete p.zoom;
+      if(['pair','team','asOf','week','healthWeek'].includes(field)) delete p.zoom;
       Object.values(p.tables||{}).forEach(t=>t.page=0);
       rerender();
     };

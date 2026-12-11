@@ -31,6 +31,7 @@ async function seed() {
     ['Avery Reed','Jordan Lee','11/03/2026','Appt Rate','1:1 Coaching','Practice the follow-up question'],
     ['Avery Reed','Jordan Lee','11/07/2026','Call Quality','1:1 Coaching','Listen and confirm'],
     ['Morgan Wells','Taylor Park','11/08/2026','Wipers','1:1 Coaching','Discuss replacement timing'],
+    ['Sam Rivera','Casey Hall','10/25/2026','Appt Rate','1:1 Coaching','Review appointment conversion'],
     ['Sam Rivera','Casey Hall','12/05/2026','Wipers','1:1 Coaching','Review offer']];
   const checklist = [['Coach Assigned','Associate Name','Incident Date','Date Served','Action Taken','Incident','Corrective','Description'],
     ['Jordan Lee','Avery Reed','10/24/2026','10/24/2026','Served','Appointment behavior','Written warning','Confidential checklist'],
@@ -191,6 +192,15 @@ async function run(){
     await content.locator('[data-metric=insuranceRate]').getByText('Team impact →').click();
     assert.equal(await content.locator('[data-field=pair]').inputValue(),'retail/insuranceRate');
     assert.match(await content.locator('tbody').innerText(),/95\.0%/);
+    for(const metric of ['insuranceRate','commercialRate']){
+      await content.locator('[data-focus=pick-'+metric+']').click();
+      await content.getByRole('button',{name:'Sam Rivera',exact:true}).click();
+      assert.equal(await content.locator('[data-field=type] option:checked').innerText(),'Appt Rate (Quick Focus)');
+      await content.locator('[data-field=window]').selectOption('all');
+      assert.match(await content.locator('.cd-list').innerText(),/Review appointment conversion/);
+      assert.doesNotMatch(await content.locator('.cd-list').innerText(),/Review offer/);
+      await page.click('#cgBack');
+    }
     await page.click('#cgBack');
     await page.setViewportSize({width:390,height:844});
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
@@ -243,6 +253,16 @@ async function run(){
     await content.getByRole('button',{name:/Close chart/}).click();
     assert.equal(await content.locator('.d-session-panel').count(),0);
     await go('health');
+    const healthPeriod=content.locator('[data-field=healthWeek]');
+    assert.equal(await healthPeriod.inputValue(),'');
+    assert.match(await content.locator('.ch-lead').innerText(),/Change vs prior 60 days/);
+    const pointCount=await content.locator('.d-trend-weeks button').count();
+    assert.ok(pointCount>=9);
+    await healthPeriod.selectOption('2026-11-01');
+    assert.match(await content.locator('.ch-lead').innerText(),/Change vs prior week/);
+    assert.equal(await content.locator('.d-trend-weeks button').count(),1);
+    await healthPeriod.selectOption('');
+    assert.equal(await content.locator('.d-trend-weeks button').count(),pointCount);
     const disclosure=content.locator('.ch-disclose').first();
     if(await disclosure.getAttribute('aria-expanded')!=='true')await disclosure.click();
     assert.equal(await disclosure.getAttribute('aria-expanded'),'true');

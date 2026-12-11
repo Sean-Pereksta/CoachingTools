@@ -3049,7 +3049,7 @@ let excludedCoachingTerms = new Set();
 let includedCoachingTerms = new Set();
 let activePreset = '';
 const PRESET_DEFS = {
-  cash:{ label:'Cash', mode:'retail', kpi:'consumerRate', coachingTerms:['appt rate'], checklistLabel:'Appointment behavior', checklistTerms:['appointment behavior','appt behavior'] },
+  cash:{ label:'Cash', mode:'retail', kpi:'consumerRate', coachingTerms:['appt rate','appointment rate'], checklistLabel:'Appointment behavior', checklistTerms:['appointment behavior','appt behavior'] },
   callQuality:{ label:'Call Quality', kpi:'callQuality', coachingTerms:['call quality'], checklistLabel:'Call Quality Behaviors', checklistTerms:['call quality behavior','call quality behaviours'] },
   wipers:{ label:'Wipers', kpi:'wiperRate', coachingTerms:['wiper'], checklistLabel:'VAPs or Wipers', checklistTerms:['vaps','wiper'] }
 };
@@ -6410,24 +6410,14 @@ function computeCoachingConversion(repSummaries){
   else if(gap <= 0){ label='Low Impact'; level='warn'; }
   return { directTrend, indirectTrend, gap, directN, indirectN, lowSample, label, level };
 }
-function computeAdjustedTeamScoreWithoutIndirectCoaching(repSummaries){
-  const adjustedRepSummaries = (repSummaries || []).map(r=>{
-    const cells = Array.isArray(r.cells) ? r.cells : [];
-    const adjustedCells = cells.map(c=>({ ...c, coachCount:Number(c.meaningfulCoachCount || 0) }));
-    const runs = buildBelowRuns(adjustedCells);
-    return { ...r, cells:adjustedCells, seg2plusCoached:runs.filter(x=>x.len>=2 && x.coached).length };
-  });
-  const adjustedCoachCard = computeCoachCard(adjustedRepSummaries);
-  return Number.isFinite(adjustedCoachCard.score) ? adjustedCoachCard.score : 0;
-}
 function computeTeamReportRow(teamName, weeks, goalFrac, oppGateKey, oppMinN, minCovFrac, sd=null, ed=null){
   const repSummaries = getTeamRepSummary(teamName, weeks, goalFrac, oppGateKey, oppMinN, sd, ed)
     .filter(r=>r.withDataN>0)
     .filter(s=>(weeks.length ? s.withDataN/weeks.length : 1) >= minCovFrac);
-  const coach = computeCoachCard(repSummaries);
-  const originalScore = Number.isFinite(coach.score) ? coach.score : 0;
+  const followUp = CGRankings.coverage(repSummaries);
+  const originalScore = (followUp.rate ?? 0) * 100;
   const grade = gradeFromScore(originalScore);
-  const adjustedScore = computeAdjustedTeamScoreWithoutIndirectCoaching(repSummaries);
+  const adjustedScore = followUp.total ? 100 * followUp.direct / followUp.total : 0;
   const adjustedGrade = gradeFromScore(adjustedScore);
   const dropPct = originalScore > 0 ? ((originalScore - adjustedScore) / Math.max(originalScore, 0.0001)) * 100 : 0;
   const dropLabel = dropPct >= 35 ? 'Major Drop' : dropPct >= 20 ? 'Moderate Drop' : 'Stable';
@@ -6438,7 +6428,7 @@ function computeTeamReportRow(teamName, weeks, goalFrac, oppGateKey, oppMinN, mi
   const conversion = computeCoachingConversion(repSummaries);
   const overallStanding = computeOverallStanding({ adjustedScore, adjustedGrade, correctiveCoveragePct:correctiveLog.correctiveCoveragePct, directIndirectHealth });
   return {
-    teamName, repSummaries, grade, originalScore, adjustedScore, adjustedGrade, dropPct, dropLabel, dropLevel,
+    teamName, repSummaries, followUp, grade, originalScore, adjustedScore, adjustedGrade, dropPct, dropLabel, dropLevel,
     falseComfort, correctiveLog, conversion, directIndirectHealth,
     needsCorrectiveCount: correctiveLog.needsCorrectiveCount,
     neededAndAlreadyCorrectiveCount: correctiveLog.neededAndAlreadyCorrectiveCount,
