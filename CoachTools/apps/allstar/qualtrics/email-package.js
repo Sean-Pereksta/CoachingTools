@@ -9,8 +9,7 @@
       try{
         if(data.action==='start')zip=new JSZip();
         if(data.action==='entry'){
-          const e=data.entry,encode=e.kind==='report'?makeEml:individualEml;
-          zip.file(e.name,encode(...e.args,e.stamp),{date:new Date(e.stamp.time)});
+          addEntry(zip,data.entry);
         }
         if(data.action==='finish'){
           let last=-1;
@@ -23,6 +22,11 @@
         self.postMessage({ok:true});
       }catch(error){self.postMessage({error:String(error.message||error)});}
     };
+  }
+  function addEntry(zip,entry){
+    const {name,kind,args,stamp}=entry;
+    const body=kind==='file'?args[0]:(kind==='report'?makeEml:individualEml)(...args,stamp);
+    zip.file(name,body,{date:new Date(stamp.time)});
   }
   function workerLibrary(){
     const inline=document.querySelector('script[data-allstar-vendor="jszip.min.js"]')?.textContent;
@@ -72,7 +76,7 @@
       if(!worker){
         const library=await workerLibrary();check();
         if(!library)return;
-        const code=new Blob([library,'\n',esc.toString(),'\n',makeEml.toString(),'\n',individualEml.toString(),'\n(',workerMain.toString(),')();'],{type:'text/javascript'});
+        const code=new Blob([library,'\n',esc.toString(),'\n',makeEml.toString(),'\n',individualEml.toString(),'\n',addEntry.toString(),'\n(',workerMain.toString(),')();'],{type:'text/javascript'});
         const url=URL.createObjectURL(code);
         try{worker=new Worker(url);}finally{URL.revokeObjectURL(url);}
       }
@@ -104,8 +108,7 @@
         let deadline=performance.now()+12;
         for(const e of replay){
           if(performance.now()>=deadline){await new Promise(resolve=>setTimeout(resolve,0));check();deadline=performance.now()+12;}
-          const encode=e.kind==='report'?makeEml:individualEml;
-          zip.file(e.name,encode(...e.args,e.stamp),{date:new Date(e.stamp.time)});
+          addEntry(zip,e);
         }
         const blob=await zip.generateAsync({type:'blob'},progress);
         check();finished=true;return blob;

@@ -1,0 +1,114 @@
+'use strict';
+const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
+const path = require('node:path');
+const {pathToFileURL} = require('node:url');
+const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
+const JSZip = require('../../../vendor/jszip.min.js');
+const XLSX = require('../../../vendor/xlsx.full.min.js');
+
+async function exercise(browser, embedded) {
+  const context = await browser.newContext({acceptDownloads:true});
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const local = file => pathToFileURL(path.resolve(__dirname, '..', file)).href;
+  try {
+    await page.goto(local(embedded ? 'allstar.html' : 'qualtrics/generator.html'));
+    let frame = page.mainFrame();
+    if (embedded) {
+      await page.waitForFunction(() => typeof document.getElementById('qualtricsEmailBtn')?.onclick === 'function');
+      await page.locator('#qualtricsEmailBtn').evaluate(button => button.click());
+      const iframe = await page.locator('#qualtricsEmailFrame').elementHandle();
+      frame = await iframe.contentFrame();
+      await page.waitForFunction(() => !!state.qualtricsCoreConnectedSignature);
+    }
+    const app = frame.locator('#weeklyReviewRoot');
+    await app.locator('[data-act="email"]').waitFor();
+    assert.equal(await frame.locator('#view-weekly').isVisible(), true);
+    await app.locator('[data-act="tools"]').first().click();
+    assert.equal(await frame.locator('#view-keyfiles').isVisible(), true);
+    await frame.evaluate(async () => {
+      await saveRuleObj(normalizeRule({id:'caller-name',title:'Caller Name',baseName:'Caller Name',agentHeader:'Agent Name',
+        criteria:[{header:'Caller Name %',operator:'lt',value:'85%'}],
+        coaching:{mode:'descriptionContains',descriptionPhrases:['Caller Name']}}), {fullRender:false});
+      await loadCoaching({name:'Documented coaching.csv',__allStarRows:[
+        {'Associate Name':'Avery Cole','Job Coach':'Taylor Brooks','Coaching Date':els.reportDate.value,Description:'Caller Name practice'},
+        {'Associate Name':'Morgan Reed','Job Coach':'Taylor Brooks','Coaching Date':els.reportDate.value,Description:'Caller Name practice'}
+      ]});
+      const csv = [
+        'Agent Name,Coach,Team,Caller Name %,Passed Calls,Eligible Calls',
+        'Avery Cole,Taylor Brooks,Retail,100%,12,12',
+        'Morgan Reed,Taylor Brooks,Retail,0%,0,12',
+        'Jo Bell,Taylor Brooks,Retail,,0,0'
+      ].join('\r\n');
+      await addDashboardFiles([new File([csv], 'Caller Name.csv', {type:'text/csv'})]);
+      await saveRuleObj(normalizeRule({id:'name-below-target',title:'Name below target',baseName:'Name Audit',agentHeader:'Agent Name',
+        criteria:[{header:'Caller Name %',operator:'lt',value:'85%'}],
+        coaching:{mode:'descriptionContains',descriptionPhrases:['confirm how to address']}}), {fullRender:false});
+      await addDashboardFiles([new File([csv], 'Name Audit.csv', {type:'text/csv'})]);
+    });
+    await frame.locator('[data-tab="weekly"]').click();
+    await app.getByRole('button', {name:'Morgan Reed',exact:true}).waitFor();
+    await app.locator('[data-act="toggle-matrix"]').click();
+    await app.getByRole('button', {name:/0%.*0\/12/}).first().click();
+    assert.match(await app.innerText(), /Morgan Reed/);
+    await app.locator('[data-act="queue"]').first().click();
+    await app.locator('[data-act="email"]').click();
+    const download = page.waitForEvent('download');
+    await app.locator('[data-act="export-package"]').click();
+    const archive = await JSZip.loadAsync(await fs.readFile(await (await download).path()));
+    const names = Object.keys(archive.files);
+    const eml = names.find(name => name.endsWith('.eml')), excel = names.find(name => name.endsWith('.xlsx'));
+    assert.ok(eml && excel, 'The coach package includes a message and its offline workbook');
+    assert.match(await archive.file(eml).async('string'), /multipart\/alternative/i);
+    const wb = XLSX.read(await archive.file(excel).async('nodebuffer'), {type:'buffer'});
+    assert.ok(wb.SheetNames.some(name => XLSX.utils.sheet_to_csv(wb.Sheets[name]).includes('Morgan Reed')));
+    const ruleRows = XLSX.utils.sheet_to_json(wb.Sheets['Rule detail']);
+    assert.equal(ruleRows.length, 2, 'A single behavior can be pulled by two distinct rules');
+    assert.ok(ruleRows.every(r => r.Representative === 'Morgan Reed'));
+    const matched = ruleRows.find(r => r['Rule ID'] === 'caller-name');
+    const unmatched = ruleRows.find(r => r['Rule ID'] === 'name-below-target');
+    assert.equal(matched['Coaching status'], 'Verified coaching');
+    assert.equal(unmatched['Coaching status'], 'No matching coaching');
+    assert.match(unmatched['Matching coaching must document'], /confirm how to address/i);
+    await frame.waitForFunction(async () => (await WeeklyReviewArchive.listEvents({})).some(e => e.type === 'email-exported'));
+    await app.locator('[data-act="archive-review"]').click();
+    await app.locator('[data-act="archive-save"]').click();
+    await frame.waitForFunction(async () => (await WeeklyReviewArchive.listWeeks()).length === 1);
+    const snapshot = await frame.evaluate(async () => {
+      const [week] = await WeeklyReviewArchive.listWeeks();
+      const saved = await WeeklyReviewArchive.getWeek(week.week, week.scope);
+      return {rows:saved.observations, emails:saved.emails, events:await WeeklyReviewArchive.listEvents({})};
+    });
+    assert.equal(snapshot.rows.length, 3);
+    assert.ok(snapshot.rows.some(r => r.repName === 'Morgan Reed' && r.numerator === 0 && r.denominator === 12));
+    assert.ok(snapshot.rows.some(r => r.repName === 'Avery Cole' && r.measured));
+    assert.ok(snapshot.rows.some(r => r.repName === 'Jo Bell' && r.gap));
+    assert.ok(snapshot.emails.some(r => r.coach === 'Taylor Brooks' && r.text.includes('Morgan Reed')));
+    const message = snapshot.emails.find(r => r.coach === 'Taylor Brooks').text;
+    assert.match(message, /confirm how to address/i, 'Saved emails retain the rule-specific coaching phrase');
+    assert.ok(!snapshot.events.some(e => e.type === 'sent'));
+    await app.locator('[data-act="individual"]').click();
+    assert.equal(await frame.locator('#view-individual').isVisible(), true);
+    await frame.evaluate(async () => {
+      switchTab('report');
+      await runEmailWorkflow(false);
+      if (!state.report) throw Error(els.status.textContent);
+    });
+    const pdfDownload = page.waitForEvent('download');
+    await frame.evaluate(() => exportUrgencyEmailPdf());
+    const pdf = await fs.readFile(await (await pdfDownload).path());
+    assert.equal(pdf.subarray(0,5).toString(), '%PDF-');
+    assert.deepEqual(errors, []);
+  } finally { await context.close(); }
+}
+
+(async () => {
+  const browser = await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_PATH || undefined});
+  try {
+    await exercise(browser, false);
+    await exercise(browser, true);
+    console.log('Weekly Review passed standalone and embedded rule intake, matrix, ZIP and archive checks.');
+  } finally { await browser.close(); }
+})().catch(error => { console.error(error); process.exitCode = 1; });

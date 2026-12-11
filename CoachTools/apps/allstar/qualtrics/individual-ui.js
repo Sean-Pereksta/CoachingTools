@@ -316,6 +316,7 @@ function individualAddRepresentative(map,rawName,repK,extra={}){
   map.set(ident.key,current);
 }
 function invalidateIndividualRunCache(reason='inputs changed'){
+  globalThis.WeeklyReviewAdapter?.invalidate();
   state.individualExportRevision=(state.individualExportRevision||0)+1;
   state.individualReviewRun?.controller?.abort();
   state.individualCoachingExportRun?.controller.abort();
