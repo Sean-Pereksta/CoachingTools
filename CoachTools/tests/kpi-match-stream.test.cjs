@@ -10,6 +10,13 @@ const names = require('../shared/kpi-name-matcher.js');
 const source = fs.readFileSync(path.join(__dirname, '../shared/kpi-match-data.js'), 'utf8');
 
 const weeklyHeader = ['Date', 'Sheet', 'Name', 'Employee ID', 'Wipers Accepted', 'Wipers Asked', 'Wiper Opportunities'];
+const rawHeader = [...weeklyHeader, 'Consumer Opportunities', 'Seconds Logged', 'Seconds Logged', 'Login Share',
+  'Scorecard Segment', 'Site Code', 'Avg Hourly Rate', 'Always Blank', 'Zero Count'];
+const rawRows = [
+  ['12/1/2026', 'North', 'Jordan Rivera', '7', 3, 5, 10, 10, '100', 3, '-20%', 'Former', '0012', '$16', '', 0],
+  ['12/2/2026', 'North', 'Jordan Rivera', '7', 1, 5, 30, 30, 260, 5, '140%', 'Current', '0042', '$18.50', null, 0],
+  ['12/3/2026', 'North', 'Jordan Rivera', '7', null, null, null, null, null, null, null, '', '', null, undefined, null]
+];
 const qaHeader = ['Agent Name', 'Employee ID', 'Interaction Start Time', 'Score %', 'Department'];
 const qaRows = [
   ['Rivera, Jordan', '7', '12/1/2026', 0.8, 'Referral'],
@@ -18,7 +25,7 @@ const qaRows = [
   ...Array.from({ length: 600 }, () => ['Unlinked Agent', '', '12/1/2026', 1, ''])
 ];
 
-function runtime({ scope = 'all', mixed = false } = {}) {
+function runtime({ scope = 'all', mixed = false, raw = false, legacy = false } = {}) {
   const opened = [];
   const matches = [];
   const events = [];
@@ -37,6 +44,10 @@ function runtime({ scope = 'all', mixed = false } = {}) {
     scheduler: { async yield() { turns++; } },
     CoachToolsAppData: {
       getScopeKey: () => scope,
+      async get(type) {
+        if (!legacy || type !== 'weeklyReferral') return null;
+        return { sheets: { Weekly: { rows: rawRows.map(row => Object.fromEntries(rawHeader.map((title, i) => [title, row[i]]))) } } };
+      },
       async *streamRows(type, { includeHeaders, signal }) {
         opened.push(type);
         assert.equal(includeHeaders, false);
@@ -53,6 +64,12 @@ function runtime({ scope = 'all', mixed = false } = {}) {
           yield { header: weeklyHeader, sheetName: 'weekly', rowStart: 0, headerRow: 0, index: 0,
             rows, metadata: { rowCount: rows.length - 1, chunkCount: 1 } };
         } else if (type === 'weeklyReferral') {
+          if (legacy) return;
+          if (raw) {
+            yield { header: rawHeader, sheetName: 'weekly', rowStart: 0, headerRow: 0, index: 0,
+              rows: scope === 'all' ? [rawHeader, ...rawRows] : rawRows, metadata: { rowCount: rawRows.length, chunkCount: 1 } };
+            return;
+          }
           const data = [
             ['12/1/2026', 'North', 'Jordan Rivera', '7', 3, 5, 10],
             ['12/2/2026', 'North', 'Jordan Rivera', '7', 1, 5, 30],
@@ -136,4 +153,41 @@ test('streams QA once for both departments and retains each dated team observati
   assert.equal(retail.rosterRows.find(row => row.name === 'Drew Adams' && row.day === '2026-12-02').team, 'West');
   assert.ok(Number.isNaN(retail.values(retail.people.find(person => person.id === '41'), '', '').callQuality));
   assert.ok(Number.isNaN(referral.values(referral.people.find(person => person.id === '42'), '', '').callQuality));
+});
+
+test('exposes report headings as standalone fields with typed date-range aggregations', async () => {
+  const view = await runtime({ raw: true }).load();
+  const [rep] = view.people;
+  const fields = new Map(view.rawFields.map(field => [field.key, field]));
+  assert.equal(fields.get('consumeropportunities').type, 'number');
+  assert.equal(view.raw(rep, '', '', 'consumeropportunities'), 40);
+  assert.equal(view.raw(rep, '2026-12-02', '2026-12-02', 'consumeropportunities'), 30);
+  assert.equal(view.raw(rep, '', '', 'secondslogged'), 360);
+  assert.equal(view.raw(rep, '', '', 'secondslogged', 'average'), 180);
+  assert.equal(view.raw(rep, '', '', 'secondslogged', 'latest'), 260);
+  assert.equal(fields.get('secondslogged#2').label, 'Seconds Logged (2)');
+  assert.equal(view.raw(rep, '', '', 'secondslogged#2'), 8);
+  assert.equal(fields.get('loginshare').type, 'percent');
+  assert.equal(view.raw(rep, '', '', 'loginshare'), 0.6);
+  assert.equal(view.raw(rep, '2026-12-01', '2026-12-01', 'loginshare'), -0.2);
+  assert.equal(view.raw(rep, '', '', 'loginshare', 'latest'), 1.4);
+  assert.equal(fields.get('scorecardsegment').type, 'text');
+  assert.equal(view.raw(rep, '', '', 'scorecardsegment'), 'Current');
+  assert.equal(fields.get('sitecode').type, 'text');
+  assert.equal(view.raw(rep, '', '', 'sitecode'), '0042');
+  assert.equal(fields.get('avghourlyrate').type, 'number');
+  assert.equal(view.raw(rep, '', '', 'avghourlyrate'), 34.5);
+  assert.equal(view.raw(rep, '', '', 'zerocount'), 0);
+  assert.ok(fields.has('alwaysblank'));
+  assert.equal(view.raw(rep, '', '', 'alwaysblank'), undefined);
+  assert.equal(view.raw(rep, '', '', 'unknown'), undefined);
+  assert.equal(view.values(rep, '', '').wiperRate, 0.4);
+});
+
+test('reads named raw report fields from a legacy workbook', async () => {
+  const view = await runtime({ legacy: true }).load();
+  const [rep] = view.people;
+  assert.equal(view.raw(rep, '', '', 'consumeropportunities'), 40);
+  assert.equal(view.raw(rep, '', '', 'scorecardsegment'), 'Current');
+  assert.equal(view.rawFields.some(field => field.label === '_d'), false);
 });
