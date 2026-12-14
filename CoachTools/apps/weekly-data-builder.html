@@ -5,15 +5,145 @@
 @media(max-width:1050px){.layout{padding:25px 18px}.topbar{padding:0 20px}.controls{grid-template-columns:200px 1fr;gap:18px}.build-group{grid-column:1/-1;text-align:left;display:flex;gap:13px;align-items:center}.build-group .hint{margin:0}.file-card{padding:17px 15px}.card-head h3{font-size:14px}.intro h1{font-size:28px}.below-preview{grid-template-columns:1fr}.toolbar-note{display:none}}
 @media(max-width:760px){.topbar{height:66px}.privacy{font-size:0}.privacy i{margin:0}.brand strong{font-size:14px}.brand small{font-size:9px}.layout{padding:23px 13px}.intro{display:block}.intro-actions{margin-top:14px}.intro h1{font-size:27px}.intro p{font-size:13px}.upload-grid{grid-template-columns:1fr}.dropzone{height:71px}.file-card{padding:17px}.controls{grid-template-columns:1fr;padding:18px;gap:18px}.date-field{max-width:100%}.build-group{display:block;grid-column:auto}.build-group button{width:100%}.build-group .hint{margin-top:6px;text-align:center}.kpis{grid-template-columns:repeat(2,1fr);gap:9px}.kpi{padding:13px}.kpi .value{font-size:24px}.kpi .k-label{font-size:9px}.results-heading{display:block}.export-group{margin-top:13px}.export-group button{flex:1;justify-content:center}.tabs{gap:19px;padding:0 13px}.toolbar{padding:12px;gap:8px}.search-wrap{max-width:none;min-width:100%}.toolbar select{max-width:calc(50% - 4px);flex:1}.table-footer{flex-wrap:wrap;padding:10px 12px}.legend{display:none}.footer{font-size:9px}.empty-state{padding:24px 18px;gap:14px}.empty-icon{display:none}.empty-state h3{font-size:15px}.below-preview{gap:9px}.review-toolbar{padding:12px}.review-actions{margin-left:0}.mobile-note{display:inline}.intro-actions .tag{display:none}}
 @media print{body{background:#fff}.topbar,.intro,.upload-grid,.controls,.footer,.toolbar,.tabs,.table-footer,.below-preview,.export-group,.result-notices,.help,.toaster{display:none!important}.layout{padding:0}.results{margin:0}.table-wrap{max-height:none;overflow:visible}.snapshot-table{min-width:100%;font-size:8px}.snapshot-table th,.snapshot-table td{padding:5px;min-width:0!important}.panel{box-shadow:none}.kpis{margin-bottom:12px}}
+.builder-switch{display:inline-flex;max-width:100%;gap:4px;padding:4px;background:#e8ecf1;border-radius:12px;margin-bottom:22px}
+.builder-switch button{display:flex;align-items:center;justify-content:center;gap:8px;background:transparent;border:0;font-size:13px;padding:9px 16px;color:#526174}
+.builder-switch button[aria-pressed=true]{background:#fff;box-shadow:0 1px 4px #17212f18;color:var(--red)}
+.builder-switch svg{width:17px;height:17px;flex-shrink:0;stroke:currentColor;stroke-width:1.8;fill:none;stroke-linecap:round;stroke-linejoin:round}
+.date-caption{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:4px;flex-wrap:wrap}
+.date-caption .field-label{margin:0}
+#lastSaturday{font-size:11px;padding:3px 7px;color:var(--blue);background:var(--blue-soft);border-color:transparent}
+#dateSummary{font-size:12px;margin-top:6px;color:var(--green);font-weight:600}
+#dateSummary.custom{color:var(--blue)}
+.stitch-grid{display:grid;grid-template-columns:1.1fr 1fr;gap:16px;align-items:stretch}
+.stitch-card,.stitch-queue{padding:20px;min-width:0}
+.stitch-card h2,.stitch-queue h2{font-size:16px}
+.stitch-card p,.stitch-card summary,#stitchWorkspace .hint{color:var(--muted);font-size:12px}
+.stitch-card summary{color:var(--blue);margin-top:8px}
+.stitch-keys{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:18px 0 8px;font-size:12px;font-weight:600}
+.stitch-keys span{font-weight:400;color:var(--muted)}
+.stitch-keys input{width:100%;margin-top:5px;font-size:14px;font-weight:400}
+#stitchDrop{margin-top:12px;height:78px}
+#stitchPaste{font:13px/1.5 'Segoe UI',Arial,sans-serif;display:block;width:100%;resize:vertical;padding:10px;border:1px solid #cdd4de;border-radius:8px;margin:6px 0}
+.stitch-queue{margin-top:16px}
+.stitch-bar,.stitch-file,.stitch-sheet{display:flex;justify-content:space-between;gap:14px;align-items:center;flex-wrap:wrap}
+.stitch-actions,#stitchDateGroup,.stitch-actions label,.stitch-sheet label{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:12px}
+.stitch-actions input[type=checkbox],.stitch-sheet input{margin:0}
+#stitchProgress{width:100%;height:8px;accent-color:var(--red)}
+#stitchList{max-height:300px;overflow:auto;font-size:12px;overflow-wrap:anywhere}
+.stitch-item{border-top:1px solid var(--line);margin-top:12px;padding-top:10px}
+.stitch-file{font-weight:600}
+.stitch-sheet{justify-content:flex-start;color:var(--green);padding:5px 0 0 12px;gap:8px}
+.stitch-sheet.warn{color:var(--amber)}
+.stitch-sheet.error{color:var(--red)}
+#stitchTable th,#stitchTable td{white-space:pre-wrap;overflow-wrap:anywhere;min-width:100px;max-width:360px;font-size:12px}
+.stitch-route{margin-top:16px;padding:14px 0}
+@media(max-width:850px){.stitch-grid{grid-template-columns:minmax(0,1fr)}#stitchWorkspace .results-heading{display:block}#stitchWorkspace .results-heading .stitch-actions{margin-top:12px}}
+@media(max-width:560px){.stitch-keys{grid-template-columns:1fr;gap:8px}.stitch-card,.stitch-queue{padding:16px}.builder-switch button{padding:9px 8px;font-size:12px;gap:5px}.stitch-bar>*,.stitch-actions>*{max-width:100%}}
+@media print{.builder-switch,.stitch-grid,.stitch-queue,.stitch-route,.stitch-actions{display:none!important}}
 </style></head>
 <body>
 <header class="topbar"><div class="brand"><span class="brand-icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 5v14h16M8 15V9m5 6V5m5 10v-4"/></svg></span><div><strong>Weekly Data Builder</strong><small>REPORTING WORKSPACE</small></div></div><div class="privacy" title="All file processing happens in this browser. There are no server uploads or network requests."><i></i>Private, on-device processing</div></header>
 <main class="layout">
+<div class="builder-switch" role="group" aria-label="Builder workspace" id="builderSwitch" hidden>
+  <button type="button" id="openWeekly" aria-pressed="true" aria-controls="weeklyWorkspace">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v5m10-5v5M3 11h18m-13 5 3 2 5-4"/></svg>
+    Weekly report
+  </button>
+  <button type="button" id="openStitch" aria-pressed="false" aria-controls="stitchWorkspace">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="14" height="13" rx="2"/><path d="M3 8h14M8 8v8m-1 4h12a2 2 0 0 0 2-2V7"/></svg>
+    Combine files
+  </button>
+</div>
+<section id="stitchWorkspace" aria-label="Combine files" hidden>
+  <div class="intro">
+    <div><div class="eyebrow">COMBINE FILES</div><h1>Stack reports into one table.</h1>
+      <p>Identify the header once. Combine matching files, worksheets or pasted tables in the order you add them. No specific report format is required.</p>
+    </div>
+    <div class="intro-actions"><button id="stitchReset" type="button" class="small">Clear batch</button></div>
+  </div>
+  <div class="stitch-grid">
+    <section class="panel stitch-card">
+      <div class="card-head"><span class="step">01</span><h2>Identify the header row</h2></div>
+      <p>Enter two or three column names from left to right. Other columns can appear between them. Capitalization and extra spaces don’t matter.</p>
+      <div class="stitch-keys">
+        <label>First header<input id="stitchFirst" type="text" placeholder="Coach" required></label>
+        <label>Second header<input id="stitchSecond" type="text" placeholder="Name" required></label>
+        <label>Third <span>(optional)</span><input id="stitchThird" type="text" placeholder="Calls"></label>
+      </div>
+      <div class="hint">You can paste two or three cells from Excel into the first box.</div>
+    </section>
+    <section class="panel stitch-card">
+      <div class="card-head"><span class="step">02</span><h2>Add reports</h2></div>
+      <input id="stitchFiles" type="file" multiple accept=".csv,.tsv,.txt,.xlsx" aria-label="Choose files to combine" hidden>
+      <button id="stitchDrop" class="dropzone" type="button">
+        <span class="upload-icon" aria-hidden="true"></span>
+        <span class="drop-text"><strong>Choose files or drop them here</strong><span>CSV, TSV, TXT or XLSX · 50 MB per file</span></span>
+      </button>
+      <details id="stitchPastePanel"><summary>Paste a table instead</summary>
+        <textarea id="stitchPaste" rows="4" aria-label="Paste data with headers" placeholder="Paste from Excel or copy delimited text, including the header row."></textarea>
+        <button id="stitchAddPaste" class="small" type="button">Add pasted table</button>
+      </details>
+      <div class="hint">Each matching visible worksheet is included. You can exclude sheets after scanning.</div>
+    </section>
+  </div>
+  <section class="panel stitch-queue">
+    <div class="stitch-bar">
+      <div><h2 id="stitchCount">No reports yet</h2><p class="hint" id="stitchHint"></p></div>
+      <div class="stitch-actions">
+        <button id="stitchCancel" type="button" hidden>Cancel</button>
+        <button class="primary" id="stitchBuild" type="button" disabled>Combine files</button>
+      </div>
+    </div>
+    <progress id="stitchProgress" aria-label="Batch progress" hidden></progress>
+    <div id="stitchList" aria-label="Report queue"></div>
+  </section>
+  <div id="stitchStatus" class="notice global-status" role="status" hidden></div>
+  <section class="results" id="stitchResult" hidden>
+    <div class="results-heading">
+      <div><div class="eyebrow">COMBINED TABLE</div><h2 id="stitchSummary"></h2>
+        <p>Matching columns line up by name. New columns go on the right. Duplicate data rows stay in the table.</p>
+      </div>
+      <div>
+        <div class="stitch-actions">
+          <label><input type="checkbox" id="stitchStamp">Add publication date column</label>
+          <div id="stitchDateGroup" hidden>
+            <input type="date" id="stitchDate" min="1900-01-01" max="9999-12-31" aria-label="Combined publication date" aria-describedby="stitchDateHint">
+            <button class="small" type="button" id="stitchSaturday">Last Saturday</button>
+          </div>
+          <button class="primary" id="stitchExport" type="button">Export combined CSV</button>
+        </div>
+        <p class="hint" id="stitchDateHint" hidden>Changing this date also updates Weekly report. Dates in the source files stay unchanged.</p>
+      </div>
+    </div>
+    <div class="panel workspace">
+      <div class="table-wrap" id="stitchScroll"><table id="stitchTable" aria-label="Combined table"></table></div>
+      <div class="table-footer">
+        <div id="stitchPage"></div>
+        <div class="pagination">
+          <button class="small" type="button" id="stitchPrev">← Previous</button>
+          <button class="small" type="button" id="stitchNext">Next →</button>
+        </div>
+      </div>
+    </div>
+    <div class="stitch-bar stitch-route">
+      <div><h3>Continue in Weekly report</h3><p class="hint">Use the combined table as one source. Weekly matching and source period rules still apply.</p></div>
+      <div class="stitch-actions">
+        <select id="stitchTarget" aria-label="Weekly report source">
+          <option value="appointments">Appointment report</option>
+          <option value="wipers">Wiper report</option>
+          <option value="weekly">Previous weekly data</option>
+        </select>
+        <button type="button" id="stitchUse">Use as source</button>
+      </div>
+    </div>
+  </section>
+</section>
+<div id="weeklyWorkspace">
 <section class="intro"><div><div class="eyebrow">WEEKLY REPORTING, SIMPLIFIED</div><h1>Add a week or safely modify one.</h1><p>Upload appointments, wipers, or both and build a week sorted by coach. Previous weekly data is optional when creating a new week.</p></div><div class="intro-actions"><span class="tag" id="modeTag">ADD MODE</span><button id="demoBtn" class="small ghost" type="button">Try a demo</button><button id="resetBtn" class="small" type="button">Reset</button></div></section>
 <section class="upload-grid" id="uploadGrid" aria-label="Upload source files"></section>
 <section class="panel controls" aria-label="Publication settings">
 <div><label class="field-label" for="updateMode">Update mode</label><select id="updateMode" aria-label="Update mode"><option value="add">Add</option><option value="modify">Modify</option></select><div class="hint" id="modeHint">Build a new week, or append it to optional history.</div><label class="field-label" for="exportDepartment" style="margin-top:12px">Export file</label><select id="exportDepartment"><option value="retail">Retail Weekly.csv</option><option value="referral">Referral Weekly.csv</option></select><div class="hint">Selected from a recognized source filename or worksheet. Change it here if needed.</div></div>
-<div class="date-field"><label class="field-label" for="publicationDate">Publication date</label><input type="date" id="publicationDate" min="1900-01-01" max="9999-12-31" required><div class="hint" id="dateHint">Used in Date for every new row.</div></div>
+<div class="date-field"><div class="date-caption"><label class="field-label" for="publicationDate">Publication date</label><button type="button" id="lastSaturday">Last Saturday</button></div><input type="date" id="publicationDate" min="1900-01-01" max="9999-12-31" required><div id="dateSummary" aria-live="polite"></div><div class="hint" id="dateHint">Used in Date for every new row.</div></div>
 <div><label class="option-label" id="includeWiperOnlyLabel"><input type="checkbox" id="includeWiperOnly" checked><span>Include representatives found only in the wiper file<small>Use their wiper-source coach and sort them with the other rows. Missing appointment values stay blank.</small></span></label><label class="option-label" id="addNewLabel" hidden><input type="checkbox" id="addNew"><span>Add new<small>When modifying, insert source representatives missing from this date directly after that date block.</small></span></label><label class="option-label" style="margin-bottom:0"><input type="checkbox" id="carryCoach"><span>Carry down blank coach cells in the appointment report<small>Leave off unless blank cells intentionally repeat the coach above.</small></span></label></div>
 <div class="build-group"><button class="primary" id="buildBtn" type="button" disabled>Build preview <span aria-hidden="true">→</span></button><div class="hint" id="buildHint">Add appointments, wipers, or both and a date. Previous weekly data is optional.</div></div>
 </section>
@@ -35,11 +165,15 @@
 </section>
 <div class="below-preview"><details class="panel mapping-panel" id="mappingPanel"><summary id="mappingSummary">Column mapping and intentionally blank fields</summary><table class="mapping-table" id="mappingTable"></table></details><div class="panel principles"><strong>History preserved. No invented statistics.</strong><p>Only explicit source values are copied. Totals and rates are not calculated when they are missing. Blank source cells remain blank; explicit zeroes remain zeroes.</p><p>Accepted / Offered take priority. Count / Jobs are used as their aliases only when more explicit columns are absent. Preview filters never change the full export.</p></div></div>
 </section>
-<details class="panel help" id="helpPanel"><summary>How it works &amp; file support</summary><p><strong>Add mode:</strong> Upload an appointment report, a wiper report, or both. New rows are sorted by coach, then representative; rows without a coach appear last. Previous weekly data is optional. Without it, the builder creates weekly columns for appointment and wiper statistics. With it, the new batch is appended after history.</p><p><strong>Modify mode:</strong> Upload the previous weekly data plus at least one source report. The builder finds rows matching the selected date and representative name, then previews only the columns supplied by that source. A wiper-only update touches wiper columns only; an appointment-only update touches appointment fields only. Blank source values leave existing cells unchanged.</p><p><strong>Add new:</strong> In Modify mode, this inserts source representatives who are missing from the selected date directly after the final row in that date block. It is off by default.</p><p><strong>Finalize modify:</strong> Modify mode is preview-first. Export stays locked until you review the impacted rows and select <strong>Finalize modify</strong>.</p><p>CSV, TSV, TXT, and unprotected XLSX files are supported. Tab-separated and UTF-16 reports are detected even when the filename ends in .csv. For older .xls files, save as .xlsx or CSV first. Commercial, Consumer, and Insurance are recognized above their Opportunities, Appointments, and Appt Rate columns. “Source columns” provides an override for other layouts.</p><p><strong>Matching:</strong> A name match ignores capitalization and extra spaces, standardizes typographic apostrophes/dashes, and recognizes “Last, First.” It does not guess spelling. In Modify mode both the date and name must match before an existing row is touched.</p><p><strong>Safety:</strong> Same names under different coaches stay separate; ambiguous matches are held for review instead of duplicated. Conflicting duplicate statistics remain blank unless you select a source row in Review. Exact duplicates and unnamed summary rows are skipped. Newly imported text that could execute as a spreadsheet formula is escaped; existing CSV cells are not rewritten.</p><p><strong>Excel notes:</strong> XLSX imports read the selected worksheet’s saved values. The CSV export cannot retain workbook formatting, multiple tabs, macros, or live formulas. A workbook with unsaved formula results must be recalculated and saved, or exported to CSV first. CSV uses UTF-8 with an Excel-friendly byte-order mark. Files up to 50 MB are accepted; large Excel files have additional expansion limits.</p><p><strong>Privacy:</strong> This workspace uses local CoachTools support scripts. It does not transmit reports, load remote scripts, save report statistics to browser storage, or modify the originals. Manager groups and explicit name-replacement rules are saved separately in this browser; reopening clears the uploaded reports, not those settings.</p></details>
+<details class="panel help" id="helpPanel"><summary>How it works &amp; file support</summary><p><strong>Publication date</strong> starts on the Saturday ending last week. Use the calendar for any other date, or choose Last Saturday to restore it. Source periods are separate.</p><p><strong>Combine files</strong> looks for two or three column names in order, then stacks matching rows under one header. Use it with any export, or send the combined table to a weekly report card. It keeps nonblank totals and footers along with data rows.</p><p><strong>Add mode:</strong> Upload an appointment report, a wiper report, or both. New rows are sorted by coach, then representative; rows without a coach appear last. Previous weekly data is optional. Without it, the builder creates weekly columns for appointment and wiper statistics. With it, the new batch is appended after history.</p><p><strong>Modify mode:</strong> Upload the previous weekly data plus at least one source report. The builder finds rows matching the selected date and representative name, then previews only the columns supplied by that source. A wiper-only update touches wiper columns only; an appointment-only update touches appointment fields only. Blank source values leave existing cells unchanged.</p><p><strong>Add new:</strong> In Modify mode, this inserts source representatives who are missing from the selected date directly after the final row in that date block. It is off by default.</p><p><strong>Finalize modify:</strong> Modify mode is preview-first. Export stays locked until you review the impacted rows and select <strong>Finalize modify</strong>.</p><p>CSV, TSV, TXT, and unprotected XLSX files are supported. Tab-separated and UTF-16 reports are detected even when the filename ends in .csv. For older .xls files, save as .xlsx or CSV first. Commercial, Consumer, and Insurance are recognized above their Opportunities, Appointments, and Appt Rate columns. “Source columns” provides an override for other layouts.</p><p><strong>Matching:</strong> A name match ignores capitalization and extra spaces, standardizes typographic apostrophes/dashes, and recognizes “Last, First.” It does not guess spelling. In Modify mode both the date and name must match before an existing row is touched.</p><p><strong>Safety:</strong> Same names under different coaches stay separate; ambiguous matches are held for review instead of duplicated. Conflicting duplicate statistics remain blank unless you select a source row in Review. Exact duplicates and unnamed summary rows are skipped. Newly imported text that could execute as a spreadsheet formula is escaped; existing CSV cells are not rewritten.</p><p><strong>Excel notes:</strong> XLSX imports read the selected worksheet’s saved values. The CSV export cannot retain workbook formatting, multiple tabs, macros, or live formulas. A workbook with unsaved formula results must be recalculated and saved, or exported to CSV first. CSV uses UTF-8 with an Excel-friendly byte-order mark. Files up to 50 MB are accepted; large Excel files have additional expansion limits.</p><p><strong>Privacy:</strong> This workspace uses local CoachTools support scripts. It does not transmit reports, load remote scripts, save report statistics to browser storage, or modify the originals. Manager groups and explicit name-replacement rules are saved separately in this browser; reopening clears the uploaded reports, not those settings.</p></details>
+</div>
 <footer class="footer"><span>Weekly Data Builder · v1.2 · Local-only workspace</span><span>Original files stay unchanged.</span></footer>
 </main><div id="toast" class="toaster" role="status" aria-live="polite" hidden></div>
 <script src="../shared/coachtools-stats-directory.js"></script>
-<script id="core-script" src="../shared/weekly-data-builder-core.js"></script><script>/* Read-only XLSX importer using browser XML and decompression APIs. No remote code. */
+<script id="core-script" src="../shared/weekly-data-builder-core.js"></script>
+<script src="../shared/weekly-data-stitch.js"></script>
+<script src="../shared/weekly-data-stitch-ui.js"></script>
+<script>/* Read-only XLSX importer using browser XML and decompression APIs. No remote code. */
 (function(root){
   'use strict';
   const MAX_ENTRY=80*1024*1024, MAX_EXPANDED=220*1024*1024;
@@ -63,7 +197,7 @@
       files.set(name,{method,compressed,length,offset});pos+=46+nl+el+cl;
     }
     let used=0;const cache=new Map();
-    async function get(name,optional=false){
+    async function get(name,optional=false,cacheEntry=true){
       if(cache.has(name))return cache.get(name);const f=files.get(name);if(!f){if(optional)return '';throw new Error('Workbook component missing: '+name);}
       if(f.offset+30>size||view.getUint32(f.offset,true)!==0x04034b50)throw new Error('Invalid workbook entry.');
       const start=f.offset+30+view.getUint16(f.offset+26,true)+view.getUint16(f.offset+28,true);
@@ -77,11 +211,11 @@
       }else if(f.method!==0)throw new Error('Unsupported workbook compression. Save the worksheet as CSV.');
       if(out.length!==f.length)throw new Error('Workbook decompression size mismatch.');
       used+=out.length;if(used>MAX_EXPANDED)throw new Error('The expanded workbook is too large. Save the needed worksheet as CSV.');
-      const s=new TextDecoder('utf-8').decode(out);cache.set(name,s);return s;
+      const s=new TextDecoder('utf-8').decode(out);if(cacheEntry)cache.set(name,s);return s;
     }
     return {get,files};
   }
-  async function readWorkbook(buffer){
+  async function readWorkbook(buffer,{cacheSheets=true}={}){
     const zip=await unzip(buffer);let wbPath='xl/workbook.xml';
     if(!zip.files.has(wbPath)){
       const rel=xml(await zip.get('_rels/.rels'),'workbook relationships');const r=elements(rel,'Relationship').find(x=>/officeDocument$/.test(x.getAttribute('Type')));if(!r)throw new Error('The uploaded file is not an Excel workbook.');wbPath=resolve('',r.getAttribute('Target'));
@@ -103,7 +237,7 @@
     function formatNumber(v,style){if(v==='')return '';const n=Number(v);if(!Number.isFinite(n))return v;if(style?.date){const epoch=date1904?Date.UTC(1904,0,1):Date.UTC(1899,11,30),d=new Date(epoch+Math.round(n*86400000));if(!isNaN(d))return (d.getUTCMonth()+1)+'/'+d.getUTCDate()+'/'+d.getUTCFullYear();}if(style?.percent)return String(Number((n*100).toPrecision(14)))+'%';return v;}
     async function rows(sheetName){
       if(sheetCache.has(sheetName))return sheetCache.get(sheetName);await prepare();const s=sheets.find(s=>s.name===sheetName);if(!s)throw new Error('Worksheet not found.');
-      const d=xml(await zip.get(s.path),'worksheet '+sheetName),out=[];let count=0,missingCache=0;
+      const d=xml(await zip.get(s.path,false,cacheSheets),'worksheet '+sheetName),out=[];let count=0,missingCache=0;
       for(const r of elements(d,'row')){
         let rowIndex=+r.getAttribute('r')-1,implicitCol=0;
         if(rowIndex<0)rowIndex=out.length;
@@ -127,7 +261,7 @@
         const area=(end.r-start.r+1)*(end.c-start.c+1);if(area>50000||filled+area>100000)continue;filled+=area;
         for(let r=start.r;r<=end.r;r++){if(!out[r])out[r]=[];for(let c=start.c;c<=end.c;c++)if(out[r][c]==null)out[r][c]=value;}
       }
-      const dense=Array.from({length:out.length},(_,r)=>Array.from({length:out[r]?.length||0},(_,c)=>out[r][c]??''));sheetCache.set(sheetName,dense);return dense;
+      const dense=Array.from({length:out.length},(_,r)=>Array.from({length:out[r]?.length||0},(_,c)=>out[r][c]??''));if(cacheSheets)sheetCache.set(sheetName,dense);return dense;
     }
     return {sheets,rows};
   }
@@ -142,11 +276,28 @@ const state={sources:{},result:null,stale:false,tab:'snapshot',page:1,reviewPage
 let toastTimer;
 function toast(message){$('toast').textContent=message;$('toast').hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('toast').hidden=true,5500);}
 function status(message,type=''){const e=$('globalStatus');e.textContent=message;e.className='notice global-status'+(type?' '+type:'');e.hidden=!message;}
+// Use local calendar days. On Saturday, last week's Saturday was seven days ago.
+function lastSaturday(today=new Date()){
+  const day=new Date(today.getFullYear(),today.getMonth(),today.getDate()-today.getDay()-1,12);
+  return [day.getFullYear(),String(day.getMonth()+1).padStart(2,'0'),String(day.getDate()).padStart(2,'0')].join('-');
+}
+function describeDate(){
+  const iso=$('publicationDate').value,previous=lastSaturday(),automatic=iso===previous;
+  const label=iso?new Date(iso+'T12:00:00').toLocaleDateString('en-US',{weekday:'short',month:'short',day:'numeric',year:'numeric'}):'Choose a date';
+  $('dateSummary').textContent=iso&&!$('publicationDate').validity.valid?'Choose a date from 1900 to 9999':iso?(automatic?'Last week · ':'Custom · ')+label:label;
+  $('dateSummary').classList.toggle('custom',!automatic);
+  $('lastSaturday').title='Set publication date to '+C.dateInfo(previous).us;
+}
+function setPublicationDate(iso){
+  if($('publicationDate').value===iso){describeDate();return;}
+  $('publicationDate').value=iso;
+  $('publicationDate').dispatchEvent(new Event('input',{bubbles:true}));
+}
 function sourceReady(key){const s=state.sources[key];return !!(s&&s.rows&&s.analysis&&!s.loading&&!s.error&&(key==='weekly'||s.analysis.periods.length<2||s.period));}
 let statsSettingsLoaded=false;
 CoachToolsStatsDirectory.ready.then(()=>{statsSettingsLoaded=true;syncButtons();}).catch(e=>status('Saved settings could not be loaded: '+e.message,'error'));
 function ready(){
-  if(!statsSettingsLoaded||!$('publicationDate').value)return false;
+  if(!statsSettingsLoaded||!$('publicationDate').value||$('publicationDate').validity?.valid===false)return false;
   for(const key of Object.keys(definitions)){const source=state.sources[key];if((source?.fileName||source?.rows||source?.loading||source?.error)&&!sourceReady(key))return false;}
   if(state.mode==='modify'&&!sourceReady('weekly'))return false;
   return sourceReady('appointments')||sourceReady('wipers');
@@ -172,29 +323,46 @@ function createCards(){
     const drop=$('drop-'+key);
     ['dragenter','dragover'].forEach(type=>drop.addEventListener(type,e=>{e.preventDefault();drop.classList.add('drag');}));
     ['dragleave','drop'].forEach(type=>drop.addEventListener(type,e=>{e.preventDefault();drop.classList.remove('drag');}));
-    drop.addEventListener('drop',e=>{const f=e.dataTransfer.files;if(f.length!==1){toast('Drop one file into each upload box.');return;}loadFile(key,f[0]);});
+    drop.addEventListener('drop',e=>{const f=e.dataTransfer.files;if(f.length!==1){toast('Use Combine files above to stack multiple reports, or drop one file in this box.');return;}loadFile(key,f[0]);});
     $('sheet-'+key).addEventListener('change',()=>selectSheet(key,$('sheet-'+key).value));
     $('period-'+key).addEventListener('change',()=>{state.sources[key].period=$('period-'+key).value;state.sourceChoices={};state.matches={};invalidate();});
     $('header-'+key).addEventListener('change',()=>{const s=state.sources[key];s.overrides={headerRow:Number($('header-'+key).value)-1};reAnalyze(key);invalidate();});
     for(const role of ['name','coach','manager','date'])$(role+'-'+key).addEventListener('change',()=>{state.sources[key].overrides[role]=Number($(role+'-'+key).value);reAnalyze(key);invalidate();});
   }
 }
-async function parseTextInWorker(buffer){
-  const code=C.workerSource()+'\nonmessage=function(e){try{const d=WeeklyCore.decodeText(e.data);const p=WeeklyCore.parseDelimited(d.text);postMessage({rows:p.rows,encoding:d.encoding,delimiter:p.delimiter});}catch(err){postMessage({error:err.message});}};';
+function parseReportText(core,buffer,headers,sniff){
+  const {text,encoding}=core.decodeText(buffer);
+  const delimiter=headers?sniff(core,text,headers):undefined;
+  return {...core.parseDelimited(text,delimiter),encoding};
+}
+async function parseTextInWorker(buffer,headers=null){
+  const sniff=headers?window.WeeklyStitch.headerDelimiter:null;
+  const code=C.workerSource()+'\n'+parseReportText.toString()+'\nconst sniff='+(sniff?sniff.toString():'null')+
+    ';\nonmessage=function(e){try{postMessage(parseReportText(WeeklyCore,e.data.buffer,e.data.headers,sniff));}catch(err){postMessage({error:err.message});}};';
   let worker,url;
   try {url=URL.createObjectURL(new Blob([code],{type:'text/javascript'}));worker=new Worker(url);}
-  catch(_){if(url)URL.revokeObjectURL(url);const d=C.decodeText(buffer),p=C.parseDelimited(d.text);return {...p,encoding:d.encoding};}
-  return new Promise((resolve,reject)=>{const cleanup=()=>{worker.terminate();URL.revokeObjectURL(url);};worker.onmessage=e=>{cleanup();if(e.data.error)reject(new Error(e.data.error));else resolve(e.data);};worker.onerror=e=>{cleanup();reject(new Error(e.message||'The local file parser could not read this file.'));};worker.postMessage(buffer,[buffer]);});
+  catch(_){if(url)URL.revokeObjectURL(url);return parseReportText(C,buffer,headers,sniff);}
+  return new Promise((resolve,reject)=>{
+    const cleanup=()=>{worker.terminate();URL.revokeObjectURL(url);};
+    worker.onmessage=e=>{cleanup();if(e.data.error)reject(new Error(e.data.error));else resolve(e.data);};
+    worker.onerror=e=>{cleanup();reject(new Error(e.message||'The local file parser could not read this file.'));};
+    worker.postMessage({buffer,headers},[buffer]);
+  });
 }
 function sourceBusy(key,loading,message){$('loading-'+key).hidden=!loading;state.sources[key].loading=loading;if(message){$('status-'+key).textContent=message;$('status-'+key).className='file-status';}syncButtons();}
+function checkReportFile(file){
+  if(file.size>50*1024*1024)throw new Error('This file is larger than 50 MB. Save a smaller report or split it before loading.');
+  const ext=file.name.split('.').pop().toLowerCase();
+  if(!['csv','tsv','txt','xlsx'].includes(ext))throw new Error('Use CSV, TSV, TXT, or XLSX. Older .xls workbooks must be saved as .xlsx or CSV first.');
+  return ext;
+}
 async function loadFile(key,file){
   const previous=state.sources[key],version=previous.version+1,session=state.session;
   state.sources[key]={version,overrides:{},period:'',fileName:file.name,fileSize:file.size,loading:true};const s=state.sources[key];state.sourceChoices={};state.matches={};
   $('card-'+key).classList.remove('ready');$('filename-'+key).textContent=file.name;$('filesub-'+key).textContent='Reading locally…';$('sheetlabel-'+key).hidden=true;$('periodlabel-'+key).hidden=true;$('details-'+key).hidden=true;
   invalidate();sourceBusy(key,true,'Reading file…');status('');
   try{
-    if(file.size>50*1024*1024)throw new Error('This file is larger than 50 MB. Save a smaller report or split it before loading.');
-    const ext=file.name.split('.').pop().toLowerCase();if(!['csv','tsv','txt','xlsx'].includes(ext))throw new Error('Use CSV, TSV, TXT, or XLSX. Older .xls workbooks must be saved as .xlsx or CSV first.');
+    const ext=checkReportFile(file);
     const buffer=await file.arrayBuffer();let rows;
     if(ext==='xlsx'){
       s.format='XLSX · saved values';s.book=await LocalXLSX.readWorkbook(buffer);
@@ -316,7 +484,35 @@ function renderReview(){
   $('reviewTable').querySelectorAll('[data-match]').forEach(s=>s.addEventListener('change',async()=>{state.matches[s.dataset.match]=s.value||undefined;invalidate();await build(true);}));
 }
 function download(rows,fileName){
-  const blob=new Blob([C.csv(rows)],{type:'text/csv;charset=utf-8;'}),url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download=fileName;document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);
+  downloadBlob(new Blob([C.csv(rows)],{type:'text/csv;charset=utf-8;'}),fileName);
+}
+function downloadBlob(blob,fileName){
+  const url=URL.createObjectURL(blob),link=document.createElement('a');link.href=url;link.download=fileName;document.body.appendChild(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);
+}
+function useCombinedSource(key,rows){
+  const previous=state.sources[key];
+  if(state.busy||previous.loading)throw new Error('Wait for the weekly report to finish loading.');
+  // Validate before replacing an existing card, even when the user has a saved weekly preview.
+  const analysis=C.analyze(rows,key,{headerRow:0});
+  const metrics=[...analysis.keys.keys()];
+  if(key==='appointments'&&!metrics.some(k=>/\.(opportunities|appointments|appointment_rate|opportunity_rate)$/.test(k)))
+    throw new Error('No appointment statistics found. Check the source type or export the combined CSV.');
+  if(key==='wipers'&&!metrics.some(k=>k.startsWith('wiper.')))
+    throw new Error('No wiper statistics found. Check the source type or export the combined CSV.');
+  if((previous.fileName||previous.rows)&&!window.confirm('Replace the current '+definitions[key].title.toLowerCase()+' with this table?'))return false;
+  if($('updateMode').value!==state.mode){
+    $('updateMode').value=state.mode;
+    $('updateMode').dispatchEvent(new Event('change',{bubbles:true}));
+  }
+  const fileName='Combined '+definitions[key].title.toLowerCase()+'.csv';
+  state.sources[key]={version:previous.version+1,overrides:{headerRow:0},period:'',fileName,format:'Combined table',rows};
+  state.sourceChoices={};state.matches={};
+  $('file-'+key).value='';$('filename-'+key).textContent=fileName;
+  $('filesub-'+key).textContent='Combined table · Click to replace';
+  $('sheetlabel-'+key).hidden=true;$('details-'+key).open=false;
+  invalidate();reAnalyze(key);
+  status('Combined table loaded as '+definitions[key].title.toLowerCase()+'. Review the columns and period before building.');
+  return true;
 }
 function selectWeeklyExport(source){
   for(const label of [source.sheet,source.fileName]){
@@ -330,13 +526,14 @@ function exportResult(mode){
   const rows=mode==='new'?(r.mode==='modify'?[r.header,...r.impactRecords.map(x=>x.values)]:[r.header,...r.newRows]):r.allRows;download(rows,name);$('exportNotice').textContent='CSV prepared: '+name;$('exportNotice').hidden=false;toast(r.mode==='modify'?(mode==='new'?'Impacted rows CSV prepared.':'Full modified CSV prepared — unchanged history plus finalized changes.'):(mode==='new'?'New rows CSV prepared. This file excludes history.':'Full updated CSV prepared — history plus all new rows.'));
 }
 function finalizeModify(){if(!state.result||state.result.mode!=='modify'||state.stale||state.busy)return;state.modifyFinalized=true;renderResults();toast('Modify finalized. Export is now unlocked for the previewed changes.');}
-function reset(){state.session++;state.result=null;state.stale=false;state.busy=false;state.sourceChoices={};state.matches={};state.tab='snapshot';state.page=1;state.reviewPage=1;state.modifyFinalized=false;createCards();$('publicationDate').value='';$('includeWiperOnly').checked=true;$('addNew').checked=false;$('carryCoach').checked=false;$('searchInput').value='';$('coachFilter').value='';$('matchFilter').value='';$('reviewSearch').value='';$('reviewFilter').value='attention';$('results').hidden=true;$('emptyState').hidden=false;$('staleNote').hidden=true;status('');updateModeUI();window.dispatchEvent(new CustomEvent('weekly-builder-sources-change'));}
+function reset(){state.session++;state.result=null;state.stale=false;state.busy=false;state.sourceChoices={};state.matches={};state.tab='snapshot';state.page=1;state.reviewPage=1;state.modifyFinalized=false;createCards();setPublicationDate(lastSaturday());$('includeWiperOnly').checked=true;$('addNew').checked=false;$('carryCoach').checked=false;$('searchInput').value='';$('coachFilter').value='';$('matchFilter').value='';$('reviewSearch').value='';$('reviewFilter').value='attention';$('results').hidden=true;$('emptyState').hidden=false;$('staleNote').hidden=true;status('');updateModeUI();window.dispatchEvent(new CustomEvent('weekly-builder-sources-change'));}
 function demo(){
   if(Object.values(state.sources).some(s=>s.rows||s.loading)){toast('Reset the workspace first to load the demo. Your original files will not be changed.');return;}
   if(state.mode!=='add'){state.mode='add';updateModeUI();}
   const data={appointments:[['','','','COMMERCIAL','','CONSUMER','','INSURANCE',''],['Coach','Name','Period','Opportunities','Appointments','Opportunities','Appointments','Opportunities','Appointments'],['Morgan Lee','Alex Rivera','Demo week','5','4','40','25','12','11'],['Morgan Lee','Jordan Brooks','Demo week','2','1','32','20','16','15'],['Morgan Lee','Taylor Reed','Demo week','','','25','18','11','10'],['Casey Mills','Drew Palmer','Demo week','4','3','41','24','20','18'],['Casey Mills','Sam Walker','Demo week','1','1','34','23','13','12']],wipers:[['Report date','Employee Full Name','Wipers Accepted','Wipers Offered'],['Demo week','alex rivera','8','15'],['Demo week','JORDAN BROOKS','6','13'],['Demo week','Drew Palmer','12','20'],['Demo week','Sam Walker','7','14'],['Demo week','Robin Ellis','3','9']],weekly:[['Date','Sheet','Name','Consumer Opportunities','Consumer Appointments','Consumer Appointment Rate','Insurance Opportunities','Insurance Appointments','Commercial Opportunities','Commercial Appointments','Wiper Jobs','Wiper Count','Wiper Rate','ACD Calls'],['1/4/2026','Original Coach','Prior Representative','27','18','0.6667','12','10','3','2','14','7','0.5','48'],['','','','','','','','','','','','','','']]};
   for(const key of Object.keys(definitions)){const s=state.sources[key];s.rows=data[key];s.fileName='Demo_'+key+'.csv';s.format='Synthetic demo';$('filename-'+key).textContent=s.fileName;$('filesub-'+key).textContent='Synthetic example · Click to replace';reAnalyze(key);}
-  const d=new Date();$('publicationDate').value=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');syncButtons();status('Demo mode: these are invented example names and statistics, not your uploaded reports.');build();
+  if(!$('publicationDate').value)setPublicationDate(lastSaturday());
+  syncButtons();status('Demo mode: these are invented example names and statistics, not your uploaded reports.');build();
 }
 createCards();
 $('buildBtn').addEventListener('click',()=>build());$('resetBtn').addEventListener('click',reset);$('demoBtn').addEventListener('click',demo);$('updateMode').addEventListener('change',()=>setMode($('updateMode').value));$('publicationDate').addEventListener('input',invalidate);$('includeWiperOnly').addEventListener('change',invalidate);$('addNew').addEventListener('change',invalidate);$('carryCoach').addEventListener('change',invalidate);$('finalizeModifyBtn').addEventListener('click',finalizeModify);
@@ -347,6 +544,12 @@ for(const id of ['searchInput','coachFilter','matchFilter','pageSize'])$(id).add
 $('prevPage').addEventListener('click',()=>{state.page--;renderPreview();$('previewTableWrap').scrollTop=0;});$('nextPage').addEventListener('click',()=>{state.page++;renderPreview();$('previewTableWrap').scrollTop=0;});
 for(const id of ['reviewFilter','reviewSearch'])$(id).addEventListener(id==='reviewSearch'?'input':'change',()=>{state.reviewPage=1;renderReview();});
 $('reviewPrev').addEventListener('click',()=>{state.reviewPage--;renderReview();});$('reviewNext').addEventListener('click',()=>{state.reviewPage++;renderReview();});
+$('publicationDate').addEventListener('input',describeDate);
+$('lastSaturday').addEventListener('click',()=>setPublicationDate(lastSaturday()));
+setPublicationDate(lastSaturday());
+if(window.WeeklyStitch&&window.WeeklyStitchUI){
+  window.WeeklyStitchUI.mount({checkReportFile,parseTextInWorker,downloadBlob,useCombinedSource,iconUpload,lastSaturday,setPublicationDate});
+}
 // Small public test surface: no storage and no network access.
 window.addEventListener('coachtools-stats-directory-change',()=>{invalidate();window.dispatchEvent(new CustomEvent('weekly-builder-sources-change'));});
 window.WeeklyBuilder={getSources:()=>state.sources,getStats:()=>state.result?.stats||null,getResult:()=>state.result,isStale:()=>state.stale,getMode:()=>state.mode,isModifyFinalized:()=>state.modifyFinalized,getExportFileName:weeklyExportFileName,version:'1.2'};

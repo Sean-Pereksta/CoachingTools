@@ -1,4 +1,17 @@
-# Weekly Data Builder: manager groups and saved names
+# Weekly Data Builder
+
+## Choose a publication date
+
+The builder opens with the Saturday that ended the previous Sunday–Saturday week in your local calendar. If today is Saturday, it selects seven days ago. Pick any date in the calendar or click **Last Saturday** to restore the default. Switching workspaces keeps your choice. **Reset** in Weekly report restores the default. Changes to the date invalidate earlier weekly results, including finalized Modify exports. Update Names still works without a date.
+
+## Combine files
+
+1. Choose **Combine files**. Enter two or three header names from left to right, such as **Coach**, **Name**, **Calls**. You can also paste two or three header cells from Excel into the first box. Each name must match a whole cell. Case, extra whitespace and intervening columns do not matter.
+2. Drop multiple CSV, TSV, TXT or XLSX files together, select more files, or paste tables with their headers. Each input can be up to 50 MB. Processing is local and sequential. Every visible Excel worksheet is scanned. Use **Cancel** to stop a batch and keep the inputs.
+3. Click **Combine files**. Review the header row, row count and any issues per table. Remove unwanted files or uncheck worksheets and combine again. Files without matching headers are skipped. Repeated headers start a new block. A header with all requested names in the wrong order stops that block until the next valid header.
+4. Choose **Export combined CSV** for the full table. **Add publication date column** optionally appends the shared date without replacing source dates. To continue in Weekly report, select the appropriate source and click **Use as source**. Review source columns and choose one period if prompted. The weekly report applies its usual matching and duplicate handling.
+
+The combined table keeps input order, duplicate records, zeroes and all nonblank rows below the header, including totals and footers. Columns align by header name and occurrence. New fields appear on the right and missing values stay blank. Populated unnamed fields get a column label. The builder also recognizes grouped appointment metrics and the two standard unlabeled Opportunity layouts. The CSV protects formula-like text and uses saved workbook values. The original files stay unchanged.
 
 ## Using the update
 
@@ -30,4 +43,4 @@ Settings belong to the current browser profile/origin. Browser data clearing, pr
 
 Run `node --test tests/weekly-data-builder-manager-settings.test.cjs` from the repository root. Tests use synthetic names/statistics and the actual inline WeeklyCore engine. Uploaded production CSVs are not committed.
 
-Run `npm run test:weekly-integrity` from `CoachTools` for source combinations, optional history, generated weekly columns, coach sorting/grouping, export round trips, name formatting, and readiness checks.
+Run `npm run test:weekly-integrity` from `CoachTools` for source combinations, optional history, generated weekly columns, coach sorting/grouping, export round trips, name formatting, readiness checks and bulk stitching. With Playwright and Chromium available, run `npm run test:weekly-browser` for date controls, workflow switching, exports and combined source handoff. Set `CHROMIUM_CHANNEL=chrome` to use installed Chrome.
