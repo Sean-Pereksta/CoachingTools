@@ -288,6 +288,7 @@
     const sourceVariants = new WeakMap();
     const nameBindings = new Map();
     const focusTargets = new Map();
+    const dateMappings = new Map();
 
     function notify() {
       onChange?.(config);
@@ -365,18 +366,27 @@
       return card;
     }
 
-    function fieldSpecs(owner) {
-      const specs = [['name', 'Representative names']];
-      if (owner) {
-        if (owner.calculation === 'value') specs.push(['value', 'Numbers to score']);
-        if (owner.calculation === 'ratio') specs.push(['numerator', 'Number to divide'], ['denominator', 'Number to divide by']);
-        if (owner.calculation === 'contains') specs.push(['text', 'Text to check']);
-        if (owner.dateMode !== 'none' || owner.aggregate === 'latest' &&
-          (owner.calculation === 'value' || owner.calculation === 'ratio')) specs.push(['date', 'Dates for each row']);
-      }
-      return specs;
-    }
+    function mappedFields(stat, create) {
+      const fields = [create('name', 'Representative names')];
+      if (!stat) return fields;
+      const numeric = stat.calculation === 'value' || stat.calculation === 'ratio';
+      if (stat.calculation === 'value') fields.push(create('value', 'Numbers to score'));
+      if (stat.calculation === 'ratio') fields.push(create('numerator', 'Number to divide'), create('denominator', 'Number to divide by'));
+      if (stat.calculation === 'contains') fields.push(create('text', 'Text to check'));
 
+      // Build a column picker only when needed. Reuse it across date mode changes,
+      // but replace the binding when loaded columns or the source change.
+      const slot = node('div', {});
+      slot.style.minWidth = '0';
+      const sync = () => {
+        slot.hidden = stat.dateMode === 'none' && !(numeric && stat.aggregate === 'latest');
+        if (!slot.hidden && !slot.firstChild) slot.append(create('date', 'Dates for each row'));
+      };
+      dateMappings.set(stat, sync);
+      sync();
+      fields.push(slot);
+      return fields;
+    }
 
     function workbookField(source, key, label, id) {
       const isName = key === 'name';
@@ -397,22 +407,31 @@
           headerMatch: locator.headerMatch ?? 'exact', stop: isName || next === 'header' ? 'blank' : 'sheet',
           count: locator.count ?? 30
         };
-        patch(source.fields, key, nextLocator, modeKey);
+        patch(source.fields, key, nextLocator);
+        refreshField(modeKey);
       }), modeKey);
 
       function update(part, value, refreshKey) {
         locator.stop ??= stop;
         locator[part] = value;
-        patch(source.fields, key, locator, refreshKey);
+        patch(source.fields, key, locator);
+        if (refreshKey) refreshField(refreshKey);
+      }
+
+      function refreshField(focus) {
+        fieldset.replaceWith(workbookField(source, key, label, id));
+        focusTargets.get(focus)?.focus();
       }
 
       function picker(part) {
         const label = part === 'range' ? 'Pick range' : 'Pick cell';
         const control = focusKey(button(label, () => openPicker(container, usableBooks, source, locator[part],
           part === 'range', control, (value, book, sheet) => {
+            const fillSource = !source.workbookContains.trim() || !source.sheetName.trim();
             if (!source.workbookContains.trim()) source.workbookContains = filenameStem(book.name);
             if (!source.sheetName.trim()) source.sheetName = sheet.name;
-            update(part, value, pickerKey);
+            update(part, value, fillSource ? null : pickerKey);
+            if (fillSource) render(pickerKey);
           })), pickerKey);
         control.disabled = !usableBooks.length;
         if (control.disabled) control.title = 'Upload a sample workbook to use the cell picker.';
@@ -454,8 +473,9 @@
         }
       }
 
-      return node('fieldset', { className: 'rbo-column-rule' },
+      const fieldset = node('fieldset', { className: 'rbo-column-rule' },
         node('legend', { textContent: label }), node('div', { className: 'rbo-grid' }, ...controls));
+      return fieldset;
     }
 
     function workbookControls(source, stat, id) {
@@ -474,7 +494,7 @@
             source.sheetMode, value => patch(source, 'sheetMode', value))),
           field('Worksheet name or part of it', sheetName)),
         ...(!usableBooks.length ? [muted('Upload a sample workbook above to browse worksheets and select cells.')] : []),
-        ...fieldSpecs(stat).map(([key, label]) => workbookField(source, key, label, id))
+        ...mappedFields(stat, (key, label) => workbookField(source, key, label, id))
       ];
     }
 
@@ -488,7 +508,7 @@
           if (!byValue.has(value)) byValue.set(value, item.label ? item.label + ' (' + item.column + ')' : 'Column ' + item.column);
         }
       }
-      return fieldSpecs(stat).map(([key, label]) => {
+      return mappedFields(stat, (key, label) => {
         const value = typeof source.fields[key] === 'string' ? source.fields[key] : '';
         const update = next => patch(source.fields, key, next);
         if (!byValue.size) {
@@ -653,15 +673,23 @@
           value => patch(stat, property, value, selectKey)), selectKey));
       };
       const calculation = [selector('How do you get the value?', 'calculation', calculations)];
-      const options = [selector('Which dates should count?', 'dateMode', dateModes)];
+      const dateMode = choices(dateModes, stat.dateMode, value => {
+        patch(stat, 'dateMode', value);
+        dateMappings.get(stat)();
+        for (const control of fixedDates) control.hidden = value !== 'fixed';
+        advanced.querySelector('summary').textContent = optionsLabel();
+      });
+      const options = [field('Which dates should count?', dateMode)];
       if (stat.calculation === 'value' || stat.calculation === 'ratio') {
         options.push(selector('If a representative has multiple rows', 'aggregate', aggregates),
           selector('Display values as', 'format', [['auto', 'Automatic'], ['number', 'Number'], ['percent', 'Percentage']]));
       }
-      if (stat.dateMode === 'fixed') {
-        options.push(field('From date', input(stat.startDate, value => patch(stat, 'startDate', value), { type: 'date' })),
-          field('Through date', input(stat.endDate, value => patch(stat, 'endDate', value), { type: 'date' })));
-      }
+      const fixedDates = [
+        field('From date', input(stat.startDate, value => patch(stat, 'startDate', value), { type: 'date' })),
+        field('Through date', input(stat.endDate, value => patch(stat, 'endDate', value), { type: 'date' }))
+      ];
+      for (const control of fixedDates) control.hidden = stat.dateMode !== 'fixed';
+      options.push(...fixedDates);
       if (stat.calculation === 'contains') {
         const phrases = node('textarea', { value: stat.phrases ?? '', rows: 2,
           placeholder: '"Coaching complete" "Follow-up logged"' });
@@ -689,10 +717,16 @@
         options.push(numberField('Points added for a missing value', stat, 'missingPoints', { min: 0, step: 'any' }));
       }
 
-      const hasOptions = stat.dateMode !== 'none' || stat.missing === 'penalty' ||
-        (stat.calculation === 'value' || stat.calculation === 'ratio') &&
-        (stat.aggregate !== 'average' || stat.format !== 'auto');
-      const optionsLabel = 'Dates, display, and missing values' + (hasOptions ? ' (customized)' : '');
+      function optionsLabel() {
+        const customized = stat.dateMode !== 'none' || stat.missing === 'penalty' ||
+          (stat.calculation === 'value' || stat.calculation === 'ratio') &&
+          (stat.aggregate !== 'average' || stat.format !== 'auto');
+        return 'Dates, display, and missing values' + (customized ? ' (customized)' : '');
+      }
+      const advanced = disclosure(optionsLabel(), advancedRules.has(key), open => {
+        if (open) advancedRules.add(key);
+        else advancedRules.delete(key);
+      }, node('div', { className: 'rbo-grid' }, ...options));
       return [
         node('div', { className: 'rbo-rule-part' }, node('h4', { textContent: 'What are you scoring?' }),
           node('div', { className: 'rbo-grid' }, field('Rule name', focusKey(editName(stat), key + '-name')),
@@ -703,10 +737,7 @@
           node('div', { className: 'rbo-grid' }, ...scoring),
           muted(stat.scoring === 'award' ? 'The bonus or penalty applies once per person. The lowest overall score wins.' :
             'With 1 point per rank, first place adds 1 point and second place adds 2 points.')),
-        disclosure(optionsLabel, advancedRules.has(key), open => {
-          if (open) advancedRules.add(key);
-          else advancedRules.delete(key);
-        }, node('div', { className: 'rbo-grid' }, ...options))
+        advanced
       ];
     }
 
@@ -805,6 +836,7 @@
     function render(key) {
       nameBindings.clear();
       focusTargets.clear();
+      dateMappings.clear();
       const current = editorState.step;
       const nav = node('nav', { className: 'rbo-editor-steps' });
       nav.setAttribute('aria-label', 'Rule set steps');

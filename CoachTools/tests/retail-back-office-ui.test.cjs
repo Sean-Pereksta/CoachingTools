@@ -288,3 +288,73 @@ test('saved cards follow each picker and preserve draft safeguards', () => {
   assert.equal(cards('run-library')[0].getAttribute('aria-pressed'), 'true');
   assert.equal(cards('library')[1].getAttribute('aria-pressed'), 'true');
 });
+
+test('changes run dates and workbook column mappings without rebuilding the scoring step', () => {
+  const app = browser();
+  app.event('open-build', 'click');
+  app.event('editor-scoring', 'click');
+  const editor = app.get('editor');
+  const otherRule = editor.querySelectorAll('.rbo-rule')[1];
+  const mode = editor.querySelector('.rbo-editor-options select');
+  const dateField = () => [...editor.querySelectorAll('fieldset')].find(
+    item => item.querySelector('legend')?.textContent === 'Dates for each row');
+  function change(control, value, type = 'change') {
+    control.value = value;
+    control.dispatchEvent(new app.window.Event(type, { bubbles: true }));
+  }
+  change(mode, 'run');
+  assert.equal(editor.querySelector('.rbo-editor-options select'), mode);
+  change(dateField().querySelector('select'), 'column');
+  change(dateField().querySelector('input'), 'D', 'input');
+  change(mode, 'fixed');
+  const start = editor.querySelector('input[type="date"]');
+  assert.equal(start.closest('label').hidden, false);
+  change(start, '2026-11-01', 'input');
+  change(mode, 'none');
+  assert.ok(dateField().closest('[hidden]'));
+  assert.equal(start.closest('label').hidden, true);
+  change(mode, 'run');
+  assert.equal(dateField().closest('[hidden]'), null);
+  assert.equal(dateField().querySelector('input').value, 'D');
+  assert.equal(editor.querySelectorAll('.rbo-rule')[1], otherRule);
+  app.event('save', 'click');
+  const saved = JSON.parse(app.storage.get(libraryKey)).reports[0];
+  assert.equal(saved.stats[0].dateMode, 'run');
+  assert.equal(saved.stats[0].source.fields.date, 'D');
+  assert.equal(saved.stats[0].startDate, '2026-11-01');
+  const reopened = browser(saved);
+  reopened.event('open-build', 'click');
+  reopened.event('editor-scoring', 'click');
+  assert.equal(reopened.get('editor').querySelector('.rbo-editor-options select').value, 'run');
+});
+
+test('keeps dates for latest values and preserves stored headings while switching filters', () => {
+  const config = fixture();
+  config.stats[0].aggregate = 'latest';
+  config.stats[0].source.fields.date = 'D';
+  const app = browser(config);
+  app.event('open-build', 'click');
+  app.event('editor-scoring', 'click');
+  const editor = app.get('editor');
+  const mode = editor.querySelector('.rbo-editor-options select');
+  for (const value of ['run', 'none']) {
+    mode.value = value;
+    mode.dispatchEvent(new app.window.Event('change'));
+    const legend = [...editor.querySelectorAll('legend')].find(item => item.textContent === 'Dates for each row');
+    assert.ok(legend && !legend.closest('[hidden]'));
+  }
+
+  config.stats = [config.stats[1]];
+  const stored = browser(config);
+  stored.event('open-build', 'click');
+  stored.event('editor-scoring', 'click');
+  const rule = stored.get('editor').querySelector('.rbo-rule');
+  const filter = rule.querySelector('.rbo-editor-options select');
+  const heading = [...rule.querySelectorAll('input')].find(item => item.value === 'Incident Date');
+  for (const value of ['none', 'run']) {
+    filter.value = value;
+    filter.dispatchEvent(new stored.window.Event('change'));
+    assert.equal(rule.contains(heading), true);
+    assert.equal(!!heading.closest('[hidden]'), value === 'none');
+  }
+});
