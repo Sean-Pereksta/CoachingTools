@@ -440,6 +440,6 @@ function table(result,q,keys,controls=false,withVolume=false){
   walk(rows,0,[],withVolume&&!controls&&usePhraseVolume(q,keys)?result.events:null);
   return out;
 }
-const api={DAY,WEEK,fold,date,list,matcher,phraseTitle,phraseRules,phraseScores,compile,index,analyze,visibleResults,filterGroups,numericValue,numericTest,table,mean,rate,correlation,summarize,split,count};
+const api={DAY,WEEK,fold,date,list,matcher,phraseTitle,phraseRules,phraseScores,compile,index,analyze,visibleResults,filterGroups,numericValue,numericTest,table,mean,rate,correlation,summarize,dimensions,split,count};
 if(typeof module==='object')module.exports=api;else root.ResearchImpact=api;
 })(globalThis);

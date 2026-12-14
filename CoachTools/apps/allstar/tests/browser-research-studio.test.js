@@ -440,6 +440,13 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
  assert.equal(await field('showVolume').isChecked(),false);
  await field('showVolume').check();
  assert.deepEqual(await phraseVolume(personRow),['1','6']);
+ await personRow.locator('.ri-dig-volume').last().click();
+ const volumeDig=p.locator('#ri dialog.ri-dig');
+ await volumeDig.locator('tbody tr').first().waitFor();
+ assert.equal(await volumeDig.locator('[data-dig=phrase]').inputValue(),'Discovery');
+ assert.equal(await volumeDig.locator('tbody tr').count(),6);
+ assert.doesNotMatch(await volumeDig.locator('tbody').innerText(),/Booking skills/);
+ await volumeDig.locator('[data-dig=close]').click();
  assert.deepEqual(await phraseVolume(p.locator('#ri-data tfoot')),['21','21']);
  await p.locator('#ri-data th.ri-volume button').first().click();
  assert.deepEqual(await phraseVolume(p.locator('#ri-data tbody tr').first()),['1','6']);
@@ -513,6 +520,22 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
  assert.equal(await p.locator('#ri-data tfoot').count(),0);
  await field('totals').check();
  assert.match(await footer(),/65 sessions · 65 valid reps.*65 sessions · 65 valid reps/s);
+ // Dig respects table filters across pages and the native Retail Weekly Stats calendar.
+ await click('dig','all');
+ const nativeDig=p.locator('#ri dialog.ri-dig'),nativeGrid=nativeDig.locator('[data-dig=grid]');
+ await nativeGrid.locator('tbody tr').first().waitFor();
+ assert.equal(await nativeGrid.locator('tbody tr').count(),40);
+ await nativeDig.locator('[data-dig=next]').click();assert.equal(await nativeGrid.locator('tbody tr').count(),25);
+ await nativeDig.locator('[data-dig=phrase]').selectOption('Booking');
+ await nativeDig.locator('[data-dig="1"]').click();
+ assert.match(await nativeGrid.innerText(),/Consumer Appointments.*Consumer Opportunities.*Before.*After/s);
+ const [nativeFile]=await Promise.all([p.waitForEvent('download'),nativeDig.locator('[data-dig=export]').click()]);
+ const evidence=await p.evaluate(b=>{
+  const wb=XLSX.read(b,{type:'base64'}),lines=XLSX.utils.sheet_to_json(wb.Sheets['Statistic inputs']);
+  return [XLSX.utils.sheet_to_json(wb.Sheets['Matching activity']).length,lines.length,...lines.slice(0,2).map(x=>[x.Window,x['Consumer Appointments'],x['Consumer Opportunities'],x['Row rate %']])];
+ },fs.readFileSync(await nativeFile.path()).toString('base64'));
+ assert.deepEqual(evidence,[65,130,['Before',20,100,20],['After',22,100,22]]);
+ await nativeDig.locator('[data-dig=close]').click();
  await click('next');assert.equal(await p.locator('#ri-data tbody tr').count(),5);
  assert.match(await footer(),/65 sessions · 65 valid reps/);
  await p.locator('#ri-search').fill('Member 6');
@@ -761,6 +784,62 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
  await click('save');await savedStudy();assert.match(await p.locator('#ri .ri-save-warning').innerText(),/Result not saved/);
  await click('locateStudy');assert.match(await card.innerText(),/Offer trend v4.*Open study/s);
  await card.locator('[data-act=load]').click();assert.equal(await field('title').inputValue(),'Offer trend v4');
+ // Dig uses every matching session, including ones beyond a phrase’s first scored date.
+ await click('home');await click('start','count');
+ const digBook={
+  Visits:[['Representative','Coach','Coaching Date','Description','Session ID'],
+    ['Taylor Lake','North','2026-11-11','Offered <cash> appointment & discovery','A'],
+    ['Taylor Lake','North','2026-11-12','A second appointment','B'],
+    ['Taylor Lake','North','2026-11-12','A second appointment','B'],
+    ['Avery Lake','South','2026-11-12','Discovery question','C'],
+    ['Avery Lake','South','2026-11-12','No match','D']],
+  Numbers:[['Representative','Date','Cash Appointments','Cash Opportunities'],
+    ['Taylor Lake','2026-11-10',2,5],['Taylor Lake','2026-11-11',1,5],['Avery Lake','2026-11-12',0,2]]
+ };
+ await upload('source',digBook);await field('source').selectOption(tab('Visits'));await field('title').fill('Dig test');
+ await field('count').selectOption('phrases');await field('phrases.0.terms').fill('appointment');
+ await click('phraseAdd');await field('phrases.1.terms').fill('discovery');
+ await click('addStat');await field('stats.0.source').selectOption(tab('Numbers'));await field('stats.0.calculation').selectOption('ratio');
+ await field('stats.0.numerator').selectOption('Cash Appointments');await field('stats.0.denominator').selectOption('Cash Opportunities');
+ await field('timing').selectOption('week');await field('display').selectOption('table');await click('run');
+ const digDialog=p.locator('#ri dialog.ri-dig'),dig=k=>digDialog.locator('[data-dig="'+k+'"]');
+ const digRows=dig('grid').locator('tbody tr');
+ const openDig=async()=>{await click('dig','all');await dig('export').waitFor();await digRows.first().waitFor()};
+ await openDig();assert.equal(await digRows.count(),3);
+ assert.equal(await dig('grid').locator('mark').count(),4);
+ assert.match(await dig('grid').innerText(),/Offered <cash> appointment & discovery/);
+ assert.doesNotMatch(await dig('grid').innerText(),/No match/);
+ await dig('coach').selectOption('North');await dig('phrase').selectOption('appointment');assert.equal(await digRows.count(),2);
+ await dig('1').click();assert.equal(await digRows.count(),2);
+ assert.match(await dig('grid').innerText(),/Cash Appointments.*Cash Opportunities/s);
+ const digExport=async()=>{
+  const [file]=await Promise.all([p.waitForEvent('download'),dig('export').click()]);
+  return p.evaluate(b=>{
+   const book=XLSX.read(b,{type:'base64'});
+   return Object.fromEntries(book.SheetNames.map(k=>[k,XLSX.utils.sheet_to_json(book.Sheets[k])]));
+  },fs.readFileSync(await file.path()).toString('base64'));
+ };
+ const digData=await digExport();
+ assert.deepEqual(digData['Matching activity'].map(x=>x.Description),['Offered <cash> appointment & discovery','A second appointment']);
+ assert.deepEqual(digData['Statistic inputs'].map(x=>[x['Cash Appointments'],x['Cash Opportunities'],x['Row rate %'],x['Period value %'],x['Source row']]),[[2,5,40,30,2],[1,5,20,30,3]]);
+ await dig('close').click();await field('keys.0').selectOption('coach');
+ await p.locator('#ri-data .ri-dig-row[aria-label="Dig into South"]').click();
+ await digRows.first().waitFor();assert.equal(await digRows.count(),1);assert.match(await dig('grid').innerText(),/Avery Lake/);
+ await dig('1').click();assert.match(await dig('grid').innerText(),/0\s+2\s+0\s+0/);
+ await dig('close').click();await click('save');await p.locator('#ri [data-act=locateStudy]').waitFor();
+ await p.reload();await p.waitForFunction(()=>state.startup.completed);
+ await p.locator('[data-as-section="Research"]').first().click();await click('saved');await p.locator('#ri-library').fill('Dig test');await click('past');
+ await openDig();await dig('rep').selectOption('Taylor Lake');await dig('phrase').selectOption('appointment');
+ assert.deepEqual(await digExport(),digData);
+ await dig('close').click();await click('home');await click('start','count');await upload('source',digBook);
+ await field('source').selectOption(tab('Numbers'));await field('count').selectOption('ratio');
+ await field('field').selectOption('Cash Appointments');await field('den').selectOption('Cash Opportunities');
+ await click('run');await p.locator('#ri-data tbody tr').first().waitFor();await p.locator('#ri-search').fill('Taylor');await openDig();
+ assert.equal(await digRows.count(),2);assert.match(await dig('grid').innerText(),/Cash Appointments.*Cash Opportunities.*40.*20/s);
+ await dig('search').fill('2026-11-11');
+ await p.waitForFunction(()=>document.querySelectorAll('#ri dialog.ri-dig tbody tr').length===1);
+ assert.equal((await digExport())['Matching activity'].length,1);
+ await dig('close').click();
  assert.deepEqual(errors,[]);console.log('Research studio browser checks passed.');
  }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});

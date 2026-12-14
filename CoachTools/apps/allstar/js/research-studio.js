@@ -154,6 +154,7 @@ function back(){
   if(scroller())scroller().scrollTop=prior.top;
 }
 function frame(body,action='',tab='new'){
+  host.querySelector('dialog.ri-dig')?.close();
   disposeStudyView();
   show();delete modal.dataset.riPanel;host.dataset.page=tab;
   if(!host.querySelector('main')){
@@ -918,7 +919,7 @@ async function performanceIndex(s,pause,stop,people){
         yield:yieldToBrowser,cancelled:stop,progress
       });
     }
-    const metric=D.normalizeMetric(m),extras=heads(src).filter(h=>!pack.config.fields[h]);
+    const metric=D.normalizeMetric(m),spec=ResearchDig.inputSpec(metric),extras=heads(src).filter(h=>!pack.config.fields[h]);
     const labels=new Map(),cfg=pack.config;
     
     if(extras.length){
@@ -933,11 +934,13 @@ async function performanceIndex(s,pause,stop,people){
       const v=D.measure(o,metric);
       if(m.startDate&&o.period.start<m.startDate||m.endDate&&o.period.end>m.endDate)continue;
       points.push({id:o.repId,rep:o.rep,t:direct&&!['day','person'].includes(q.timing)?reportingWeek(o.period.startMs):o.period.startMs,coach:o.coach,manager:o.manager,value:v.value,n:v.numerator,d:v.denominator,reason:v.reason,
+        inputs:{spec,rows:[[o.provenance?.row,o.provenance?.sourceDate??o.period.start,...spec.names.map(k=>o.values[k]?.raw??o.values[k]?.value)]]},
         raw:{...labels.get(o.repId+'|'+o.period.key),...Object.fromEntries(Object.entries(o.values).map(([k,c])=>[k,c.value]))}});
       if(points.length%1500===0)await pause();
     }
   }else{
     const identity=identityResolver(s,s.dateColumn,people),parts=new Map(),undated=q.timing==='person';
+    const spec=ResearchDig.inputSpec(m);
     let n=0;for(const r of I.rows(src)){
       if(++n%1500===0)await pause();
       const e=identity(r);if(e.outside||!e.id||(!undated||s.aggregate==='latest')&&!finite(e.t))continue;
@@ -948,10 +951,12 @@ async function performanceIndex(s,pause,stop,people){
           s.weekLabel==='publication'?e.t+Number(s.offsetDays)*E.DAY:reportingWeek(e.t);
       }
       const key=e.id+'|'+e.t;
-      if(!parts.has(key))parts.set(key,{...e,raw:r,records:[],latest:-Infinity});
+      if(!parts.has(key))parts.set(key,{...e,raw:r,records:[],latest:-Infinity,inputs:{spec,rows:[]}});
       const part=parts.get(key);
-      if(s.aggregate==='latest'&&instant>=part.latest){part.latest=instant;part.raw=r}
+      if(s.aggregate==='latest'&&instant>=part.latest){part.latest=instant;part.raw=r;part.inputs.latest=part.inputs.rows.length}
       part.records.push(r);
+      // Keep only the selected inputs before per-person/period aggregation.
+      part.inputs.rows.push([r._riRow??r._dsRow??n,E.date(instant),...spec.names.map(k=>r[k])]);
     }
     for(const p of parts.values()){
       const records=p.records;delete p.records;delete p.latest;
@@ -1181,11 +1186,16 @@ function drawPhraseTable(el,ranked){
       header.push('<th scope="col" class="ri-volume"><button type="button" data-act="sort" data-i="'+col+'" aria-label="Sort by '+html(title)+' volume">Volume '+(sortBy===col?(ascending?'↑':'↓'):'↕')+'</button></th>');
     }
   }
-  function values(v,total=false){
+  function values(v,total=false,row='all'){
+    function digVolume(value,i){
+      if(!value)return fmt(value);
+      const label='Dig into '+E.phraseTitle(q.phrases[i]);
+      return '<button type="button" class="ri-dig-volume" data-act="dig" data-i="'+row+':'+i+'" title="'+html(label)+'" aria-label="'+html(label)+' · '+fmt(value)+'">'+fmt(value)+'</button>';
+    }
     return visible.map(j=>{
-      if(phraseCounts())return '<td class="ri-change">'+fmt(v[j])+'</td>';
+      if(phraseCounts())return '<td class="ri-change">'+digVolume(v[j],j-1)+'</td>';
       const offset=(j-1)%stride,base=j-offset,i=(base-1)/stride,change=paired&&!offset;
-      if(offset===stride-2)return '<td class="ri-volume" title="'+html(E.phraseTitle(q.phrases[i]))+'">'+fmt(v[j])+'</td>';
+      if(offset===stride-2)return '<td class="ri-volume">'+digVolume(v[j],i)+'</td>';
       const color=change&&v[j]?((stat.lower?-1:1)*v[j]>0?'positive':'negative'):'';
       const u=unit(focus,change),value=fmt(v[j],q.hidePct&&u==='%'?'':u,change,Number(q.precision??2));
       const sessions=v[base+stride-2],reps=v[base+stride-1];
@@ -1199,7 +1209,7 @@ function drawPhraseTable(el,ranked){
   el.innerHTML='<div class="ri-scroll"><table class="ri-phrase-table"><caption>'+html(stat?.name||'Matching activity')+' · '+metric+' by phrase</caption>'+
     '<thead><tr>'+(ranked?'<th>Rank</th>':'')+'<th>'+button('sort',q.keys.length===1?group:'Group','',0)+'</th>'+header.join('')+'</tr></thead><tbody>'+
     filtered.slice(page*60,page*60+60).map(({r,i,v,rank})=>'<tr data-act="detail" data-i="'+i+'">'+(ranked?'<td>'+rank+'</td>':'')+
-      '<td class="ri-phrase-group">'+(r.depth<q.keys.length-1?button('collapse',collapsed.has(JSON.stringify(r.path))?'+':'−','',i):'')+button('detail',v[0],'',i)+'</td>'+values(v)+'</tr>').join('')+
+      '<td class="ri-phrase-group">'+(r.depth<q.keys.length-1?button('collapse',collapsed.has(JSON.stringify(r.path))?'+':'−','',i):'')+button('detail',v[0],'',i)+digRow(i,v[0])+'</td>'+values(v,false,i)+'</tr>').join('')+
     '</tbody>'+(q.totals?'<tfoot><tr>'+(ranked?'<td></td>':'')+'<td class="ri-phrase-group">Phrase totals</td>'+values(phraseValues(phraseTotal()),true)+'</tr></tfoot>':'')+
     '</table></div>'+pagination(filtered.length);
   const box=el.querySelector('.ri-scroll');box.scrollLeft=left;box.scrollTop=top;
@@ -1589,7 +1599,7 @@ function present(){
     (hasPlot()?plotShell():'')+
     resultList()+
    '<small>'+html(new Date(result.at).toLocaleString())+' · '+result.duplicates+' duplicate sessions skipped. '+(s?'¹ Matching activity per selected reference. Overlapping groups can share representatives. Overall is calculated separately.':'')+'</small>',
-   (q.reportSource?'':button('scoreStudy','Use in Back Office'))+button('save','Save study')+button('run','Refresh')+button('export','Export','primary'),'results');
+   (q.reportSource?'':button('scoreStudy','Use in Back Office'))+button('save','Save study')+button('run','Refresh')+'<button type="button" data-act="dig" data-i="all" class="ri-dig-open">'+icon('search')+' Dig</button>'+button('export','Export','primary'),'results');
   host.dataset.page='results';paintStudy(all);if(snapshot)notice('Saved snapshot · '+new Date(result.at).toLocaleString());
   drawTable();
 }
@@ -1606,7 +1616,7 @@ function drawTable(){
   page=Math.max(0,Math.min(page,Math.ceil(filtered.length/60)-1));
   if(phraseGrid())return drawPhraseTable(el,ranked);
   el.innerHTML='<div class="ri-scroll"><table>'+(simple?'<caption>'+html(metric)+'</caption>':'')+'<thead><tr>'+(ranked?'<th>Rank</th>':'')+head.map((h,i)=>'<th>'+button('sort',h,'',i)+'</th>').join('')+'</tr></thead><tbody>'+
-    filtered.slice(page*60,page*60+60).map(({r,i,v,rank})=>'<tr data-act="detail" data-i="'+i+'">'+(ranked?'<td>'+rank+'</td>':'')+v.map((x,j)=>'<td>'+(j?renderCell(x,j):(r.depth<q.keys.length-1?button('collapse',collapsed.has(JSON.stringify(r.path))?'+':'−','',i):'')+button('detail',x,'',i))+'</td>').join('')+'</tr>').join('')+
+    filtered.slice(page*60,page*60+60).map(({r,i,v,rank})=>'<tr data-act="detail" data-i="'+i+'">'+(ranked?'<td>'+rank+'</td>':'')+v.map((x,j)=>'<td>'+(j?renderCell(x,j):(r.depth<q.keys.length-1?button('collapse',collapsed.has(JSON.stringify(r.path))?'+':'−','',i):'')+button('detail',x,'',i)+digRow(i,x))+'</td>').join('')+'</tr>').join('')+
     '</tbody>'+(q.totals?'<tfoot><tr>'+(ranked?'<td></td>':'')+cells(resultTable(['overall'])[0]).map((x,i)=>'<td>'+renderCell(x,i)+'</td>').join('')+'</tr></tfoot>':'')+'</table></div>'+pagination(filtered.length);
 }
 
@@ -1616,6 +1626,27 @@ function pop(title,body){
   host.append(d);d.showModal();d.onclose=()=>d.remove();
 }
 function plain(a){return '<div class="ri-scroll"><table>'+a.map(row=>'<tr>'+row.map(v=>'<td>'+html(v??'—')+'</td>').join('')+'</tr>').join('')+'</table></div>'}
+function digRow(i,name){
+  return '<button type="button" data-act="dig" data-i="'+i+'" class="ri-dig-row" aria-label="Dig into '+html(name)+'" title="Dig into supporting rows">'+icon('search')+'</button>';
+}
+function dig(target){
+  const [k,phraseIndex]=target.split(':');
+  if(!result||result.scope!==scope())return notice('The data view changed. Run research again.');
+  const data=result,study=q,term=E.fold(search),control=k==='control';
+  let groups=null,recordMatch;
+  if(k!=='all'&&!control)groups=[rows[+k]];
+  else if(term&&!control&&q.display==='records'){
+    const fields=q.recordFields?.length?q.recordFields:textFields(q.source);
+    recordMatch=e=>E.fold([e.rep,e.coach,E.date(e.t),...fields.map(f=>e.raw[f])].join(' ')).includes(term);
+  }else if((term||q.valueFilters?.length)&&!control){
+    groups=rows.filter(r=>(q.display!=='ranked'||r.depth===q.keys.length-1)&&E.fold(r.path.join(' / ')).includes(term));
+  }
+  const name=q.title||q.stats[q.focus]?.name||I.label(q.source);
+  const title=name+(control?' · Comparison group':groups?.length===1?' · '+groups[0].path.join(' / '):'');
+  ResearchDig.open({host,q,result,groups,control,title,recordMatch,label:I.label,pause:yieldToBrowser,
+    initialPhrase:phraseIndex!==undefined?E.phraseTitle(q.phrases[phraseIndex]):groups?.length===1?groups[0].path[q.keys.indexOf('type')]:null,
+    valid:()=>!host.hidden&&study===q&&data===result&&data.scope===scope()});
+}
 function detail(k,from=0){
   const a=k==='all'?(q.stats.length?result.anchors:result.events):k==='control'?result.controls:k.startsWith('heat')?E.table(result,q,['coach','type']).filter(a=>a.depth)[+k.slice(4)].part:rows[+k].part.length?rows[+k].part:rows[+k].volumePart||[];
   const markup=a.slice(from,from+30).map(e=>{
@@ -1625,7 +1656,7 @@ function detail(k,from=0){
       (e.w||[]).map((w,i)=>'<h4>'+html(q.stats[i].name)+' · '+html(w.issue||fmt(around()?w.change:w.y,unit(i,around()),around()))+'</h4><p>'+w.gaps+' gaps · '+(e.other||0)+' additional matches through follow-up '+(e.overlap?' · Overlapping windows':'')+'</p>'+plain([['Window','Start','Value','Numerator','Denominator','Reason'],...periodRows(w)])).join('')+
       '<details><summary>Activity fields</summary>'+Object.entries(e.raw).filter(([k])=>!k.startsWith('_')).map(([k,v])=>'<p><strong>'+html(k)+'</strong> '+highlight(v)+'</p>').join('')+'</details></article>';
   }).join('');
-  pop('Supporting records · '+a.length,markup+(from?button('moreDetail','Previous','',k+':'+(from-30)):'')+(from+30<a.length?button('moreDetail','Next','',k+':'+(from+30)):''));
+  pop('Supporting records · '+a.length,(k.startsWith('heat')?'':button('dig','Dig into raw data','ri-dig-open',k))+markup+(from?button('moreDetail','Previous','',k+':'+(from-30)):'')+(from+30<a.length?button('moreDetail','Next','',k+':'+(from+30)):''));
 }
 function periodRows(w){
   return [['Before',w.before],['Event / reference',w.at?[w.at]:[]],['After / target',w.after],['Skipped',w.skipped]].flatMap(([k,a])=>a.map(p=>[k,E.date(p.t),p.value,p.n,p.d,p.reason]));
@@ -2148,6 +2179,7 @@ async function action(a,i,fromHistory=false){
     }
     case 'sort':ascending=sortBy===+i?!ascending:true;sortBy=+i;return drawTable();
     case 'collapse':{const key=JSON.stringify(rows[i].path);collapsed.has(key)?collapsed.delete(key):collapsed.add(key);return drawTable()}
+    case 'dig':return dig(i);
     case 'detail':return detail(i);
     case 'heat':return detail('heat'+i);
     case 'moreDetail':{const [k,n]=i.split(':');return detail(k,+n)}
