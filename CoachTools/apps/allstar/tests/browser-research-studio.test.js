@@ -603,6 +603,51 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
  await field('timing').selectOption('week');await field('stats.0.dateColumn').selectOption('Date');
  assert.equal(await field('coachField').inputValue(),'');assert.equal(await field('stats.0.coachField').inputValue(),'');
  await click('run');assert.match(await gridText(),/John Doe.*48%/s);
+ // A date is optional for phrase counts. A calendar chart uses the chosen column independently of table rows.
+ await click('home');await click('start','coach');
+ assert.equal(await field('activityDate').inputValue(),'Coaching Date');
+ await field('activityDate').selectOption('');await field('count').selectOption('phrases');
+ assert.equal(await field('activityDate').inputValue(),'');
+ assert.equal(await field('stats.0.source').count(),0);
+ await field('count').selectOption('sessions');await click('run');
+ await p.locator('#ri-data tbody tr').first().waitFor();
+ await click('edit');assert.equal(await field('activityDate').inputValue(),'');
+ await click('home');await click('start','count');
+ await upload('source',{
+  VisitsAlt:[['Representative','Occurred','Notes'],['Taylor Lake','2026-11-11','Book'],['Taylor Lake','2026-11-18','Book'],['Taylor Lake','','Book']],
+  ValuesAlt:[['Representative','Reported','Accepted','Opportunities'],['Taylor Lake','2026-11-04',2,10],['Taylor Lake','2026-11-11',4,10],['Taylor Lake','2026-11-18',7,10]]
+ });
+ await field('source').selectOption(tab('VisitsAlt'));await field('count').selectOption('phrases');
+ assert.equal(await field('activityDate').inputValue(),'');
+ assert(await p.locator('.ri-activity-dates + .ri-phrase-list').isVisible());
+ await field('phrases.0.terms').fill('Book');await field('totals').check();await click('run');
+ const phraseRow=()=>p.locator('#ri-data .ri-phrase-table tbody tr').first().innerText();
+ assert.match(await phraseRow(),/Taylor Lake\s+3/);assert.match(await p.locator('#ri-data tfoot').innerText(),/Phrase totals\s+3/);
+ await field('chart').selectOption('line');await field('chartAxis').selectOption('date');
+ await p.locator('#ri-viewer [data-act="jumpDate"]').click();
+ assert(await field('activityDate').evaluate(el=>document.activeElement===el));
+ await field('activityDate').selectOption('Occurred');
+ assert(await field('chartAxis').isVisible());assert.equal(await field('chartAxis').inputValue(),'date');
+ assert.equal(await field('keys.0').inputValue(),'rep');await click('run');
+ assert.match(await phraseRow(),/Taylor Lake\s+3/);
+ const datedPoints=()=>p.locator('#ri-viewer').evaluate(el=>el._ascViewer.current.visible.flatMap(s=>s.points.filter(p=>p.value!=null).map(p=>[p.label,p.value])));
+ assert.deepEqual(await datedPoints(),[['2026-11-11',1],['2026-11-18',1]]);
+ await field('chartAxis').selectOption('week');
+ assert.deepEqual(await datedPoints(),[['2026-11-08',1],['2026-11-15',1]]);
+ await click('edit');await click('addStat');await field('stats.0.source').selectOption(tab('ValuesAlt'));
+ await field('stats.0.calculation').selectOption('ratio');
+ await field('stats.0.numerator').selectOption('Accepted');await field('stats.0.denominator').selectOption('Opportunities');
+ await field('stats.0.dateColumn').selectOption('Reported');await field('timing').selectOption('around');
+ await click('jumpDate');assert.equal(await field('activityDate').inputValue(),'Occurred');
+ await click('run');assert.match(await phraseRow(),/\+50 pp/);
+ for(const timing of ['day','week']){
+  await click('edit');await field('timing').selectOption(timing);
+  assert.equal(await field('stats.0.dateColumn').inputValue(),'Reported');await click('run');
+  assert.match(await phraseRow(),/40%/);
+ }
+ await click('edit');await field('activityDate').selectOption('');await field('stats.0.dateColumn').selectOption('');
+ assert.equal(await field('timing').inputValue(),'person');assert.equal(await field('activityDate').inputValue(),'');
+ await click('run');assert.match(await phraseRow(),/43\.33%/);
  await click('classic');await p.locator('[data-close="researchModal"]').first().click();
   await p.locator('#researchModal').waitFor({state:'hidden'});
   // A missing historical coach column must also be optional in the guided editor.

@@ -47,10 +47,16 @@ function start(mode,reportSource,reportTitle){
   if(['compare','impact'].includes(mode))addStat();
   snapshot=false;result=null;edit();
 }
+function matchByPerson(){
+  q.timing='person';q.controls=false;q.offset=0;
+  q.anchor=scoring()||q.types.length>1?'byType':'first';
+  if(q.chart==='timeline')q.chart='bar';
+}
 function addStat(){
   const src=['weeklyRetail','weeklyReferral'].find(s=>heads(s).length)||'weeklyRetail';
   q.stats.push({source:src,name:'',field:'',kind:'number'});
-  q.chart='timeline';
+  if(q.activityDate===''||q.activityDate==null&&heads(q.source).length&&!dateColumn(q.source))matchByPerson();
+  if(q.timing==='around')q.chart='timeline';
 }
 function notice(s){const n=host.querySelector('[role=status]');if(n)n.textContent=s}
 function guard(fn){return async e=>{try{await fn(e)}catch(error){if(error.name!=='AbortError'){notice(error.message);if(!host.querySelector('[role=status]'))alert(error.message);console.error(error)}}}}
@@ -274,7 +280,7 @@ function breakdown(){
 function description(){
   const names=Object.fromEntries(dimensions());
   return (Object.fromEntries(counts)[q.count]||'Count')+' in '+I.label(q.source)+(!scoring()&&q.field?' · '+q.field:'')+
-    (scoring()?' · '+q.phrases.length+' comparisons':q.types.length?' matching '+q.types.map(t=>t.name).join(' or '):'')+
+    (scoring()?' · '+q.phrases.length+(q.phrases.length===1?' phrase':' phrases'):q.types.length?' matching '+q.types.map(t=>t.name).join(' or '):'')+
     q.filters.map((f,i)=>' '+(i?f.join:'where')+' '+f.fields.join(' / ')+' '+f.op+' '+E.list(f.terms).join(', ')).join('')+
     (q.start?' from '+q.start:'')+(q.end?' through '+q.end:'')+'. '+(q.stats.length?
     'Compare '+q.stats.map(s=>(s.name||'a statistic')+' in '+I.label(s.source)).join(' and ')+'. '+
@@ -350,7 +356,7 @@ function dateColumn(src){
 function datePicker(title,key,src,value){
   const fields=heads(src),start=I.info(src,q)?.bounds.s.c||0;
   const names=[...fields].sort((a,b)=>Number(/date|week|day/i.test(b))-Number(/date|week|day/i.test(a)));
-  return select(title,key,[['','Choose a date column'],...(value&&!names.includes(value)?[[value,value+' · missing']]:[]),...names.map(name=>[name,name+' ('+I.columnLetter(fields.indexOf(name)+start)+')'])],value);
+  return select(title,key,[['','No date column'],...(value&&!names.includes(value)?[[value,value+' · missing']]:[]),...names.map(name=>[name,name+' ('+I.columnLetter(fields.indexOf(name)+start)+')'])],value);
 }
 function weekLabel(s,c){
   if(s.dateColumn===c.dateField&&c.calendar?.reviewed&&c.calendar.frequency==='week')return c.calendar.label;
@@ -374,24 +380,34 @@ function setupDates(){
 function statDates(s,k,c){
   const weekly=(c||I.sheet(s.source))&&!['day','person'].includes(q.timing);
   const labels=[['contains','Within the reporting week'],['beginning','First day of the week'],['ending','Last day of the week'],['publication','Publication date']];
-  return '<div class="ri-dates">'+grid(datePicker('Statistic date column',k+'dateColumn',s.source,s.dateColumn),
+  return '<div class="ri-dates">'+grid(datePicker('Statistic date column (optional)',k+'dateColumn',s.source,s.dateColumn),
     weekly?select('Each date represents',k+'weekLabel',labels,s.weekLabel):'',
     weekly&&s.weekLabel==='publication'?input('Days from publication to week start',k+'offsetDays',s.offsetDays,'number','min="-365" max="365"'):'')+
-    '<small>'+html(q.timing==='day'?'Use the date in this column exactly, even for weekly uploads.':
+    '<small>'+html(q.timing==='person'?(s.aggregate==='latest'?'Use this column to find the latest row per person.':'All dates are included. Choose a dated match above to compare by day or week.'):
+      q.timing==='day'?'Use the date in this column exactly, even for weekly uploads.':
       weekly&&s.weekLabel==='ending'?'The statistic covers this date and the six days before it.':
       weekly&&s.weekLabel==='beginning'?'The statistic covers this date and the six days after it.':
       weekly&&s.weekLabel==='publication'?'Use a negative number when the reporting week starts before publication.':
       'Group dates into the same reporting week as the activity.')+'</small></div>';
 }
+function activityDates(){
+  const title=q.source==='documented_coaching'?'Coaching date column (optional)':'Activity date column (optional)';
+  return '<div class="ri-dates ri-activity-dates">'+grid(
+    datePicker(title,'activityDate',q.source,q.activityDate),
+    input('From · optional','start',q.start,'date'),input('Through · optional','end',q.end,'date'))+
+    '<small>Leave blank for counts or person-only comparisons. For a line graph by date, choose a column here and select Date on the X axis.</small></div>';
+}
 function dateMatch(){
+  const modes=[['week','Same reporting week'],['day','Exact date'],['around','Weeks before and after']];
+  modes.push(['person','Same person · all dates']);
   return '<div class="ri-dates ri-match">'+grid(
-    datePicker(q.source==='documented_coaching'?'Coaching date column':'Activity date column','activityDate',q.source,q.activityDate),
-    scoring()?'<div><strong>Before and after</strong><small>Each phrase has its own reference date.</small></div>':select('Match this activity to','timing',[['week','Same reporting week'],['day','Exact date'],['around','Weeks before and after'],['person','Same person · all dates']],q.timing),
+    select('Match this activity to','timing',modes,q.timing),
     q.timing==='around'?input('Weeks before','before',q.before,'number','min="1" max="104"'):'',
     q.timing==='around'?input('Weeks after','after',q.after,'number','min="1" max="104"'):'')+
     '<small>'+html(q.timing==='person'?'Use all matching rows for each person. The statistic can be on a sheet without dates.':q.timing==='around'?'For each person, skip missing weeks and compare the nearest weeks with data on each side.':
       q.timing==='week'?'A Wednesday coaching matches the statistic for the week containing that Wednesday.':
-      'Match the activity and the statistic on the same calendar day.')+'</small></div>';
+      'Match the activity and the statistic on the same calendar day.')+'</small>'+
+    button('jumpDate',q.activityDate?'Step 2 · Change '+q.activityDate:'Step 2 · Choose an activity date column','ri-date-link')+'</div>';
 }
 // The picker is shared by activity, performance and optional name lists.
 function chooseColumn(title,key,src,value,empty='Choose a column'){
@@ -551,6 +567,7 @@ function selectSource(key,value){
   }else if(key==='source'){
     q.source=value;delete q.reportSource;delete q.reportPercentages;q.grain='person';delete q.personField;delete q.personMode;delete q.coachField;delete q.activityDate;delete q.recordFields;
     q.roster='';q.manualGroup=false;q.manualAnchor=false;q.filters=[];q.types=[];q.field='';q.den='';q.columns=[];q.complete=false;q.keys=[q.mode==='trend'?'date':'rep'];
+    if(q.stats.length&&heads(value).length&&!dateColumn(value))matchByPerson();
     if(q.phrases){
       q.phraseFields=defaultPhraseFields();
       for(const item of q.phrases)item.fields=[];
@@ -559,10 +576,7 @@ function selectSource(key,value){
   }else{
     const index=Number(key.split('.')[1]);
     q.stats[index]={source:value,name:'',field:'',calculation:'value'};
-    if(!scoring()&&q.stats.length===1&&I.sheet(value)&&!dateColumn(value)){
-      q.timing='person';q.controls=false;q.anchor=q.types.length>1?'byType':'first';q.offset=0;
-      if(q.chart==='timeline')q.chart='bar';
-    }
+    if(q.stats.length===1&&heads(value).length&&!dateColumn(value))matchByPerson();
     delete q.design;
   }
   cache.clear();
@@ -635,9 +649,9 @@ function statForm(s,i){
     (s.numerator&&s.denominator?'<p class="ri-formula">'+html(s.numerator)+' ÷ '+html([s.denominator].flat().join(' + '))+' × 100</p>':''):
     calc==='value'?chooseColumn('Numbers to use',k+'field',s.source,s.field):
     calc==='metric'?'<p>'+html(s.metricId?s.name:'Choose a global metric or model above.')+'</p>':'';
-  return '<article><div class="ri-row"><strong data-stat-label="'+i+'">Statistic '+(i+1)+(s.name?' · '+html(s.name):'')+'</strong>'+(scoring()&&q.stats.length===1?'':button('removeStat','Remove','',i))+'</div>'+
+  return '<article><div class="ri-row"><strong data-stat-label="'+i+'">Statistic '+(i+1)+(s.name?' · '+html(s.name):'')+'</strong>'+button('removeStat',scoring()&&q.stats.length===1?'Count sessions only':'Remove','',i)+'</div>'+
     sheetSource('Where are the numbers?',k+'source',s.source)+
-    (q.timing==='person'&&s.aggregate!=='latest'?'':statDates(s,k,c))+
+    statDates(s,k,c)+
     personFields(s,k)+
     grid(select('How do you get the value?',k+'calculation',methods,calc),picker(i))+formula+
     grid(input('Label on the chart',k+'name',s.name),!c&&calc==='value'?select('Multiple rows for one person',k+'aggregate',
@@ -668,13 +682,11 @@ function defaultPhraseFields(){
 }
 function changeCalculation(value){
   if(value==='phrases'&&!scoring()){
-    q.beforeScoring={anchor:q.anchor,timing:q.timing,controls:q.controls,added:!q.stats.length};
-    if(!q.stats.length){
-      const chart=q.chart;addStat();q.chart=chart;
-    }
+    q.beforeScoring={anchor:q.anchor,timing:q.timing,controls:q.controls};
     q.phrases??=q.types.length?q.types.map(t=>({...clone(t),id:id()})):[newPhrase()];
     q.phraseFields??=defaultPhraseFields();
-    q.anchor='byType';q.timing='around';q.controls=false;
+    q.anchor='byType';q.controls=false;
+    if(q.stats.length&&!q.activityDate)matchByPerson();
     q.hideBeforeAfter??=true;
   }else if(scoring()&&value!=='phrases'){
     const old=q.beforeScoring||{};
@@ -711,7 +723,9 @@ function phraseForm(){
     '<div class="ri-row"><label>Set name<input id="ri-set-name" placeholder="Appointment coaching"></label>'+button('phraseSave','Save set')+'</div>'+
     (sets.length?'<div class="ri-row"><label>Saved sets<select id="ri-set">'+options(sets.map(s=>[s.id,s.name+' ('+s.items.length+')']),'')+'</select></label>'+
       button('phraseLoad','Add set')+button('phraseDelete','Delete set')+'</div>':'')+'</details>'+
-    '<small>'+(q.grain==='rows'?'Each matching row is scored separately.':'Each person’s first matching session sets the date for that phrase.')+' Choose the statistic in step 3.</small></div>';
+    '<small>'+(!q.stats.length?'Count matching sessions for each phrase. Add a statistic in step 3 to compare performance.':
+      q.timing==='person'?'The same person’s statistic is used across all dates.':
+      q.grain==='rows'?'Each matching row is scored separately.':'Each person’s first matching session sets the date for that phrase.')+'</small></div>';
 }
 function openPhrase(i){
   edit();
@@ -768,7 +782,7 @@ function phraseSet(action){
   notice('Added '+items.length+' comparisons. Check the search columns for this source.');
 }
 function calculationFields(){
-  if(scoring())return select('What should we calculate?','count',counts,q.count)+phraseForm();
+  if(scoring())return select('What should we calculate?','count',counts,q.count);
   return grid(select('What should we calculate?','count',counts,q.count),picker(-1))+
     (['distinct','average','sum','ratio','formula'].includes(q.count)?grid(
       chooseColumn(q.count==='ratio'?'Number to divide':'Column to use','field',q.source,q.field),
@@ -808,16 +822,15 @@ function edit(){
       (!heads(q.source).length&&!I.sheet(q.source)?button('upload','Open Update Data'):'')+
       personFields(q)+chooseRows()+teamOptions()+peopleOptions()+window.ResearchNameReview.options(q))+
     section(2,'What should count?',calculationFields()+
-      (!has?datePicker(q.source==='documented_coaching'?'Coaching date column':'Activity date column','activityDate',q.source,q.activityDate):'')+
-      grid(input('From · optional','start',q.start,'date'),input('Through · optional','end',q.end,'date'))+
+      activityDates()+(scoring()?phraseForm():'')+
       (!scoring()&&types.length?'<strong>Match any selected coaching type</strong><div class="ri-row">'+types.map(t=>check(t.name,'type.'+t.id,q.types.some(r=>r.id===t.id))).join('')+'</div>':'')+
       (!scoring()&&q.types.length>1?'<p class="ri-type-note">'+q.types.length+' coaching types selected. '+(has&&q.anchor==='byType'&&q.grain!=='rows'?'Each type uses its first match per person. ':'')+'A session can appear in more than one type. '+(q.keys.includes('type')?'':button('splitTypes','Compare by type'))+'</p>':'')+
       filters+button('rule',scoring()?'+ Filter source rows':'+ Filter rows or phrases')+(scoring()?'':button('newType','+ Coaching type'))+coverage)+
-    section(3,scoring()?'Which statistic should each phrase score?':'Compare with another statistic',has?comparisonOptions():'<p>Optional. Connect another worksheet by person, date or reporting week.</p>'+button('addStat','+ Add comparison'))+
+    section(3,scoring()?'Which statistic should each phrase score?':'Compare with another statistic',has?comparisonOptions():'<p>Optional. Connect another worksheet by person, date or reporting week.</p>'+button('addStat',scoring()?'+ Add statistic':'+ Add comparison'))+
     '</div><section class="ri-side ri-step"><small>YOUR REPORT</small>'+input('Study name','title',q.title)+breakdown()+(phraseGrid()?phraseSettings():'')+resultFilters()+
       select('Display','display',displayModes,q.display)+(hasPlot()?select('Chart','chart',allowedCharts(),q.chart)+
       '<div id="ri-chart-fields">'+chartGuide()+'</div>'+
-      (q.chart==='heat'?'':'<details data-fold="axes"><summary>Change chart fields</summary>'+chartFields()+
+      (q.chart==='heat'?'':'<details data-fold="axes" '+(['line','multi-line','area','combo'].includes(q.chart)?'open':'')+'><summary>Change chart fields</summary>'+chartFields()+
       (q.stats.length>1?select('Y axis · statistic','focus',q.stats.map((s,i)=>[i,s.name||'Statistic '+(i+1)]),q.focus):'<small>Change the value in the calculation or comparison step.</small>')+'</details>'):'')+
       '<details data-fold="method"><summary>How this is calculated</summary><p id="ri-summary">'+html(description())+'</p></details>'+button('run','Run research','primary')+button('save','Save study')+
       '<small id="ri-autosaved"></small><details data-fold="folder"><summary>Library folder</summary>'+input('Folder','folder',q.folder)+'</details></section></div></fieldset>',
@@ -853,7 +866,7 @@ function identityResolver(owner,dateField,people){
     const name=owner.personField?r[owner.personField]:r._rep||'',team=owner.coachField?r[owner.coachField]:'';
     const entry=people.identify(owner,name,team);
     return {id:entry.id,rep:entry.name||name,reason:entry.reason,outside:entry.outside,coach:team||entry.coach||'',
-      manager:r[managerField]||entry.manager||'',t:day(dateField?r[dateField]:r._date)};
+      manager:r[managerField]||entry.manager||'',t:dateField?day(r[dateField]):NaN};
   };
 }
 function allDatesIndex(points){
@@ -866,7 +879,11 @@ function allDatesIndex(points){
 }
 function reportingWeek(t){return t-((new Date(t).getUTCDay()-Number(q.weekday||0)+7)%7)*E.DAY}
 async function performanceIndex(s,pause,stop,people){
-  const src=s.source,weekly=isDatedStatsSource(src),field=s.field;
+  const src=s.source,field=s.field;
+  // Weekly sources still use their own calendar to identify observations.
+  // Person-only comparisons never match those dates to the activity.
+  if(q.timing==='person'&&isDatedStatsSource(src)&&!heads(src).includes(s.dateColumn))s={...s,dateColumn:dateColumn(src)};
+  const weekly=isDatedStatsSource(src)&&!!s.dateColumn;
   const global=s.metricId?state.metrics.find(m=>m.id===s.metricId):null;
   if(s.metricId&&!global)throw Error('This metric is no longer available. Select another.');
   const m=global||s;
@@ -971,7 +988,6 @@ async function run(){
     }
     if(q.peopleSource&&[q.peopleName,q.peopleUser].some(f=>f&&!heads(q.peopleSource).includes(f)))throw Error('Review the columns on the people sheet.');
     const people=await I.matching(q,pause);
-    if(scoring()&&(!comp||q.timing!=='around'))throw Error('Choose a before-and-after statistic in step 3.');
     if(comp&&!scoring()&&q.anchor==='byType'&&!q.types.length)throw Error('Choose at least one coaching type.');
     if(q.keys.some(k=>!dimensions().some(a=>a[0]===k)))throw Error('A breakdown column is missing. Choose another grouping.');
     if(!h.length)throw Error('Upload '+I.label(q.source)+' in Update Data.');
@@ -987,8 +1003,8 @@ async function run(){
     const staffField=I.exact(h,['Employee ID','Associate ID','Representative ID','Agent ID','Rep ID']);
     const config=isDatedStatsSource(q.source)?datedStatsConfig(q.source):null;
     const identity=identityResolver(q,q.activityDate,people),records=I.rows(q.source),dateNeeded=!!(comp&&q.timing!=='person'||q.start||q.end||['last','days','weeks'].includes(q.count));
-    if((dateNeeded||q.activityDate)&&!h.includes(q.activityDate))throw Error('Choose the activity date column in '+I.label(q.source)+'.');
-    for(const s of q.stats)if((q.timing!=='person'||s.aggregate==='latest'||isDatedStatsSource(s.source))&&!heads(s.source).includes(s.dateColumn))throw Error('Choose the statistic date column in '+I.label(s.source)+'.');
+    if(dateNeeded&&!h.includes(q.activityDate))throw Error('Choose the '+(q.source==='documented_coaching'?'coaching':'activity')+' date column for '+I.label(q.source)+' in step 2.');
+    for(const s of q.stats)if((q.timing!=='person'||s.aggregate==='latest')&&!heads(s.source).includes(s.dateColumn))throw Error('Choose the statistic date column for '+I.label(s.source)+' in step 3.');
     if(!records.length)throw Error('No rows in the selected data view.');
     if(q.grain==='one'&&(!Number.isInteger(q.oneRow)||q.oneRow<1))throw Error('Select a row number.');
     await window.ResearchNameReview.apply(q,people,host,view,pause,stop,notice);
@@ -1038,7 +1054,7 @@ async function run(){
         matched.hits=[...new Set(matched.matches.flatMap(hit=>hit.hits))];
       }
       if(matched)counts['matched activity']++;
-      if(comp&&!matched)continue;
+      if((comp||scoring())&&!matched)continue;
       events.push({...e,rowNumber,raw:r,match:matched,org:orgs.get(E.fold(e.coach)),groups:groups.get(E.fold(e.rep)),
         numeric:numeric(r,config),n:number(r[q.field]),d:number(r[q.den])});
     }
@@ -1046,7 +1062,7 @@ async function run(){
     if(q.controls&&comp&&unknown)throw Error('Some records lack dates or identities. Correct the mapping or turn off the no-match comparison.');
     if(!counts['rows for selected people'])throw Error(q.grain==='one'?'No usable data on row '+q.oneRow+'. Choose a data row below the headings.':people.ambiguous?'The people sheet links a username or name to different people. Resolve the conflicting entries and run again.':membership.active?'No representatives matched these teams or managers. Review the people sheet or clear the team selection.':'No people matched. Check the person columns, selected list and current MyOne view.');
     if(!counts['in date range'])throw Error('No activities fall in the selected dates. Check the date column or clear the From and Through dates.');
-    if(!counts['matched activity']&&comp)throw Error('No activity matched the selected phrases or coaching types. Check which columns you are searching or remove a filter.');
+    if(!counts['matched activity']&&(comp||scoring()))throw Error('No activity matched the selected phrases or coaching types. Check which columns you are searching or remove a filter.');
     if(!comp&&q.count==='sessions'&&q.roster&&q.grain!=='one'){
       if(q.personMode==='user'&&!(q.peopleUser&&q.peopleName))throw Error('Choose a people sheet linking usernames to names for weekly roster coverage.');
       if(!q.complete||unknown||conflicts.size||!q.start||!q.end)throw Error('Confirm complete activity, dates and unambiguous identities before reporting coverage.');
@@ -1098,12 +1114,21 @@ const fmt=(v,u='',delta=false,precision=2)=>finite(v)?(delta&&v>0?'+':'')+v.toLo
 const unit=(i,change=false)=>q.stats[i]?.kind==='percentage'?(change?' pp':'%'):'';
 const around=()=>q.stats.length&&q.timing==='around';
 const phraseGrid=()=>scoring()&&!q.keys.includes('type');
+const phraseCounts=()=>scoring()&&!q.stats.length;
+const phraseColumns=()=>phraseCounts()?['Sessions']:around()?['Change','Before','After','Sessions','Valid reps']:['Value','Sessions','Valid reps'];
 const phraseCache=new WeakMap();
 function phraseValues(r){
   const index=Number(q.focus||0);
   let entry=phraseCache.get(r);
   if(!entry||entry.index!==index||entry.weight!==q.weight){
-    const values=[r.path.join(' / '),...E.phraseScores(r.part,q,index).flatMap(s=>[s.value,s.b,s.y,s.sessions,s.n])];
+    const values=[r.path.join(' / ')];
+    if(phraseCounts()){
+      const totals=new Map();
+      for(const e of r.part)for(const name of e.match?.types||[])totals.set(name,(totals.get(name)||0)+1);
+      for(const item of q.phrases)values.push(totals.get(E.phraseTitle(item))||0);
+    }else{
+      for(const s of E.phraseScores(r.part,q,index))values.push(...(around()?[s.value,s.b,s.y,s.sessions,s.n]:[s.value,s.sessions,s.n]));
+    }
     entry={index,weight:q.weight,values};phraseCache.set(r,entry);
   }
   return entry.values;
@@ -1111,7 +1136,7 @@ function phraseValues(r){
 function phraseSettings(){
   return '<div class="ri-row ri-phrase-settings">'+
     check('Show phrase totals','totals',q.totals)+
-    (phraseGrid()?check('Hide before and after','hideBeforeAfter',q.hideBeforeAfter):'')+'</div>';
+    (phraseGrid()&&around()?check('Hide before and after','hideBeforeAfter',q.hideBeforeAfter):'')+'</div>';
 }
 function phraseTotal(){
   const overall=resultTable(['overall'])[0],term=E.fold(search);
@@ -1128,12 +1153,13 @@ function phraseTotal(){
 function drawPhraseTable(el,ranked){
   const focus=Number(q.focus||0),stat=q.stats[focus];
   const group=Object.fromEntries(dimensions())[q.keys[0]]||'Group';
-  const visible=[],header=[];
+  const visible=[],header=[],stride=phraseColumns().length,paired=around();
+  const metric=phraseCounts()?'Sessions':paired?'Change':'Value';
   for(const [i,item] of q.phrases.entries()){
-    const base=1+i*5,open=!q.hideBeforeAfter||q.openPhrases?.includes(item.id),title=E.phraseTitle(item);
-    const toggle='<button type="button" data-act="togglePhrase" data-i="'+i+'" aria-expanded="'+!!open+'" title="'+html((open?'Hide':'Show')+' before and after for '+title)+'">'+html(title)+' '+(open?'−':'+')+'</button>';
+    const base=1+i*stride,open=paired&&(!q.hideBeforeAfter||q.openPhrases?.includes(item.id)),title=E.phraseTitle(item);
+    const toggle=!paired?'<strong>'+html(title)+'</strong>':'<button type="button" data-act="togglePhrase" data-i="'+i+'" aria-expanded="'+!!open+'" title="'+html((open?'Hide':'Show')+' before and after for '+title)+'">'+html(title)+' '+(open?'−':'+')+'</button>';
     visible.push(base);
-    header.push('<th scope="col" class="ri-phrase-head">'+toggle+'<small><button type="button" data-act="sort" data-i="'+base+'" aria-label="Sort by '+html(title)+' change">Change '+(sortBy===base?(ascending?'↑':'↓'):'↕')+'</button></small></th>');
+    header.push('<th scope="col" class="ri-phrase-head">'+toggle+'<small><button type="button" data-act="sort" data-i="'+base+'" aria-label="Sort by '+html(title)+' '+metric.toLowerCase()+'">'+metric+' '+(sortBy===base?(ascending?'↑':'↓'):'↕')+'</button></small></th>');
     if(open){
       visible.push(base+1,base+2);
       header.push('<th class="ri-side-value">'+button('sort','Before','',base+1)+'</th>','<th class="ri-side-value">'+button('sort','After','',base+2)+'</th>');
@@ -1141,17 +1167,19 @@ function drawPhraseTable(el,ranked){
   }
   function values(v,total=false){
     return visible.map(j=>{
-      const offset=(j-1)%5,base=j-offset,i=(base-1)/5,change=!offset;
+      if(phraseCounts())return '<td class="ri-change">'+fmt(v[j])+'</td>';
+      const offset=(j-1)%stride,base=j-offset,i=(base-1)/stride,change=paired&&!offset;
       const color=change&&v[j]?((stat.lower?-1:1)*v[j]>0?'positive':'negative'):'';
       const u=unit(focus,change),value=fmt(v[j],q.hidePct&&u==='%'?'':u,change,Number(q.precision??2));
-      const detail=v[base+3]+' session'+(v[base+3]===1?'':'s')+' · '+v[base+4]+' valid rep'+(v[base+4]===1?'':'s');
-      return '<td class="'+(change?'ri-change':'ri-side-value')+'" title="'+html(detail)+'">'+
+      const sessions=v[base+stride-2],reps=v[base+stride-1];
+      const detail=sessions+' session'+(sessions===1?'':'s')+' · '+reps+' valid rep'+(reps===1?'':'s');
+      return '<td class="'+(offset?'ri-side-value':'ri-change')+'" title="'+html(detail)+'">'+
         (change?'<button type="button" data-act="togglePhrase" data-i="'+i+'"><span class="'+color+'">'+value+'</span></button>':value)+
-        (total&&change?'<small>'+html(detail)+'</small>':'')+'</td>';
+        (total&&!offset?'<small>'+html(detail)+'</small>':'')+'</td>';
     }).join('');
   }
   const old=el.querySelector('.ri-scroll'),left=old?.scrollLeft||0,top=old?.scrollTop||0;
-  el.innerHTML='<div class="ri-scroll"><table class="ri-phrase-table"><caption>'+html(stat.name)+' · Change by phrase</caption>'+
+  el.innerHTML='<div class="ri-scroll"><table class="ri-phrase-table"><caption>'+html(stat?.name||'Matching activity')+' · '+metric+' by phrase</caption>'+
     '<thead><tr>'+(ranked?'<th>Rank</th>':'')+'<th>'+button('sort',q.keys.length===1?group:'Group','',0)+'</th>'+header.join('')+'</tr></thead><tbody>'+
     filtered.slice(page*60,page*60+60).map(({r,i,v,rank})=>'<tr data-act="detail" data-i="'+i+'">'+(ranked?'<td>'+rank+'</td>':'')+
       '<td class="ri-phrase-group">'+(r.depth<q.keys.length-1?button('collapse',collapsed.has(JSON.stringify(r.path))?'+':'−','',i):'')+button('detail',v[0],'',i)+'</td>'+values(v)+'</tr>').join('')+
@@ -1161,7 +1189,7 @@ function drawPhraseTable(el,ranked){
 }
 function columns(){
   if(phraseGrid())return [q.keys.length===1?Object.fromEntries(dimensions())[q.keys[0]]:'Group',
-    ...q.phrases.flatMap(p=>['Change','Before','After','Sessions','Valid reps'].map(k=>E.phraseTitle(p)+' · '+k))];
+    ...q.phrases.flatMap(p=>phraseColumns().map(k=>E.phraseTitle(p)+' · '+k))];
   const head=['Group'];
   if(!q.stats.length)return [...head,q.reportSource?q.field:Object.fromEntries(counts)[q.count],'Matches','Reps','Coaches','Per rep',...(q.roster&&q.count==='sessions'?['Eligible','Coverage %']:[]),...q.columns];
   head.push('Activity¹');
@@ -1217,7 +1245,7 @@ function chartConfig(){
   const fallback=byType||(timeline||correlation?grouped:q.keys.find(k=>k!==axis&&k!=='overall'))||(compareCoaches?'coach':'overall');
   const split=Object.hasOwn(names,q.chartSeries)?q.chartSeries:fallback;
   const series=split===axis?'overall':split;
-  const name=stat?.name||(q.reportSource?q.field:Object.fromEntries(counts)[q.count]+(q.field?' · '+q.field+(q.count==='ratio'&&q.den?' ÷ '+q.den:''):''));
+  const name=stat?.name||(phraseCounts()?'Matching sessions':q.reportSource?q.field:Object.fromEntries(counts)[q.count]+(q.field?' · '+q.field+(q.count==='ratio'&&q.den?' ÷ '+q.den:''):''));
   const measure=stat&&around()&&!timeline?name+' change'+(stat.kind==='percentage'?' (pp)':''):name;
   const key=JSON.stringify([axis,series,q.focus,q.chart==='pie',q.chart==='histogram']);
   return {axis,series,key,measure,stat,correlation,timeline,names};
@@ -1351,6 +1379,8 @@ function studyProjection(c,all){
     columns.push(...others.map(i=>q.stats[i].name+(paired?' change':'')),'Matching rows','Representatives','Coaches','Rows per representative');
     for(const r of groups){
       if(r.depth!==keys.length-1)continue;
+      // Keep undated activity in counts, but don't draw a fictitious date on either axis.
+      if((calendarAxis(axis)&&r.path[0]==='Unassigned')||(calendarAxis(series)&&r.name==='Unassigned'))continue;
       const s=r.stats[focus],n=r.counts,values=[s?s.value:r.value];
       if(s&&paired)values.push(s.b,s.y);
       values.push(...others.map(i=>r.stats[i].value),n.records,n.n,n.coaches,n.per);
@@ -1386,8 +1416,16 @@ function studyProjection(c,all){
 function paintStudy(all){
   const target=host.querySelector('#ri-viewer');
   if(!target)return;
-  const A=window.AllStarCharts,c=chartConfig(),{item,projection,type,xLabel,yLabel}=studyProjection(c,all);
-  if(!projection.data.some(r=>finite(r.values[0]))){target.textContent='No valid points for this selection.';return}
+  const A=window.AllStarCharts,c=chartConfig();
+  if(!q.activityDate&&(calendarAxis(c.axis)||calendarAxis(c.series))){
+    target.innerHTML=button('jumpDate','Choose a date column in Step 2 to plot these dates');
+    return;
+  }
+  const {item,projection,type,xLabel,yLabel}=studyProjection(c,all);
+  if(!projection.data.some(r=>finite(r.values[0]))){
+    target.textContent=calendarAxis(c.axis)||calendarAxis(c.series)?'No dated points to plot. Check the date column in Step 2 and any filters.':'No valid points for this selection.';
+    return;
+  }
   // The shared engine aligns every line to the same tick marks. Avoid dense
   // grids for accidental combinations such as one series per free-text note.
   const labels=new Set(projection.data.map(r=>r.label)),groups=new Set(projection.data.map(r=>r.secondary));
@@ -1461,7 +1499,7 @@ function resultList(){
     '<details><summary>Table options</summary><div class="ri-row">'+
     select('Decimal places','precision',Array.from({length:7},(_,i)=>[i,String(i)]),q.precision??2)+
     check('Compact rows','compact',q.compact)+check('Wrap long text','wrap',q.wrap)+(phraseGrid()?'':check('Overall row','totals',q.totals))+check('Hide % signs','hidePct',q.hidePct)+'</div></details>';
-  return '<section class="ri-step">'+(!records&&phraseGrid()?phraseSettings()+'<small>Click a phrase to show its before and after. Totals use all filtered rows across pages and the selected averaging method.</small>':'')+settings+
+  return '<section class="ri-step">'+(!records&&phraseGrid()?phraseSettings()+'<small>'+(around()?'Click a phrase to show its before and after. ':'')+'Totals use all filtered rows across pages and the selected averaging method.</small>':'')+settings+
     '<input type="search" id="ri-search" placeholder="'+(records?'Search matching activity':'Filter results')+'" value="'+html(search)+'"><div id="ri-data"></div></section>';
 }
 function pagination(length){
@@ -1494,10 +1532,10 @@ function tableData(compact=false){
   if(compact&&phraseGrid()){
     const offset=q.display==='ranked'?2:1,keep=Array.from({length:offset},(_,i)=>i);
     for(const [i,item] of q.phrases.entries()){
-      const base=offset+5*i;
+      const stride=phraseColumns().length,base=offset+stride*i;
       keep.push(base);
-      if(!q.hideBeforeAfter||q.openPhrases?.includes(item.id))keep.push(base+1,base+2);
-      if(q.totals)keep.push(base+3);
+      if(around()&&(!q.hideBeforeAfter||q.openPhrases?.includes(item.id)))keep.push(base+1,base+2);
+      if(q.totals&&!phraseCounts())keep.push(base+stride-2);
     }
     return data.map(row=>keep.map(i=>row[i]));
   }
@@ -1521,7 +1559,7 @@ function present(){
   const total=s?result.events.length:all.counts.records;
   const summary=s?(m.name+' · '+s.n+' representatives with valid data. '+(d?s.improved+' improved, '+s.declined+' declined and '+(s.n-s.improved-s.declined)+' were unchanged. '+s.partial+' partial comparisons. ':'')+
     (c?'Without a match, '+c.n+(c.n===1?' eligible rep averaged ':' eligible reps averaged ')+fmt(c.value,unit(q.focus,d),d)+'. Gap '+fmt(finite(c.value)&&finite(s.value)?s.value-c.value:null,unit(q.focus,d),true)+'. ':q.controls?'No eligible controls. ':'')+
-    (s.n<10?'Small sample. ':'')+(s.used>s.n?'Repeated observations. ':'')+(q.anchor==='byType'?(scoring()?'Each phrase has its own reference date per person. ':'A rep may contribute to multiple types. '):'')+'Observed association only.'):fmt(all.value)+' · '+Object.fromEntries(counts)[q.count]+' across '+all.counts.n+' representatives.';
+    (s.n<10?'Small sample. ':'')+(s.used>s.n?'Repeated observations. ':'')+(q.anchor==='byType'?(scoring()?(q.timing==='person'?'All dates per person. ':'Each phrase has its own reference date per person. '):'A rep may contribute to multiple types. '):'')+'Observed association only.'):fmt(all.value)+' · '+(phraseCounts()?'Matching sessions':Object.fromEntries(counts)[q.count])+' across '+all.counts.n+' representatives.';
   const cards=s?[['Matched activity',total],['Eligible reps',s.n],...(d?[['Before',fmt(s.b,unit(q.focus))],['After',fmt(s.y,unit(q.focus))],['Change',fmt(s.value,unit(q.focus,true),true)],['Improved',fmt(s.n?s.improved/s.n*100:null,'%')],['Median change',fmt(s.median,unit(q.focus,true),true)]]:[['Average',fmt(s.value,unit(q.focus))]])]:
     [['Result',fmt(all.value)],['Matching rows',total],['Representatives',all.counts.n],['Coaches',all.counts.coaches],['Per rep',fmt(all.counts.per)],...(q.roster&&q.count==='sessions'?[['Coached',fmt(all.counts.coverage,'%')]]:[])];
   const chartTypes=allowedCharts();
@@ -1801,10 +1839,17 @@ function change(el){
   }
   if(kind==='roster')q.complete=false;
   if(['personMode','personField','peopleSource','peopleName','peopleUser','maxDifference'].includes(k))delete q.nameDecisions;
+  if((kind==='activityDate'||kind==='stats'&&field==='dateColumn')&&!value){
+    if(q.stats.length)matchByPerson();
+    if(kind==='activityDate'){
+      if(calendarAxis(q.chartAxis))delete q.chartAxis;
+      if(calendarAxis(q.chartSeries))delete q.chartSeries;
+    }else if(q.stats[idx].aggregate==='latest')q.stats[idx].aggregate='average';
+  }
   if(kind==='timing'){
     q.offset=0;if(value!=='around'&&q.chart==='timeline')q.chart='bar';
     if(value==='around')q.chart='timeline';
-    if(value==='person'){q.controls=false;q.anchor=q.types.length>1?'byType':'first'}
+    if(value==='person')matchByPerson();
   }
   const owner=kind==='stats'?q.stats[idx]:q;
   if(k==='personMode'){
@@ -1920,6 +1965,11 @@ async function action(a,i){
       if(returnToEditor){history.pop();q.types=q.types.filter(t=>t.id!==draft.id);if(a==='saveType'&&draft.source===q.source)q.types.push(draft);syncTypeDefaults();return edit()}
       return typeScreen();
     }
+    case 'jumpDate':{
+      if(!$('#ri-form'))edit();
+      const field=host.querySelector('[data-k="activityDate"]');
+      field.scrollIntoView({block:'center'});field.focus({preventScroll:true});return;
+    }
     case 'phraseAdd':return addComparisons([newPhrase()]);
     case 'phrasePaste':return pastePhrases();
     case 'phraseSave':case 'phraseLoad':case 'phraseDelete':return phraseSet(a);
@@ -1932,7 +1982,14 @@ async function action(a,i){
     case 'rule':q.filters.push(rule(q.source));return edit();
     case 'removeRule':q.filters.splice(+i,1);return edit();
     case 'addStat':addStat();return edit();
-    case 'removeStat':q.stats.splice(+i,1);if(!q.stats.length){q.controls=false;q.chart='bar';q.keys=['rep']}return edit();
+    case 'removeStat':
+      q.stats.splice(+i,1);
+      if(!q.stats.length){
+        q.controls=false;
+        if(!scoring()){q.chart='bar';q.keys=['rep']}
+        else if(q.chart==='timeline')q.chart='bar';
+      }
+      return edit();
     case 'splitTypes':
       q.manualGroup=true;q.keys=['type'];delete q.chartSeries;delete q.chartAxis;delete q.design;
       if(q.grain!=='rows')q.anchor='byType';
@@ -1968,7 +2025,7 @@ async function action(a,i){
         q.field=m.field||m.numerator;q.den=m.denominator||'';if(m.denominator)q.count='ratio';
         else if(!['sum','average','ratio','formula','distinct'].includes(q.count))q.count='distinct';
       }else if(at<0){
-        if(!q.stats.length&&(!dateColumn(q.source)||!dateColumn(m.source))){q.timing='person';q.controls=false;q.anchor='first';q.offset=0}
+        if(!q.stats.length&&(!q.activityDate||!dateColumn(m.source)))matchByPerson();
         if(!q.field&&['sum','average','ratio','formula','distinct'].includes(q.count))q.count='records';
         q.stats.push(m);q.chart=q.timing==='around'?'timeline':'bar';
         edit();host.querySelector('[data-stat-label="'+(q.stats.length-1)+'"]')?.scrollIntoView({block:'center'});return;

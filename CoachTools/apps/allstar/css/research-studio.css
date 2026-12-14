@@ -214,12 +214,14 @@
 #ri .ri-side>.ri-row>button{font-size:12px;padding:5px 9px}
 #ri .ri-drafts details>button{display:block}
 
-#ri-form .ri-match .ri-grid:has([data-k=before]){grid-template-columns:1.6fr 1.8fr 1fr 1fr}
+#ri-form .ri-activity-dates .ri-grid,#ri-form .ri-match .ri-grid:has([data-k=before]){grid-template-columns:minmax(0,1.8fr) repeat(2,minmax(140px,1fr))}
+#ri-form .ri-dates .ri-date-link{display:block;max-width:100%;padding:4px 0;text-align:left;white-space:normal;overflow-wrap:anywhere;color:#145990;background:transparent;border:0;box-shadow:none;text-decoration:underline;text-underline-offset:3px}
+#ri-form .ri-activity-dates:focus-within{outline:2px solid #2677bc;outline-offset:2px}
 #ri-form article .ri-dates{margin:5px 0;padding:4px 12px 9px}
 #ri-form article .ri-dates small{font-size:12px}
 #ri-form article label:not(.tick):not(.ri-upload){margin-block:5px}
-@media(max-width:1270px){#ri-form .ri-match .ri-grid:has([data-k=before]){grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media(max-width:600px){#ri-form .ri-match .ri-grid:has([data-k=before]){grid-template-columns:1fr}}
+@media(max-width:1270px){#ri-form .ri-activity-dates .ri-grid,#ri-form .ri-match .ri-grid:has([data-k=before]){grid-template-columns:repeat(2,minmax(0,1fr))}#ri-form .ri-activity-dates .ri-grid>:first-child,#ri-form .ri-match .ri-grid:has([data-k=before])>:first-child{grid-column:1/-1}}
+@media(max-width:600px){#ri-form .ri-activity-dates .ri-grid,#ri-form .ri-match .ri-grid:has([data-k=before]){grid-template-columns:1fr}}
 
 #ri #ri-name-review{width:min(1030px,96vw);padding:24px;background:white}
 #ri #ri-name-review header{display:block;padding:0;background:transparent;color:var(--ink)}
