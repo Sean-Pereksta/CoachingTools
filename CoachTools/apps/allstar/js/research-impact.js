@@ -147,7 +147,7 @@ async function analyze(q,events,series,pause=async()=>{}){
   for(const rows of byId.values()){
     rows.sort((a,b)=>a.t-b.t);
     let previous;
-    for(const e of selectAnchors(rows,q.grain==='rows'?'all':q.timing==='person'?'first':q.anchor,primary)){
+    for(const e of selectAnchors(rows,q.grain==='rows'?'all':q.timing==='person'&&q.anchor!=='byType'?'first':q.anchor,primary)){
       const a=add(e);
       a.frequency??=rows.length;
       if(q.timing==='person'){if(anchors.length%500===0)await pause();continue}

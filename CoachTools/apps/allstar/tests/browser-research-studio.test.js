@@ -346,6 +346,72 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
   await click('resetNames');await click('run');await review.waitFor();
   await p.locator('#ri-match-skip').click();await p.locator('#ri-match-apply').click();
   await p.locator('#ri-feedback').waitFor({state:'visible'});
+  // A representative can have separate first sessions and frequencies for two types.
+  await click('home');
+  await p.evaluate(()=>{
+    const headers=['Representative','Coach','Coaching Date','Coaching Description','Session ID'];
+    const h=['Name','Sheet','Date','Consumer Appointments','Consumer Opportunities'];
+    const events=[],stats=[];
+    const dates=['2026-10-25','2026-11-01','2026-11-08','2026-11-15','2026-11-22'];
+    for(let i=0;i<6;i++){
+      const name='Representative '+(i+1),coach=i<3?'North':'South';
+      const start=36+i,mid=start+[2,3,2,6,4,7][i],end=mid+[1,5,4,2,-1,1][i];
+      dates.forEach((date,j)=>stats.push({Name:name,Sheet:coach,Date:date,'Consumer Appointments':[start,start+1,mid,mid+1,end][j],'Consumer Opportunities':100}));
+      for(const [type,n,date] of [['Booking skills',i+1,'2026-11-04'],['Needs discovery',6-i,'2026-11-18']]){
+        for(let k=0;k<n;k++)events.push({Representative:name,Coach:coach,'Coaching Date':date,'Coaching Description':type,'Session ID':'session-'+events.length});
+      }
+    }
+    const config=AllStarDatedStats.defaultConfig('weeklyRetail',h,stats);config.calendar={reviewed:true,frequency:'week',label:'beginning'};
+    state.data.documented_coaching={headers,rows:events};
+    state.data.weeklyRetail={headers:h,rows:stats,config};
+    bumpVersion('data');
+  });
+  await click('start','impact');
+  for(const type of ['Booking skills','Needs discovery']){
+    await click('newType');await field('draft.name').fill(type);await field('draft.terms').fill(type);await click('saveType');
+  }
+  await field('title').fill('Coaching types and Cash Appointment Rate');
+  await p.locator('[data-find="0"]').fill('Cash');
+  await p.locator('#ri .ri-options button').filter({hasText:'Cash / Consumer Appointment Rate'}).first().click();
+  await field('stats.0.name').fill('Cash Appointment Rate');
+  await field('before').fill('1');await field('after').fill('1');
+  assert.equal(await field('anchor').inputValue(),'byType');
+  assert.equal(await field('keys.0').inputValue(),'type');
+  await click('run');await p.locator('#ri-viewer').waitFor();
+  const plotData=()=>p.locator('#ri-viewer').evaluate(el=>el._ascViewer.current.visible.map(s=>[s.name,s.points.map(p=>[p.label,p.value])]));
+  const byType=await plotData();
+  assert.equal(byType.length,2);assert(byType.every(([,points])=>points.length===3));
+  for(const chart of ['bar','scatter','bubble','grouped-bar','stacked-bar','line','multi-line','area','combo','heatmap','box','histogram','rank','pie','heat']){
+    await field('chart').selectOption(chart);
+    if(chart==='heat'){
+      assert.equal(await p.locator('.ri-plot table tbody tr').count(),2);
+      assert.match(await p.locator('.ri-plot table').innerText(),/Booking skills.*Needs discovery/s);continue;
+    }
+    await p.locator('#ri-viewer [data-v-svg] svg').first().waitFor();
+    const data=await plotData();
+    if(chart==='bar'){
+      const points=Object.fromEntries(data[0][1]);
+      assert(Math.abs(points['Booking skills']-4)<1e-8);assert(Math.abs(points['Needs discovery']-2)<1e-8);
+    }
+    if(['grouped-bar','stacked-bar','heatmap'].includes(chart)){
+      assert.equal(data.length,2);
+      assert(data.every(([,points])=>points.length===2));
+    }
+    if(chart==='scatter'){
+      const caption=await p.locator('#ri-viewer').innerText();
+      assert.match(caption,/Booking skills · 6 points · Pearson r/);
+      assert.match(caption,/Needs discovery · 6 points · Pearson r/);
+    }
+    if(['scatter','bubble'].includes(chart)){
+      assert.equal(data.length,2);
+      for(const [name,points] of data){
+        assert.equal(points.length,6);
+        const sorted=points.slice().sort((a,b)=>Number(a[0])-Number(b[0]));
+        assert.deepEqual(sorted.map(p=>Number(p[0])),[1,2,3,4,5,6]);
+        assert.deepEqual(sorted.map(p=>Math.round(p[1])),name.includes('Booking')?[2,3,2,6,4,7]:[1,-1,2,4,5,1]);
+      }
+    }
+  }
  await click('classic');await p.locator('[data-close="researchModal"]').first().click();
   await p.locator('#researchModal').waitFor({state:'hidden'});
   assert.deepEqual(errors,[]);console.log('Research studio browser checks passed.');

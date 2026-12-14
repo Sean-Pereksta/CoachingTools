@@ -402,13 +402,13 @@ function selectSource(key,value){
     q.peopleSource=value;delete q.peopleName;delete q.peopleUser;delete q.peopleCoach;q.peopleOnly=true;
   }else if(key==='source'){
     q.source=value;delete q.reportSource;delete q.reportPercentages;q.grain='person';delete q.personField;delete q.personMode;delete q.coachField;delete q.activityDate;delete q.recordFields;
-    q.roster='';q.filters=[];q.types=[];q.field='';q.den='';q.columns=[];q.complete=false;q.keys=[q.mode==='trend'?'date':'rep'];
+    q.roster='';q.manualGroup=false;q.manualAnchor=false;q.filters=[];q.types=[];q.field='';q.den='';q.columns=[];q.complete=false;q.keys=[q.mode==='trend'?'date':'rep'];
     delete q.chartSeries;delete q.chartAxis;delete q.design;
   }else{
     const index=Number(key.split('.')[1]);
     q.stats[index]={source:value,name:'',field:'',calculation:'value'};
     if(q.stats.length===1&&I.sheet(value)&&!dateColumn(value)){
-      q.timing='person';q.controls=false;q.anchor='first';q.offset=0;
+      q.timing='person';q.controls=false;q.anchor=q.types.length>1?'byType':'first';q.offset=0;
       if(q.chart==='timeline')q.chart='bar';
     }
     delete q.design;
@@ -518,6 +518,17 @@ function calculationFields(){
     '<details data-fold="sources"><summary>Search other data sources</summary>'+
     multiFields('Include columns from','extras',sourceChoices().filter(a=>a[0]!==q.source).map(a=>a[0]),q.extras)+'</details>';
 }
+function syncTypeDefaults(){
+  if(q.types.length>1){
+    if(!q.manualAnchor&&q.anchor==='first')q.anchor='byType';
+    if(!q.manualGroup&&q.keys.length===1&&q.keys[0]==='rep')q.keys=['type'];
+  }else{
+    if(!q.types.length||!q.manualAnchor){
+      if(q.anchor==='byType')q.anchor='first';
+    }
+    if(!q.manualGroup&&q.keys.length===1&&q.keys[0]==='type')q.keys=['rep'];
+  }
+}
 function edit(){
   preparePeople();setupDates();choices=[];snapshot=false;
   if(!q.stats[q.focus])q.focus=0;
@@ -539,6 +550,7 @@ function edit(){
       (!has?datePicker(q.source==='documented_coaching'?'Coaching date column':'Activity date column','activityDate',q.source,q.activityDate):'')+
       grid(input('From · optional','start',q.start,'date'),input('Through · optional','end',q.end,'date'))+
       (types.length?'<strong>Match any selected coaching type</strong><div class="ri-row">'+types.map(t=>check(t.name,'type.'+t.id,q.types.some(r=>r.id===t.id))).join('')+'</div>':'')+
+      (q.types.length>1?'<p class="ri-type-note">'+q.types.length+' coaching types selected. '+(has&&q.anchor==='byType'&&q.grain!=='rows'?'Each type uses its first match per person. ':'')+'A session can appear in more than one type. '+(q.keys.includes('type')?'':button('splitTypes','Compare by type'))+'</p>':'')+
       filters+button('rule','+ Filter rows or phrases')+button('newType','+ Coaching type')+coverage)+
     section(3,'Compare with another statistic',has?comparisonOptions():'<p>Optional. Connect another worksheet by person, date or reporting week.</p>'+button('addStat','+ Add comparison'))+
     '</div><section class="ri-side ri-step"><small>YOUR REPORT</small>'+input('Study name','title',q.title)+breakdown()+
@@ -854,7 +866,9 @@ function chartConfig(){
   // A coach or team breakdown should immediately produce separate lines.
   // Keep individual reps together by default on large rosters.
   const grouped=q.keys.find(k=>['coach','manager','org','group','type','assigned'].includes(k));
-  const fallback=timeline?grouped||'overall':correlation?'overall':q.keys.find(k=>k!==axis&&k!=='overall')||'overall';
+  const byType=q.types.length>1&&axis!=='type'?'type':null;
+  const compareCoaches=axis==='type'&&q.coachField&&['grouped-bar','stacked-bar','heatmap'].includes(q.chart);
+  const fallback=byType||(timeline||correlation?grouped:q.keys.find(k=>k!==axis&&k!=='overall'))||(compareCoaches?'coach':'overall');
   const split=Object.hasOwn(names,q.chartSeries)?q.chartSeries:fallback;
   const series=split===axis?'overall':split;
   const name=stat?.name||(q.reportSource?q.field:Object.fromEntries(counts)[q.count]+(q.field?' · '+q.field+(q.count==='ratio'&&q.den?' ÷ '+q.den:''):''));
@@ -965,12 +979,16 @@ function studyProjection(c,all){
     caption='Equal representative averages · '+(q.include?'Event week counts toward follow-up':'Event week shown separately');
     columns.push('Representatives');data=timelineRows(series);
   }else if(correlation){
-    const stats=all.stats[focus];
-    xLabel='Matching activities';caption='Pearson r '+fmt(stats.r)+' · '+stats.pairs.length+' pairs · '+stats.n+' representatives';
-    columns.push('Matching activities');
+    const details=[];
+    xLabel='Matching activities';
+    columns.push(xLabel);
     for(const group of E.split(result.anchors,series)){
-      for(const [x,y] of E.summarize(group.rows,focus,q).pairs)data.push({label:String(x),secondary:series==='overall'?'':group.name,xValue:x,values:[y,x],rows:x,box:boxStats([y])});
+      const stats=series==='overall'?all.stats[focus]:E.summarize(group.rows,focus,q);
+      if(!stats.pairs.length)continue;
+      details.push((series==='overall'?'':group.name+' · ')+stats.pairs.length+' points · '+(finite(stats.r)?'Pearson r '+fmt(stats.r):'Correlation unavailable'));
+      for(const [x,y] of stats.pairs)data.push({label:String(x),secondary:series==='overall'?'':group.name,xValue:x,values:[y,x],rows:x,box:boxStats([y])});
     }
+    caption=details.length>4?data.length+' points across '+details.length+' groups':details.join('   /   ');
   }else{
     const keys=series==='overall'?[axis]:[axis,series];
     const groups=resultTable(keys);
@@ -1379,7 +1397,7 @@ function change(el){
     tableCache.delete(result);delete q.design;lastKey='';sortBy=-1;present();return;
   }
   if(kind==='pick'){value?selected.add(idx):selected.delete(idx);return}
-  if(kind==='type'){q.types=q.types.filter(t=>t.id!==idx);if(value)q.types.push(read('types').find(t=>t.id===idx));return edit()}
+  if(kind==='type'){q.types=q.types.filter(t=>t.id!==idx);if(value)q.types.push(read('types').find(t=>t.id===idx));syncTypeDefaults();return edit()}
   if(kind==='source'||kind==='peopleSource'||kind==='stats'&&field==='source'){
     selectSource(key,value);return edit();
   }
@@ -1390,6 +1408,8 @@ function change(el){
     return;
   }
   choices=[];
+  if(kind==='keys'||kind==='grain')q.manualGroup=true;
+  if(kind==='anchor')q.manualAnchor=true;
   if(kind==='grain'){
     if(value==='one')q.oneRow=(I.info(q.source,q)?.header||0)+1;
     q.keys=[value==='rows'?'entry':'rep'];
@@ -1400,7 +1420,7 @@ function change(el){
   if(kind==='timing'){
     q.offset=0;if(value!=='around'&&q.chart==='timeline')q.chart='bar';
     if(value==='around')q.chart='timeline';
-    if(value==='person'){q.controls=false;q.anchor='first'}
+    if(value==='person'){q.controls=false;q.anchor=q.types.length>1?'byType':'first'}
   }
   const owner=kind==='stats'?q.stats[idx]:q;
   if(k==='personMode'){
@@ -1508,14 +1528,19 @@ async function action(a,i){
         E.matcher(draft);list.push(draft);
       }
       write('types',list);
-      if(returnToEditor){history.pop();q.types=q.types.filter(t=>t.id!==draft.id);if(a==='saveType'&&draft.source===q.source)q.types.push(draft);return edit()}
+      if(returnToEditor){history.pop();q.types=q.types.filter(t=>t.id!==draft.id);if(a==='saveType'&&draft.source===q.source)q.types.push(draft);syncTypeDefaults();return edit()}
       return typeScreen();
     }
     case 'rule':q.filters.push(rule(q.source));return edit();
     case 'removeRule':q.filters.splice(+i,1);return edit();
     case 'addStat':addStat();return edit();
     case 'removeStat':q.stats.splice(+i,1);if(!q.stats.length){q.controls=false;q.chart='bar';q.keys=['rep']}return edit();
+    case 'splitTypes':
+      q.manualGroup=true;q.keys=['type'];delete q.chartSeries;delete q.chartAxis;delete q.design;
+      if(q.grain!=='rows')q.anchor='byType';
+      return edit();
     case 'key':case 'removeKey':
+      q.manualGroup=true;
       if(a==='key')q.keys.push(q.keys.includes('rep')?'coach':'rep');else q.keys.splice(+i,1);
       return host.dataset.page==='results'?present():edit();
     case 'choose':{
