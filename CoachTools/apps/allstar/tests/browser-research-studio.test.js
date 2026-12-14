@@ -436,6 +436,14 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
  assert.match(await header(),/Booking skills.*Discovery/s);assert.doesNotMatch(await header(),/Before|After/);
  assert.match(await personRow.innerText(),/\+2 pp.*\+1 pp/s);
  assert.match(await footer(),/21 sessions.*21 sessions/s);
+ const phraseVolume=row=>row.locator('td.ri-volume').allTextContents();
+ assert.equal(await field('showVolume').isChecked(),false);
+ await field('showVolume').check();
+ assert.deepEqual(await phraseVolume(personRow),['1','6']);
+ assert.deepEqual(await phraseVolume(p.locator('#ri-data tfoot')),['21','21']);
+ await p.locator('#ri-data th.ri-volume button').first().click();
+ assert.deepEqual(await phraseVolume(p.locator('#ri-data tbody tr').first()),['1','6']);
+ await field('showVolume').uncheck();
  await p.locator('#ri-data thead [data-act="togglePhrase"]').first().click();
  assert.equal(await p.locator('#ri-data thead th').count(),5);
  assert.match(await personRow.innerText(),/\+2 pp.*36%.*38%.*\+1 pp/s);
@@ -447,6 +455,8 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
  await p.locator('[data-limit-op]').selectOption('gte');await p.locator('[data-limit-from]').fill('6');
  await p.locator('#ri-apply').click();
  assert.equal(await p.locator('#ri-data tbody tr').count(),2);
+ await field('showVolume').check();
+ assert.deepEqual(await phraseVolume(p.locator('#ri-data tfoot')),['10','4']);
  assert.match(await footer(),/\+6.5 pp.*10 sessions · 2 valid reps.*\+1.5 pp.*4 sessions · 2 valid reps/s);
  await click('export');
  const [phraseDownload]=await Promise.all([p.waitForEvent('download'),click('xlsx')]);
@@ -459,6 +469,8 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
  await field('display').selectOption('ranked');
  assert.match(await header(),/Rank.*Coach.*Booking skills.*Discovery/s);
  await p.locator('#ri-search').fill('North');
+ assert.deepEqual(await phraseVolume(p.locator('#ri-data tbody tr').first()),['6','15']);
+ assert.deepEqual(await phraseVolume(p.locator('#ri-data tfoot')),['6','15']);
  assert.match(await footer(),/6 sessions · 3 valid reps.*15 sessions · 3 valid reps/s);
  await p.locator('#ri-search').fill('');
  await field('keys.0').selectOption('type');
@@ -467,6 +479,8 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
  await click('save');await p.waitForFunction(()=>document.querySelector('#ri [role=status]').textContent.startsWith('Saved'));
  await click('saved');await p.locator('#ri-library').fill('Phrase change study');await click('past');
  assert.match(await footer(),/21 sessions.*21 sessions/s);
+ assert.equal(await field('showVolume').isChecked(),true);
+ assert.deepEqual(await phraseVolume(personRow),['1','6']);
  await click('edit');assert.equal(await field('phrases.1.name').inputValue(),'Discovery');
  await click('home');await click('start','count');await field('source').selectOption('documented_coaching');
  await field('keys.0').selectOption('coach');await field('count').selectOption('phrases');
@@ -672,6 +686,81 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
  assert.equal(advancedOptional.field,'');
  assert.match(advancedOptional.sample,/0 have missing representative/);
  assert.equal(advancedOptional.total,1);
+ // Saving an edited study must not reopen a previous calculation, even after a reload.
+ await p.reload();await p.waitForFunction(()=>state.startup.completed);await loadWeeklyData();
+ const reopenResearch=async()=>{
+  await p.locator('[data-as-section="Research"]').first().click();await click('saved');
+  await p.locator('#ri-library').fill('Offer trend');
+ };
+ await p.locator('[data-as-section="Research"]').first().click();
+ await click('start','coach');await field('title').fill('Offer trend v1');
+ await click('run');await p.locator('#ri-data tr').first().waitFor();
+ const savedStudy=()=>p.locator('#ri [role=status] [data-act=locateStudy]').waitFor();
+ await click('save');await savedStudy();await click('save');await savedStudy();
+ await click('edit');await field('title').fill('Offer trend v2');
+ await field('activityDate').selectOption('');await field('count').selectOption('people');
+ await field('keys.0').selectOption('coach');await field('chart').selectOption('line');
+ await click('save');await click('save');await click('locateStudy');
+ const card=p.locator('#ri .ri-study').filter({hasText:'Offer trend'});
+ assert.equal(await card.count(),1);assert.match(await card.innerText(),/Run to update.*Open study.*History \(1\)/s);
+ await p.reload();await p.waitForFunction(()=>state.startup.completed);await loadWeeklyData();await reopenResearch();
+ await card.locator('[data-act=load]').click();
+ const verifyEdits=async()=>{
+  assert.equal(await field('title').inputValue(),'Offer trend v2');
+  assert.equal(await field('count').inputValue(),'people');
+  assert.equal(await field('activityDate').inputValue(),'');
+  assert.equal(await field('keys.0').inputValue(),'coach');
+  assert.equal(await field('chart').inputValue(),'line');
+ };
+ await verifyEdits();
+ // Simulate an older installation that saved the edited definition next to an old snapshot.
+ await p.evaluate(()=>{
+  const k='allStar.studies.v1.items',items=JSON.parse(localStorage.getItem(k));
+  delete items.find(x=>x.q.title==='Offer trend v2').currentRun;
+  localStorage.setItem(k,JSON.stringify(items));
+ });
+ await click('saved');await p.locator('#ri-library').fill('Offer trend');
+ await card.locator('.ri-actions [data-act=past]').click();await verifyEdits();
+ await click('run');await p.locator('#ri-data tr').first().waitFor();
+ // Finish the snapshot after the Library has opened. Repeated clicks share the same result.
+ const delayResult=()=>p.evaluate(()=>{
+  const open=indexedDB.open.bind(indexedDB);
+  indexedDB.open=(...args)=>{
+   const req=open(...args);
+   if(args[0]==='allStar.study.results'){
+    delete indexedDB.open;
+    Object.defineProperty(req,'onsuccess',{set(fn){req.addEventListener('success',()=>{window.finishSnapshot=fn})}});
+   }
+   return req;
+  };
+ });
+ await delayResult();
+ await click('save');await click('save');await click('saved');
+ await p.waitForFunction(()=>!!window.finishSnapshot);await p.evaluate(()=>{window.finishSnapshot();delete window.finishSnapshot});
+ await card.locator('.ri-actions [data-act=past]').waitFor();
+ assert.match(await card.innerText(),/History \(2\)/);
+ await card.locator('.ri-actions [data-act=past]').click();await click('edit');await verifyEdits();
+ await click('saved');await card.locator('summary').click();await card.locator('.ri-options-list [data-act=past]').last().click();await click('edit');
+ assert.equal(await field('title').inputValue(),'Offer trend v1');
+ assert.equal(await field('count').inputValue(),'sessions');
+ // A slow result commit cannot revert a subsequent editor save.
+ await field('title').fill('Offer trend v3');await click('run');await p.locator('#ri-data tr').first().waitFor();
+ await delayResult();await click('save');await click('edit');await field('title').fill('Offer trend v4');
+ await field('count').selectOption('people');await click('save');await click('locateStudy');
+ await p.waitForFunction(()=>!!window.finishSnapshot);await p.evaluate(()=>{window.finishSnapshot();delete window.finishSnapshot});
+ await card.locator('[data-act=load]').click();assert.equal(await field('title').inputValue(),'Offer trend v4');
+ // A failed result write must still leave an editable study and a clear warning.
+ await click('run');await p.locator('#ri-data tr').first().waitFor();
+ await p.evaluate(()=>{
+  const put=IDBObjectStore.prototype.put;
+  IDBObjectStore.prototype.put=function(...args){
+   if(this.transaction.db.name!=='allStar.study.results')return put.apply(this,args);
+   IDBObjectStore.prototype.put=put;throw new DOMException('Test failure','DataCloneError');
+  };
+ });
+ await click('save');await savedStudy();assert.match(await p.locator('#ri .ri-save-warning').innerText(),/Result not saved/);
+ await click('locateStudy');assert.match(await card.innerText(),/Offer trend v4.*Open study/s);
+ await card.locator('[data-act=load]').click();assert.equal(await field('title').inputValue(),'Offer trend v4');
  assert.deepEqual(errors,[]);console.log('Research studio browser checks passed.');
  }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});

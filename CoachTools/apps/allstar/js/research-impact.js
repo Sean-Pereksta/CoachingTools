@@ -358,11 +358,13 @@ function visibleResults(result,q){
 // its underlying records. One activity can belong to several coaching types.
 function filterGroups(result,q,accept){
   const paired=q.stats.length>0;
+  const sessions=usePhraseVolume(q,q.keys)?new Set():null;
   function selectParts(control){
     const included=new Set(),labels=new Map();
     const multiple=q.keys.map((k,i)=>[k,i]).filter(([k])=>['type','org','group'].includes(k));
-    for(const r of table(result,q,q.keys,control)){
+    for(const r of table(result,q,q.keys,control,q.showVolume)){
       if(r.depth!==q.keys.length-1||!accept(r))continue;
+      if(sessions&&!control)for(const e of r.volumePart)sessions.add(e);
       for(const e of r.part){
         included.add(e);
         if(!multiple.length)continue;
@@ -384,6 +386,7 @@ function filterGroups(result,q,accept){
   }
   const kept=selectParts(false);
   if(!paired)return {...result,events:kept};
+  if(sessions)return {...result,anchors:kept,events:result.events.filter(e=>sessions.has(e))};
   const ids=new Set(kept.map(e=>e.id));
   const includedRows=new Set(kept.map(e=>e.rowNumber));
   const allRows=q.grain==='rows'||q.anchor==='all';
@@ -392,33 +395,49 @@ function filterGroups(result,q,accept){
 }
 // Each input is an already scoped anchor. Summarize each phrase independently
 // with the study's averaging method, even when a single session matches several.
-function phraseScores(part,q,index){
+function phraseScores(part,q,index,volumePart){
+  const volumes=new Map();
+  for(const e of volumePart||[])for(const type of e.match?.types||[])volumes.set(type,(volumes.get(type)||0)+1);
   const groups=new Map();
   for(const e of part){
     const name=e.match?.types?.[0];
     if(name)bucket(groups,name).push(e);
   }
   return q.phrases.map(item=>{
-    const rows=groups.get(phraseTitle(item));
-    if(!rows)return {value:null,b:null,y:null,sessions:0,n:0};
-    return {...summarize(rows,index,q),sessions:sum(rows.map(e=>e.frequency??1))};
+    const name=phraseTitle(item),rows=groups.get(name);
+    const sessions=volumePart?(volumes.get(name)||0):sum((rows||[]).map(e=>e.frequency??1));
+    if(!rows)return {value:null,b:null,y:null,sessions,n:0};
+    return {...summarize(rows,index,q),sessions};
   });
 }
-function table(result,q,keys,controls=false){
+// Scores use the first match per person and phrase. Count each session under
+// the coach who actually recorded it, even when the rep later switched teams.
+function usePhraseVolume(q,keys){
+  return q.showVolume&&q.count==='phrases'&&q.stats.length&&
+    keys.every(k=>['rep','coach','overall'].includes(k)||k.startsWith('f:'));
+}
+function table(result,q,keys,controls=false,withVolume=false){
   const rows=q.stats.length?(controls?result.controls:result.anchors):result.events;
   const out=[];
   const order=q.count==='phrases'&&keys.includes('type')?new Map(q.phrases.map((p,i)=>[phraseTitle(p),i])):null;
-  function walk(data,level,path){
+  function walk(data,level,path,sessions){
     if(!keys[level])return;
     const parts=split(data,keys[level]);
+    let volumes;
+    if(sessions){
+      volumes=new Map(split(sessions,keys[level]).map(g=>[fold(g.name),g]));
+      const scored=new Set(parts.map(g=>fold(g.name)));
+      for(const [key,g] of volumes)if(!scored.has(key))parts.push({name:g.name,rows:[]});
+    }
     if(order&&keys[level]==='type')parts.sort((a,b)=>order.get(a.name)-order.get(b.name));
     for(const {name,rows:part} of parts){
       const branch=[...path,name],stats=q.stats.map((_,i)=>summarize(part,i,q)),counts=count(part,q);
-      out.push({name,part,depth:level,path:branch,counts,stats,value:stats.length?stats[0].value:counts.value});
-      walk(part,level+1,branch);
+      const volumePart=volumes?(volumes.get(fold(name))?.rows||[]):undefined;
+      out.push({name,part,volumePart,depth:level,path:branch,counts,stats,value:stats.length?stats[0].value:counts.value});
+      walk(part,level+1,branch,volumePart);
     }
   }
-  walk(rows,0,[]);
+  walk(rows,0,[],withVolume&&!controls&&usePhraseVolume(q,keys)?result.events:null);
   return out;
 }
 const api={DAY,WEEK,fold,date,list,matcher,phraseTitle,phraseRules,phraseScores,compile,index,analyze,visibleResults,filterGroups,numericValue,numericTest,table,mean,rate,correlation,summarize,split,count};

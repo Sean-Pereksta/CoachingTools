@@ -141,3 +141,21 @@ test('phrase totals count the filtered sessions, while the selected rate method 
   const [score]=E.phraseScores(result.anchors,q,0);
   assert.deepEqual([score.b,score.y,score.value,score.sessions,score.n],[50,55,5,2,2]);
 });
+test('phrase volume follows each session’s coach even when a rep changes teams',async()=>{
+  const q={...base,count:'phrases',phraseFields:['notes'],phrases:[{terms:'book'},{terms:'offer'}],showVolume:true,keys:['coach']};
+  const match=E.compile(q);
+  const events=['book book and offer','book','offer'].map((notes,i)=>({
+    ...event('One',i),rowNumber:i+1,coach:i?'South':'North',match:match({notes})
+  }));
+  const result=await E.analyze(q,events,[E.index([point('One',-1,30),point('One',1,34)],week)]);
+  const volume=r=>E.phraseScores(r.part,q,0,r.volumePart).map(s=>s.sessions);
+  const byCoach=E.table(result,q,q.keys,false,true);
+  assert.deepEqual(byCoach.map(r=>[r.name,volume(r)]),[['North',[1,1]],['South',[1,1]]]);
+  assert.equal(byCoach[0].value,4);
+  assert.equal(byCoach[1].value,null);
+  assert.equal(E.table(result,q,q.keys).length,1);
+  assert.deepEqual(volume(E.table(result,q,['rep'],false,true)[0]),[2,2]);
+  const filtered=E.filterGroups(result,q,r=>r.name==='South');
+  assert.deepEqual(volume(E.table(filtered,q,['overall'],false,true)[0]),[1,1]);
+  assert.deepEqual(filtered.events.map(e=>e.rowNumber),[2,3]);
+});

@@ -607,6 +607,7 @@ function rememberDraft(){
     const previous=read('drafts').filter(d=>d.q.id!==q.id);
     write('drafts',[{q,at:Date.now()},...previous].slice(0,10));
     const status=$('#ri-autosaved');if(status)status.textContent='Draft saved on this device';
+    if(host.querySelector('main>header .ri-locate'))notice('Draft updated. Save to update the Library.');
   }catch(_){
     try{sessionStorage.setItem(pref+'draft',JSON.stringify(q))}catch(_){}
     notice('Storage is full. Keep this study open until you can save it.');
@@ -616,7 +617,13 @@ function drafts(){
   const items=read('drafts');
   const old=sessionStorage.getItem(pref+'draft');
   if(!items.length&&old)items.push({q:JSON.parse(old)});
-  return items;
+  // Continue working must resume the saved chart and table, even if the
+  // last automatic draft predates changes made on the results screen.
+  const saved=new Map(read('items').map(x=>[x.id,x]));
+  return items.map(d=>{
+    const item=saved.get(d.q.id);
+    return item&&(d.at||0)<=item.updated?{q:item.q,at:item.updated}:d;
+  }).sort((a,b)=>b.at-a.at);
 }
 function draftButtons(){
   const items=drafts();
@@ -846,12 +853,13 @@ function signature(x){
     state.orgs?.map(o=>[o.name,o.coachNames]),state.researchGroups?.map(g=>[g.name,g.repNames]),
     x.stats.map(m=>state.metrics.find(v=>v.id===m.metricId)),window.CoachToolsStatsDirectory?.snapshot().revision]));
 }
-const viewKeys=['hideBeforeAfter','openPhrases','valueFilters','matchAny','hideEmptyReps','hideEmptyCoaches','keys','display','chart','focus','weight','columns','chartAxis','chartSeries','chartViews','design','recordFields','compact','precision','totals','wrap','hidePct'];
-function keyOf(x){
+const viewKeys=['manualGroup','showVolume','hideBeforeAfter','openPhrases','valueFilters','matchAny','hideEmptyReps','hideEmptyCoaches','keys','display','chart','focus','weight','columns','chartAxis','chartSeries','chartViews','design','recordFields','compact','precision','totals','wrap','hidePct'];
+function calculation(x){
   const {title,folder,id,extras,...rest}=x;
   for(const key of viewKeys)delete rest[key];
-  return JSON.stringify(rest)+signature(x);
+  return JSON.stringify(rest);
 }
+function keyOf(x){return calculation(x)+signature(x)}
 const day=v=>{const t=D.day(v);return finite(t)?t:v?D.day(parseDateOnly(v)):NaN};
 function number(v){return D.cell(v,{kind:'number',nonnegative:false}).value}
 function numeric(r,cfg){
@@ -1127,7 +1135,7 @@ function phraseValues(r){
       for(const e of r.part)for(const name of e.match?.types||[])totals.set(name,(totals.get(name)||0)+1);
       for(const item of q.phrases)values.push(totals.get(E.phraseTitle(item))||0);
     }else{
-      for(const s of E.phraseScores(r.part,q,index))values.push(...(around()?[s.value,s.b,s.y,s.sessions,s.n]:[s.value,s.sessions,s.n]));
+      for(const s of E.phraseScores(r.part,q,index,r.volumePart))values.push(...(around()?[s.value,s.b,s.y,s.sessions,s.n]:[s.value,s.sessions,s.n]));
     }
     entry={index,weight:q.weight,values};phraseCache.set(r,entry);
   }
@@ -1136,19 +1144,22 @@ function phraseValues(r){
 function phraseSettings(){
   return '<div class="ri-row ri-phrase-settings">'+
     check('Show phrase totals','totals',q.totals)+
+    (!phraseCounts()?check('Show volume','showVolume',q.showVolume):'')+
     (phraseGrid()&&around()?check('Hide before and after','hideBeforeAfter',q.hideBeforeAfter):'')+'</div>';
 }
 function phraseTotal(){
-  const overall=resultTable(['overall'])[0],term=E.fold(search);
+  const overall=resultTable(['overall'],false,q.showVolume)[0],term=E.fold(search);
   if(!term)return overall;
   // The search can match both a parent and its children. Count their shared
   // observations once across all pages, independent of which rows are folded.
-  const part=new Set();
+  const part=new Set(),volume=rows[0]?.volumePart?new Set():null;
   for(const r of rows){
     if(q.display==='ranked'&&r.depth!==q.keys.length-1)continue;
-    if(E.fold(r.path.join(' / ')).includes(term))for(const event of r.part)part.add(event);
+    if(!E.fold(r.path.join(' / ')).includes(term))continue;
+    for(const event of r.part)part.add(event);
+    if(volume)for(const event of r.volumePart)volume.add(event);
   }
-  return {path:['Overall'],part:[...part]};
+  return {path:['Overall'],part:[...part],volumePart:volume?[...volume]:undefined};
 }
 function drawPhraseTable(el,ranked){
   const focus=Number(q.focus||0),stat=q.stats[focus];
@@ -1164,11 +1175,17 @@ function drawPhraseTable(el,ranked){
       visible.push(base+1,base+2);
       header.push('<th class="ri-side-value">'+button('sort','Before','',base+1)+'</th>','<th class="ri-side-value">'+button('sort','After','',base+2)+'</th>');
     }
+    if(q.showVolume&&!phraseCounts()){
+      const col=base+stride-2;
+      visible.push(col);
+      header.push('<th scope="col" class="ri-volume"><button type="button" data-act="sort" data-i="'+col+'" aria-label="Sort by '+html(title)+' volume">Volume '+(sortBy===col?(ascending?'↑':'↓'):'↕')+'</button></th>');
+    }
   }
   function values(v,total=false){
     return visible.map(j=>{
       if(phraseCounts())return '<td class="ri-change">'+fmt(v[j])+'</td>';
       const offset=(j-1)%stride,base=j-offset,i=(base-1)/stride,change=paired&&!offset;
+      if(offset===stride-2)return '<td class="ri-volume" title="'+html(E.phraseTitle(q.phrases[i]))+'">'+fmt(v[j])+'</td>';
       const color=change&&v[j]?((stat.lower?-1:1)*v[j]>0?'positive':'negative'):'';
       const u=unit(focus,change),value=fmt(v[j],q.hidePct&&u==='%'?'':u,change,Number(q.precision??2));
       const sessions=v[base+stride-2],reps=v[base+stride-1];
@@ -1334,18 +1351,18 @@ function timelineRows(series){
 const tableCache=new WeakMap(),filteredViews=new WeakMap();
 const fullResult=()=>filteredViews.get(result)?.source||result;
 function applyResultFilters(){
-  const key=JSON.stringify([q.hideEmptyReps,q.hideEmptyCoaches,q.valueFilters,q.matchAny,q.keys,q.weight,q.columns,q.focus]);
+  const key=JSON.stringify([q.showVolume,q.hideEmptyReps,q.hideEmptyCoaches,q.valueFilters,q.matchAny,q.keys,q.weight,q.columns,q.focus]);
   if(filteredViews.get(result)?.key===key)return;
   const source=fullResult();
   result=filterNumbers(E.visibleResults(source,q));
   if(result!==source)filteredViews.set(result,{source,key});
 }
-function resultTable(keys,controls=false){
+function resultTable(keys,controls=false,volume=false){
   let cache=tableCache.get(result);
   if(!cache){cache=new Map();tableCache.set(result,cache)}
-  const key=JSON.stringify([keys,controls,q.weight]);
+  const key=JSON.stringify([keys,controls,q.weight,volume]);
   if(!cache.has(key)){
-    const table=E.table(result,q,keys,controls);
+    const table=E.table(result,q,keys,controls,volume);
     if(calendarAxis(keys[0]))table.sort((a,b)=>a.path[0].localeCompare(b.path[0]));
     if(cache.size>=5)cache.delete(cache.keys().next().value);
     cache.set(key,table);
@@ -1499,7 +1516,7 @@ function resultList(){
     '<details><summary>Table options</summary><div class="ri-row">'+
     select('Decimal places','precision',Array.from({length:7},(_,i)=>[i,String(i)]),q.precision??2)+
     check('Compact rows','compact',q.compact)+check('Wrap long text','wrap',q.wrap)+(phraseGrid()?'':check('Overall row','totals',q.totals))+check('Hide % signs','hidePct',q.hidePct)+'</div></details>';
-  return '<section class="ri-step">'+(!records&&phraseGrid()?phraseSettings()+'<small>'+(around()?'Click a phrase to show its before and after. ':'')+'Totals use all filtered rows across pages and the selected averaging method.</small>':'')+settings+
+  return '<section class="ri-step">'+(!records&&phraseGrid()?phraseSettings()+'<small>'+(around()?'Click a phrase to show its before and after. ':'')+(q.stats.length?'Volume counts matching '+(q.grain==='rows'?'rows':'sessions')+' once per phrase. ':'')+'Totals use all filtered rows across pages and the selected averaging method.</small>':'')+settings+
     '<input type="search" id="ri-search" placeholder="'+(records?'Search matching activity':'Filter results')+'" value="'+html(search)+'"><div id="ri-data"></div></section>';
 }
 function pagination(length){
@@ -1535,7 +1552,7 @@ function tableData(compact=false){
       const stride=phraseColumns().length,base=offset+stride*i;
       keep.push(base);
       if(around()&&(!q.hideBeforeAfter||q.openPhrases?.includes(item.id)))keep.push(base+1,base+2);
-      if(q.totals&&!phraseCounts())keep.push(base+stride-2);
+      if((q.totals||q.showVolume)&&!phraseCounts())keep.push(base+stride-2);
     }
     return data.map(row=>keep.map(i=>row[i]));
   }
@@ -1545,8 +1562,8 @@ function present(){
   if(result.scope!==scope())return home();
   applyResultFilters();
   if(!q.stats[q.focus])q.focus=0;
-  const all=resultTable(['overall'])[0],control=q.controls&&q.stats.length?resultTable(['overall'],true)[0]:null;
-  rows=resultTable(q.keys);
+  const all=resultTable(['overall'],false,q.showVolume)[0],control=q.controls&&q.stats.length?resultTable(['overall'],true)[0]:null;
+  rows=resultTable(q.keys,false,q.showVolume);
 
   if(!all&&(q.hideEmptyReps||q.hideEmptyCoaches||q.valueFilters?.length)){
     frame('<h1>No groups match these filters</h1><section class="ri-step"><p>'+
@@ -1600,7 +1617,7 @@ function pop(title,body){
 }
 function plain(a){return '<div class="ri-scroll"><table>'+a.map(row=>'<tr>'+row.map(v=>'<td>'+html(v??'—')+'</td>').join('')+'</tr>').join('')+'</table></div>'}
 function detail(k,from=0){
-  const a=k==='all'?(q.stats.length?result.anchors:result.events):k==='control'?result.controls:k.startsWith('heat')?E.table(result,q,['coach','type']).filter(a=>a.depth)[+k.slice(4)].part:rows[+k].part;
+  const a=k==='all'?(q.stats.length?result.anchors:result.events):k==='control'?result.controls:k.startsWith('heat')?E.table(result,q,['coach','type']).filter(a=>a.depth)[+k.slice(4)].part:rows[+k].part.length?rows[+k].part:rows[+k].volumePart||[];
   const markup=a.slice(from,from+30).map(e=>{
     const terms=e.match?.hits||[],re=terms.length?new RegExp('('+terms.map(t=>t.replace(/[.*+?^{}$()|[\]\\]/g,'\\$&')).join('|')+')','ig'):null;
     const highlight=x=>re?String(x).split(re).map((t,i)=>i%2?'<mark>'+html(t)+'</mark>':html(t)).join(''):html(x);
@@ -1616,27 +1633,97 @@ function periodRows(w){
 function archive(key,value){
   return new Promise((resolve,reject)=>{
     const db=indexedDB.open('allStar.study.results',1);
+    let blocked=false;
     db.onupgradeneeded=()=>db.result.createObjectStore('runs');
+    db.onblocked=()=>{blocked=true;reject(Error('Close other All-Star windows and retry.'))};
     db.onerror=()=>reject(db.error);
     db.onsuccess=()=>{
-      const t=db.result.transaction('runs',value===undefined?'readonly':'readwrite'),s=t.objectStore('runs');
-      const req=value===undefined?s.get(key):value===null?s.delete(key):s.put(value,key);
-      t.oncomplete=()=>{db.result.close();resolve(req.result)};
-      t.onabort=()=>reject(t.error||Error('Unable to store result.'));
+      const connection=db.result;
+      if(blocked){connection.close();return}
+      try{
+        const t=connection.transaction('runs',value===undefined?'readonly':'readwrite'),s=t.objectStore('runs');
+        const req=value===undefined?s.get(key):value===null?s.delete(key):s.put(value,key);
+        t.oncomplete=()=>resolve(req.result);
+        t.onabort=()=>reject(t.error||Error('Unable to store result.'));
+      }catch(error){
+        // A non-cloneable record can throw synchronously inside this callback.
+        reject(error);
+      }finally{connection.close()}
     };
   });
 }
+const pendingSaves=new Map();
+function saveNotice(study,message,warning=false){
+  if(pageName()==='saved')refreshShelf();
+  if(pageName()==='home'&&host.querySelector('.ri-shelf'))host.querySelector('.ri-shelf').outerHTML=recent();
+  if(!['saved','home'].includes(pageName())&&q?.id!==study.id)return;
+  if(!['saved','home','new','results'].includes(pageName()))return;
+  const status=host.querySelector('main>header [role=status]');
+  if(!status)return;
+  status.innerHTML='<span class="'+(warning?'ri-save-warning':'ri-saved')+'">'+html(message)+'</span> '+button('locateStudy','Show in Library','ri-locate',study.id);
+  const side=$('#ri-autosaved');
+  if(side)side.textContent=message;
+}
+function storeStudy(item){
+  const items=read('items').filter(x=>x.id!==item.id);
+  write('items',[item,...items]);
+}
+function currentRun(item){
+  if(!item)return;
+  return item.runs.find(r=>r.scope===scope()&&(item.currentRun===undefined||item.currentRun===r.key));
+}
+function rememberView(run,study){
+  run.view=Object.fromEntries(viewKeys.map(k=>[k,study[k]]));
+}
 async function save(){
-  const a=read('items'),old=a.find(s=>s.id===q.id),study=clone(q);
-  study.title=study.title.trim()||q.stats[0]?.name||I.label(q.source)+' · '+Object.fromEntries(counts)[q.count];
-  const item={id:q.id,q:study,star:old?.star,updated:Date.now(),runs:old?.runs||[]};
-  if(snapshot&&host.dataset.page==='results'&&result?.scope===scope()){
-    const run=item.runs.find(r=>r.key===snapshot);
-    if(run)run.view=Object.fromEntries(viewKeys.map(k=>[k,study[k]]));
-  }else if(host.dataset.page==='results'&&result&&result.scope===scope()){
-    const key=id();await archive(key,{q:study,result:fullResult()});item.runs.unshift({key,at:result.at,scope:scope(),stamp:result.stamp});
+  const study=clone(q),key=study.id,old=read('items').find(s=>s.id===key);
+  study.title=study.title.trim()||study.stats[0]?.name||I.label(study.source)+' · '+Object.fromEntries(counts)[study.count];
+  const data=result?.scope===scope()&&(pageName()==='results'||lastKey&&lastKey===keyOf(study))?fullResult():null;
+  const item={id:key,q:study,star:old?.star,updated:Date.now(),revision:id(),runs:old?.runs||[],currentRun:null};
+  const run=data?item.runs.find(r=>r.scope===data.scope&&r.at===data.at&&r.stamp===data.stamp):
+    old&&old.currentRun&&calculation(old.q)===calculation(study)?currentRun(old):null;
+  if(run){item.currentRun=run.key;rememberView(run,study)}
+  // Commit the editable study before the (potentially large) snapshot. A failed
+  // or interrupted result must never remove edits or point at an earlier run.
+  try{storeStudy(item)}
+  catch(error){
+    const message='Study not saved. '+(error.name==='QuotaExceededError'?'Device storage is full. Keep the study open and free space before retrying.':error.message);
+    notice(message);
+    const side=$('#ri-autosaved');if(side)side.textContent=message;
+    return;
   }
-  write('items',[item,...a.filter(x=>x.id!==q.id)]);notice('Saved · '+study.title);
+  q.title=study.title;
+  const title=host.querySelector('[data-k="title"]');if(title)title.value=study.title;
+  if(!data||run)return saveNotice(study,'Saved '+(run?'study and result':'study')+' · '+study.title);
+  const pending=pendingSaves.get(key);
+  let job=pending;
+  if(!pending||pending.data!==data){
+    const token=id();
+    job={data,token,done:archive(token,{q:study,result:data})};
+    pendingSaves.set(key,job);
+  }
+  job.revision=item.revision;
+  notice('Saving result · '+study.title);
+  try{
+    await job.done;
+    // A newer save, another study or a deletion may have happened while writing.
+    if(job.revision!==item.revision)return;
+    const saved=read('items').find(x=>x.id===key);
+    if(saved?.revision!==item.revision){await archive(job.token,null);return}
+    const latest={key:job.token,at:data.at,scope:data.scope,stamp:data.stamp};
+    if(pending===job)rememberView(latest,study);
+    saved.runs.unshift(latest);saved.currentRun=job.token;
+    storeStudy(saved);
+    saveNotice(study,'Saved study and result · '+study.title);
+  }catch(error){
+    if(job.revision!==item.revision)return;
+    if(pendingSaves.get(key)===job)pendingSaves.delete(key);
+    if(read('items').find(x=>x.id===key)?.revision!==item.revision)return;
+    const why=error.name==='QuotaExceededError'?'Device storage is full.':error.name==='DataCloneError'?'Some source rows could not be stored.':error.message;
+    saveNotice(study,'Saved study settings only. Result not saved. '+why,true);
+  }finally{
+    if(job.revision===item.revision&&pendingSaves.get(key)===job)pendingSaves.delete(key);
+  }
 }
 function savedTime(value){
   if(!value)return 'Not run yet';
@@ -1651,20 +1738,22 @@ function savedEntries(){
 }
 function studyCard(entry){
   const {kind,item,id:key,star,title,source,folder}=entry,advanced=kind==='advanced';
-  const runs=advanced?[]:item.runs.filter(r=>r.scope===scope()),latest=runs[0];
+  const runs=advanced?[]:item.runs.filter(r=>r.scope===scope()),latest=advanced?null:currentRun(item);
   const saved=advanced?item.renderedResult:latest;
-  const stamp=advanced?saved?.renderedAt:latest?.at;
+  const stamp=advanced?saved?.renderedAt:item.updated;
   const status=advanced?api().status(key)|| (saved?'Snapshot saved':'Ready to run'):
-    !latest?'Question':latest.stamp===signature(item.q)?'Current':'Check for updates';
+    !latest?(item.revision&&pendingSaves.get(key)?.revision===item.revision?'Saving result…':runs.length?'Run to update':'Saved study'):
+    latest.stamp!==signature(item.q)?'Check for updates':item.currentRun?'Current':'Saved result';
   const favorite='<button type="button" class="ri-star" data-act="'+(advanced?'advancedStar':'star')+'" data-i="'+html(key)+'" aria-pressed="'+!!star+'" aria-label="'+(star?'Unfavorite ':'Favorite ')+html(title)+'">'+icon('star')+'</button>';
   const actions=advanced?(saved?button('advancedOpen','View result','primary',key):'')+button('advancedRun','Run',saved?'':'primary',key)+button('advancedEdit','Edit','',key):
-    (latest?button('past','View result','primary',latest.key):'')+button('rerun','Run',latest?'':'primary',key)+button('load','Edit','',key);
+    (latest?button('past','View result','primary',latest.key):button('load','Open study','primary',key))+
+    button('rerun','Run','',key)+(latest?button('load','Edit','',key):'');
   const tools=advanced?'<label class="tick"><input type="checkbox" data-advanced-check="'+html(key)+'" '+(advancedSelection.has(key)?'checked':'')+'>Select for run or comparison</label>':
     '<details><summary>History ('+runs.length+') &amp; options</summary><div class="ri-options-list">'+runs.map(r=>
       '<div>'+button('past',savedTime(r.at),'',r.key)+check('Compare / export','pick.'+r.key,selected.has(r.key))+'</div>').join('')+
       button('duplicate','Use as template','',key)+button('delete','Delete','ri-delete',key)+'</div></details>';
   return '<article class="ri-study" data-study="'+html(key)+'" data-kind="'+kind+'"><div class="ri-card-top"><span>'+icon(advanced?'classic':'chart')+(advanced?'Advanced':'Study')+'</span>'+favorite+'</div>'+
-    '<h3>'+html(title)+'</h3><p>'+html(source)+' · '+html(folder)+'</p><div class="ri-run-info"><span>'+html(status)+'</span><small>'+icon('clock')+html(savedTime(stamp))+'</small></div>'+
+    '<h3>'+html(title)+'</h3><p>'+html(source)+' · '+html(folder)+'</p><div class="ri-run-info"><span>'+html(status)+'</span><small>'+icon('clock')+html((advanced?'':'Saved ')+savedTime(stamp))+'</small></div>'+
     '<div class="ri-actions">'+actions+'</div>'+tools+'</article>';
 }
 function recent(){
@@ -1887,7 +1976,7 @@ function change(el){
   if(el.matches('select:not([multiple])')||kind==='controls')edit();
   else {$('#ri-summary').textContent=description();rememberDraft()}
 }
-async function action(a,i){
+async function action(a,i,fromHistory=false){
   const items=read('items'),item=items.find(x=>x.id===i);
   switch(a){
     case 'valueFilters':return chooseValueFilters();
@@ -1951,6 +2040,16 @@ async function action(a,i){
     case 'upload':closeModal('researchModal');return openModal('importModal');
     case 'run':if(host.dataset.page==='results'){lastKey='';cache.clear()}return run();
     case 'save':return save();
+    case 'locateStudy':{
+      enterLibrary('study');
+      libraryLimit=Math.max(libraryLimit,items.length);refreshShelf();
+      const card=[...host.querySelectorAll('#ri-shelf [data-study]')].find(el=>el.dataset.study===i);
+      if(card){
+        card.classList.add('ri-just-saved');card.scrollIntoView({block:'center'});
+        card.querySelector('.ri-actions button')?.focus({preventScroll:true});
+      }
+      return;
+    }
     case 'types':if(pageName()!=='types')remember();return typeScreen();
     case 'newType':remember();return typeScreen('',true);
     case 'editType':return typeScreen(i,returnToEditor);
@@ -2062,16 +2161,32 @@ async function action(a,i){
     case 'star':item.star=!item.star;write('items',items);return pageName()==='home'?home():refreshShelf();
     case 'delete':if(confirm('Delete this study and its snapshots?')){for(const r of item.runs)await archive(r.key,null);write('items',items.filter(x=>x.id!==i));for(const r of item.runs)selected.delete(r.key);if(pageName()==='home')home();else refreshShelf()}return;
     case 'past':{
-      const token=version,s=await getRun(i);if(token!==version)return;
-      remember();q=s.q;result=s.result;snapshot=i;lastKey='';search='';sortBy=-1;page=0;collapsed.clear();
-      const view=items.find(x=>x.id===q.id)?.runs.find(r=>r.key===i)?.view;
-      if(view)for(const k of viewKeys)q[k]=view[k];
+      const token=version,owner=items.find(x=>x.runs.some(r=>r.key===i));
+      const primary=owner&&currentRun(owner)?.key===i&&!fromHistory;
+      let s;
+      try{s=await getRun(i)}
+      catch(error){
+        if(token!==version)return;
+        if(!primary)throw error;
+        remember();q=clone(owner.q);result=null;lastKey='';edit();
+        return notice('Opened the saved settings. Run research to rebuild the unavailable result.');
+      }
+      if(token!==version)return;
+      remember();q=primary?clone(owner.q):s.q;lastKey='';search='';sortBy=-1;page=0;collapsed.clear();
+      // Older studies have no currentRun marker. Their question may have been
+      // edited after the snapshot, even when the data source is unchanged.
+      if(primary&&owner.currentRun===undefined&&calculation(q)!==calculation(s.q)){
+        result=null;edit();return notice('Opened your latest settings. Run research to update the result.');
+      }
+      result=s.result;snapshot=i;
+      const view=owner?.runs.find(r=>r.key===i)?.view;
+      if(view&&!primary)for(const k of viewKeys)q[k]=view[k];
       setupDates();return present();
     }
     case 'side':case 'batch':{
       if(!selected.size||a==='side'&&selected.size!==2)throw Error('Select '+(a==='side'?'two':'at least one')+' saved snapshot(s).');
       const tabs={},old=q;
-      try{for(const key of selected){const s=await getRun(key);q=s.q;Object.assign(q,items.find(x=>x.id===q.id)?.runs.find(r=>r.key===key)?.view);tabs['Study '+(Object.keys(tabs).length+1)]=[[q.title,s.result.at],[description()],columns(),...E.table(filterNumbers(E.visibleResults(s.result,q)),q,q.keys).map(cells)]}}
+      try{for(const key of selected){const s=await getRun(key);q=s.q;Object.assign(q,items.find(x=>x.id===q.id)?.runs.find(r=>r.key===key)?.view);tabs['Study '+(Object.keys(tabs).length+1)]=[[q.title,s.result.at],[description()],columns(),...E.table(filterNumbers(E.visibleResults(s.result,q)),q,q.keys,false,q.showVolume).map(cells)]}}
       finally{q=old}
       return a==='side'?pop('Independent snapshots',grid(...Object.values(tabs).map(v=>plain(v.slice(0,103))))):ResearchFiles.xlsx('Selected studies',tabs);
     }
@@ -2079,7 +2194,7 @@ async function action(a,i){
 }
 
 host.addEventListener('click',guard(async e=>{
-  const b=e.target.closest('[data-act]');if(b)await action(b.dataset.act,b.dataset.i);
+  const b=e.target.closest('[data-act]');if(b)await action(b.dataset.act,b.dataset.i,!!b.closest('.ri-options-list'));
 }));
 host.addEventListener('change',guard(e=>{
   const key=e.target.dataset.advancedCheck;

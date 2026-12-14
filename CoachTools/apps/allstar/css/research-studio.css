@@ -268,6 +268,13 @@
 #ri .ri-phrase[open]>summary small span:first-child,#ri .ri-phrase:not([open])>summary small span:last-child{display:none}
 #ri .ri-phrase .ri-row{gap:6px}
 #ri .ri-phrase [data-act=phraseRemove]{color:#a02d49;margin-left:auto}
+#ri>main>header [role=status]{min-width:150px;overflow-wrap:anywhere}
+#ri .ri-saved{color:#11664c}
+#ri .ri-save-warning{color:#914209}
+#ri .ri-locate{border:none;background:#edf5fe;color:#14558d;font-weight:650;padding:6px 10px}
+#ri .ri-study.ri-just-saved{outline:2px solid #198461;outline-offset:2px}
+#ri .ri-phrase-table .ri-volume{background:#eef7f5;color:#175f50;font-variant-numeric:tabular-nums;text-align:right;border-right:1px solid #cfe6df}
+#ri .ri-phrase-table .ri-volume button{white-space:nowrap;color:inherit}
 #ri .ri-phrase-settings{margin:8px 0}
 #ri .ri-phrase-table .ri-phrase-head{min-width:108px;max-width:235px;vertical-align:bottom}
 #ri .ri-phrase-head [data-act=togglePhrase]{color:#104b80;font-weight:700;white-space:normal;overflow-wrap:anywhere;text-align:right}
