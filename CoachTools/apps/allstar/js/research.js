@@ -807,7 +807,7 @@ function researchMappedSourceFields(source){
   const headers=getHeaders(source),signature=JSON.stringify([config.rep,config.fullName,config.team,config.coach,config.date,config.interactionDate]),cache=state.researchMappedFieldsCache||(state.researchMappedFieldsCache=new Map()),prior=cache.get(source);
   if(prior?.headers===headers&&prior.saved===saved&&prior.signature===signature)return prior.fields;
   const fields={rep:researchExactHeader(source,[saved.rep,config.rep,config.fullName,...REP_IDENTITY_COLUMNS]),coach:researchExactHeader(source,[saved.coach,config.team,config.coach,...COACH_IDENTITY_COLUMNS]),date:researchExactHeader(source,[saved.date,config.date,config.interactionDate,...(source==='qa'?['Interaction Start Time','Assigned Date','Date']:checklistLikeDefaultDateHeaders(source))]),text:researchExactHeader(source,[saved.text,'Description','Documented Coaching Condition','Coaching Description','Subject','Topic','Type-Multi','Coaching Type'])};
-  for(const key of ['rep','coach','date','text'])if(saved[key])fields[key]=researchExactHeader(source,[saved[key]])||saved[key];
+  for(const key of ['rep','date','text'])if(saved[key])fields[key]=researchExactHeader(source,[saved[key]])||saved[key];
   cache.set(source,{headers,saved,signature,fields});return fields;
 }
 function renderResearchSourceMapping(source){
@@ -816,7 +816,7 @@ function renderResearchSourceMapping(source){
   if(isDatedStatsSource(source))return;
   const headers=(getHeaders(source)||[]).filter(h=>!h.startsWith('_')),fields=researchMappedSourceFields(source);
   const signature=JSON.stringify([source,fields]);if(host.dataset.mappingSignature!==signature){host.dataset.mappingSignature=signature;el('researchMappingSample').textContent='Use Check 20 source rows to verify these columns.';}
-  host.innerHTML=Object.entries({coach:'Coach / Team column',rep:'Representative column',date:'Event date column',text:'Coaching text / subject column'}).map(([key,label])=>`<label class="field">${label}<select data-research-source-map="${key}"><option value="">Auto-detect / choose a column</option>${fields[key]&&!headers.includes(fields[key])?`<option selected value="${esc(fields[key])}">Missing: ${esc(fields[key])}</option>`:''}${headers.map(h=>`<option value="${esc(h)}" ${fields[key]===h?'selected':''}>${esc(h)}</option>`).join('')}</select></label>`).join('');
+  host.innerHTML=Object.entries({coach:'Coach / Team column (optional)',rep:'Representative column',date:'Event date column',text:'Coaching text / subject column'}).map(([key,label])=>`<label class="field">${label}<select data-research-source-map="${key}"><option value="">${key==='coach'?'Auto-detect if available':'Auto-detect / choose a column'}</option>${fields[key]&&!headers.includes(fields[key])?`<option selected value="${esc(fields[key])}">Missing: ${esc(fields[key])}</option>`:''}${headers.map(h=>`<option value="${esc(h)}" ${fields[key]===h?'selected':''}>${esc(h)}</option>`).join('')}</select></label>`).join('');
   host.querySelectorAll('[data-research-source-map]').forEach(input=>input.onchange=()=>{
     const mappings=researchSourceMappings(),previous=mappings[source]||{},next={...previous,[input.dataset.researchSourceMap]:input.value};
     try{saveResearchSourceMapping(source,next);}catch(_){el('researchMappingSample').textContent='The mapping could not be saved. Free browser storage and try again.';return;}
@@ -827,8 +827,8 @@ function renderResearchSourceMapping(source){
   el('researchMappingSampleBtn').onclick=()=>{
     const sample=getRowsRaw(source).slice(0,20),current=researchMappedSourceFields(source);
     const rows=sample.map(row=>({coach:researchRowTeam(row,source),rep:researchRowRepName(row,source),date:row[current.date],text:row[current.text]}));
-    const invalid=rows.filter(row=>!row.coach||/^(yes|no|true|false)$/i.test(row.coach)||!row.rep||!parseDateOnly(row.date)).length;
-    el('researchMappingSample').innerHTML=`<p>${rows.length} sampled rows · ${invalid} have missing names, a yes/no coach value, or an invalid date. Check the selected columns if values look wrong.</p><div class="researchTableWrap"><table><thead><tr><th>Coach / Team</th><th>Representative</th><th>Date</th><th>Text</th></tr></thead><tbody>${rows.map(row=>'<tr>'+Object.values(row).map(v=>`<td>${esc(String(v??'').slice(0,160))}</td>`).join('')+'</tr>').join('')}</tbody></table></div>`;
+    const invalid=rows.filter(row=>/^(yes|no|true|false)$/i.test(row.coach)||!row.rep||!parseDateOnly(row.date)).length;
+    el('researchMappingSample').innerHTML=`<p>${rows.length} sampled rows · ${invalid} have missing representative names, a yes/no coach value, or an invalid date. Check the selected columns if values look wrong.</p><div class="researchTableWrap"><table><thead><tr><th>Coach / Team</th><th>Representative</th><th>Date</th><th>Text</th></tr></thead><tbody>${rows.map(row=>'<tr>'+Object.values(row).map(v=>`<td>${esc(String(v??'').slice(0,160))}</td>`).join('')+'</tr>').join('')}</tbody></table></div>`;
   };
 }
 function normalizeIdentityName(v,options={}){ let s=String(v??'').trim(); if(!s) return ''; if(options.lastFirst && /,/.test(s)){ const [last,...rest]=s.split(','); const first=rest.join(',').trim(); if(first&&last) s=(first+' '+last.trim()).trim(); } if(/@/.test(s)) s=s.split('@')[0].replace(/[._-]+/g,' '); return norm(s).replace(/[\s\p{P}]+/gu,' ').trim(); }
@@ -2006,7 +2006,6 @@ function validateGuidedResearch(show=false){
   if(cfg.guidedDisplay==='line'&&!isDatedStatsSource(cfg.guidedPrimarySource)){
     const fields=researchMappedSourceFields(cfg.guidedPrimarySource);
     if(!(getHeaders(cfg.guidedPrimarySource)||[]).includes(fields.date||els.researchDateColumn.value))errors.push('Choose an available event date column under Confirm source columns.');
-    if(['coach','team'].includes(cfg.guidedBreakdown)&&!(getHeaders(cfg.guidedPrimarySource)||[]).includes(fields.coach))errors.push('Choose an available Coach / Team column under Confirm source columns.');
   }
   const ok=!errors.length; if(show&&!ok) alert(errors.join('\n')); return {ok,errors,cfg};
 }
@@ -2029,7 +2028,7 @@ function updateGuidedResearchUi(){
   el('guidedTimeGroupingWrap')?.classList.toggle('hidden',!eventLine);
   const rate=researchResolvedRate(cfg.guidedMeasureField,{source:cfg.guidedPrimarySource,guidedEnabled:true});
   el('researchGroupAggregation')?.closest('.field')?.classList.toggle('hidden',!((isAgg||isRank)&&rate?.baseGrain==='representative'));
-  if(eventLine)items.push(['Horizontal axis',`${fields.date||els.researchDateColumn.value||'Choose date column'} · ${cfg.guidedTimeGrouping}`],['Separate lines',cfg.guidedBreakdown==='coach'?fields.coach||'Choose coach column':cfg.guidedBreakdown],['Value',cfg.guidedQuestion==='count'?'Matching record count (no rate weighting)':cfg.guidedQuestion]);
+  if(eventLine)items.push(['Horizontal axis',`${fields.date||els.researchDateColumn.value||'Choose date column'} · ${cfg.guidedTimeGrouping}`],['Separate lines',['coach','team'].includes(cfg.guidedBreakdown)?fields.coach||'Roster team when available':cfg.guidedBreakdown],['Value',cfg.guidedQuestion==='count'?'Matching record count (no rate weighting)':cfg.guidedQuestion]);
   renderResearchSourceMapping(cfg.guidedPrimarySource);
   items.push(...weeklyGuidedInterpretation(cfg),...researchCalculationPlan(cfg));scheduleResearchWeeklyPreview();
   els.guidedCalculationGrid.innerHTML=items.filter(([k])=>isPct||!['Numerator','Denominator'].includes(k)).map(([k,v])=>`<div class="guidedCalculationItem"><strong>${esc(k)}</strong><span>${esc(v)}</span></div>`).join('');

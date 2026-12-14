@@ -12,14 +12,39 @@ function wordTest(term,rule){
   const literal=term.replace(/[.*+?^{}$()|[\]\\]/g,'\\$&').replace(/\s+/g,'\\s+');
   return new RegExp(rule.whole?'(?<![\\p{L}\\p{N}_])'+literal+'(?![\\p{L}\\p{N}_])':literal,rule.sensitive?'gu':'giu');
 }
+// Compare the displayed unit, including percentages expressed as 0–100.
+// Never turn an empty cell, dash, or a list of distinct values into zero.
+function numericValue(v){
+  if(finite(v))return v;
+  const s=String(v??'').trim().replace(/\s*(%|pp)$/i,'').replace(/^\$/,'');
+  if(!/^[+-]?(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(s))return NaN;
+  const n=Number(s.replaceAll(',',''));
+  return finite(n)?n:NaN;
+}
+function numericTest(n,op,lo,hi){
+  if(op==='blank')return !finite(n);
+  if(op==='filled')return finite(n);
+  if(!finite(n)||!finite(lo))return false;
+  const eq=v=>Math.abs(n-v)<=Number.EPSILON*16*Math.max(1,Math.abs(n),Math.abs(v));
+  switch(op){
+    case 'eq':return eq(lo);
+    case 'ne':return !eq(lo);
+    case 'gt':return n>lo&&!eq(lo);
+    case 'gte':return n>lo||eq(lo);
+    case 'lt':return n<lo&&!eq(lo);
+    case 'lte':return n<lo||eq(lo);
+    case 'between':return finite(hi)&&(n>lo||eq(lo))&&(n<hi||eq(hi));
+    default:return false;
+  }
+}
 function matcher(rule){
   const phrases=list(rule.terms), tests=phrases.map(p=>wordTest(p,rule)),except=list(rule.exclude).map(p=>wordTest(p,rule));
   const op=rule.op||'any',v=rule.terms?.trim()||'';
   if(!rule.fields?.length)throw Error('Choose the column(s) to search.');
   if(!['blank','filled'].includes(op)&&!phrases.length)throw Error('Enter a value or phrase to match.');
   const normal=x=>rule.sensitive?String(x??'').trim():fold(x);
-  const [lo,hi]=phrases.map(Number);
-  if(['gt','lt','between'].includes(op)&&(!finite(lo)||op==='between'&&(!finite(hi)||lo>hi)))throw Error('Enter numeric bounds, one per line, lowest first.');
+  const [lo,hi]=phrases.map(numericValue);
+  if(['eq','ne','gt','lt','gte','lte','between'].includes(op)&&(!finite(lo)||op==='between'&&(!finite(hi)||lo>hi)))throw Error('Enter numeric bounds, one per line, lowest first.');
   return row=>{
     const values=rule.fields.map(k=>String(row[k]??'').trim());
     if(except.some(re=>values.some(s=>s.search(re)>=0)))return null;
@@ -31,16 +56,14 @@ function matcher(rule){
       return (op==='all'?hits.size===tests.length:op==='none'?!hits.size:hits.size)?hits:null;
     }
     return values.some(s=>{
-      const x=normal(s),n=s===''?NaN:Number(s.replace(/[, %$]/g,''));
+      const x=normal(s);
       switch(op){
         case 'filled':return !!s;
         case 'blank':return !s;
         case 'equal':return x===normal(v);
         case 'starts':return x.startsWith(normal(v));
         case 'ends':return x.endsWith(normal(v));
-        case 'gt':return n>lo;
-        case 'lt':return n<lo;
-        case 'between':return n>=lo&&n<=hi;
+        default:return numericTest(numericValue(s),op,lo,hi);
       }
     })?new Map():null;
   };
@@ -128,7 +151,7 @@ function selectAnchors(events,mode,idx){
   }
   return [...m.values()];
 }
-async function analyze(q,events,series,pause=async()=>{}){
+async function analyze(q,events,series,pause=async()=>{},controlMember=null){
   const matched=events.filter(e=>e.match),excluded=[],anchors=[],controls=[];
   if(!series.length)return {events,anchors,controls,excluded};
   const primary=series[0];
@@ -167,10 +190,13 @@ async function analyze(q,events,series,pause=async()=>{}){
     for(const id of [...primary.people.keys()].sort()){
       if(byId.has(id))continue;
       const history=primary.people.get(id);
-      const t=reference[cursor++%reference.length],start=floor(t,primary.first,primary.size);
+      const t=reference[cursor%reference.length],start=floor(t,primary.first,primary.size);
       const p=history[lower(history,start)];
+      const member=controlMember?controlMember(p?.t===start?p:history[0]):p;
+      if(controlMember&&!member)continue;
+      cursor++;
       if(!p||p.t!==start||!finite(p.value)){excluded.push([history[0].rep,date(t),q.stats[0].name,'No eligible reference period']);continue}
-      add({id,rep:p.rep,coach:p.coach,manager:p.manager,t,frequency:0,raw:{},match:{types:[],hits:[]}},true);
+      add({id,rep:p.rep,coach:member.coach,manager:member.manager,t,frequency:0,raw:{},match:{types:[],hits:[]}},true);
       if(cursor%500===0)await pause();
     }
   }
@@ -262,6 +288,73 @@ function count(rows,q){
   const eligible=new Set(rows.map(e=>e.id).filter(Boolean)).size;
   return {value,eligible,coverage:eligible?100*ids.size/eligible:null,records:a.length,n:ids.size,coaches:coaches.size,per:ids.size?a.length/ids.size:null};
 }
+// Filter entities, not individual records. Keep the full denominator for a
+// qualifying person or coach and keep zero values and unchanged rates.
+function visibleResults(result,q){
+  if(!q.hideEmptyReps&&!q.hideEmptyCoaches)return result;
+  const comparison=q.stats.length>0;
+  const person=e=>e.id||fold(e.rep)||e.rowNumber;
+  function qualified(e){
+    if(comparison)return e.w.some(w=>!w.issue&&finite(w.y)&&(q.timing!=='around'||finite(w.b)));
+    if(!e.match||q.reportSource&&e.raw?.['Stats with values']===0)return false;
+    switch(q.count){
+      case 'average':case 'sum':case 'formula':return finite(e.numeric);
+      case 'ratio':return finite(e.n)&&e.d>0;
+      case 'distinct':return !!fold(e.raw[q.field]);
+      case 'people':return !!e.id;
+      case 'coaches':return !!fold(e.coach);
+      case 'days':case 'weeks':case 'last':return finite(e.t);
+      default:return true;
+    }
+  }
+  function predicate(rows){
+    const people=new Set(),coaches=new Set();
+    for(const e of rows)if(qualified(e)){
+      if(q.hideEmptyReps)people.add(person(e));
+      if(q.hideEmptyCoaches)coaches.add(fold(e.coach));
+    }
+    return e=>(!q.hideEmptyReps||people.has(person(e)))&&(!q.hideEmptyCoaches||coaches.has(fold(e.coach)));
+  }
+  const keep=predicate(comparison?result.anchors:result.events);
+  return {...result,events:result.events.filter(keep),anchors:result.anchors.filter(keep),
+    controls:result.controls.filter(predicate(result.controls))};
+}
+// Test the final breakdown once, then rebuild totals and chart series from
+// its underlying records. One activity can belong to several coaching types.
+function filterGroups(result,q,accept){
+  const paired=q.stats.length>0;
+  function selectParts(control){
+    const included=new Set(),labels=new Map();
+    const multiple=q.keys.map((k,i)=>[k,i]).filter(([k])=>['type','org','group'].includes(k));
+    for(const r of table(result,q,q.keys,control)){
+      if(r.depth!==q.keys.length-1||!accept(r))continue;
+      for(const e of r.part){
+        included.add(e);
+        if(!multiple.length)continue;
+        if(!labels.has(e))labels.set(e,{});
+        const keep=labels.get(e);
+        for(const [k,i] of multiple)(keep[k]??=new Set()).add(r.path[i]);
+      }
+    }
+    const rows=paired?(control?result.controls:result.anchors):result.events;
+    const kept=rows.filter(e=>included.has(e));
+    if(!multiple.length)return kept;
+    return kept.map(e=>{
+      const mask=labels.get(e),copy={...e};
+      if(mask.type&&e.match)copy.match={...e.match,types:e.match.types.filter(t=>mask.type.has(t))};
+      if(mask.org)copy.org=[...mask.org];
+      if(mask.group)copy.groups=[...mask.group];
+      return copy;
+    });
+  }
+  const kept=selectParts(false);
+  if(!paired)return {...result,events:kept};
+  const ids=new Set(kept.map(e=>e.id));
+  const includedRows=new Set(kept.map(e=>e.rowNumber));
+  const allRows=q.grain==='rows'||q.anchor==='all';
+  return {...result,anchors:kept,controls:result.controls.length?selectParts(true):[],
+    events:result.events.filter(e=>ids.has(e.id)&&(!allRows||includedRows.has(e.rowNumber)))};
+}
 function table(result,q,keys,controls=false){
   const rows=q.stats.length?(controls?result.controls:result.anchors):result.events;
   const out=[];
@@ -276,6 +369,6 @@ function table(result,q,keys,controls=false){
   walk(rows,0,[]);
   return out;
 }
-const api={DAY,WEEK,fold,date,list,matcher,compile,index,analyze,table,mean,rate,correlation,summarize,split,count};
+const api={DAY,WEEK,fold,date,list,matcher,compile,index,analyze,visibleResults,filterGroups,numericValue,numericTest,table,mean,rate,correlation,summarize,split,count};
 if(typeof module==='object')module.exports=api;else root.ResearchImpact=api;
 })(globalThis);

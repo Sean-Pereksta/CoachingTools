@@ -58,3 +58,54 @@ test('daily and weekly conflict handling, coverage and ratio math',async()=>{
   assert.equal(E.table(r,{...q,stats:[]},['coach'])[0].counts.coverage,50);
   assert.equal(E.correlation([[1,2],[2,4],[3,6]]),1);
 });
+
+test('numeric filters accept exact boundaries, negatives, rates and valid zero, excluding missing values',()=>{
+  const check=(op,terms,value)=>!!E.matcher({fields:['score'],op,terms})({score:value});
+  assert.equal(check('eq','0',0),true);
+  assert.equal(check('eq','0',''),false);
+  assert.equal(check('gte','40','40%'),true);
+  assert.equal(check('lte','-3.2','-3.2 pp'),true);
+  assert.equal(check('between','0\n10',10),true);
+  assert.equal(check('ne','45','—'),false);
+  assert.equal(check('ne','1.5',-2),true);
+  assert.equal(check('gt','1000','1,001'),true);
+  assert.equal(check('lt','2','1, 2'),false);
+  assert.equal(E.numericTest(0.1+0.2,'eq',0.3),true);
+  assert.equal(E.numericTest(E.numericValue(null),'blank'),true);
+  assert.equal(E.numericTest(E.numericValue(0),'filled'),true);
+});
+test('group cutoffs recompute totals, including overlapping coaching types',()=>{
+  const q={...base,stats:[],count:'records',keys:['coach','type']};
+  const shared={...event('a'),match:{types:['AR','Quality'],hits:[]}};
+  const result={events:[shared,event('b'),{...event('c'),coach:'B'}],anchors:[],controls:[]};
+  const view=E.filterGroups(result,q,r=>r.value>=2);
+  assert.deepEqual(E.table(view,q,q.keys).map(r=>[r.name,r.value]),[['A',2],['AR',2]]);
+  assert.equal(E.table(view,q,['overall'])[0].value,2);
+  assert.deepEqual(shared.match.types,['AR','Quality']);
+});
+
+test('result filters distinguish empty teams, empty people, genuine zero and missing rates',()=>{
+  const q={...base,stats:[],count:'ratio'};
+  const result={events:[
+    {...event('valid'),n:0,d:10},{...event('valid'),match:null},
+    {...event('no rate'),n:5,d:0},{...event('no match'),coach:'B',match:null}
+  ],anchors:[],controls:[]};
+  assert.equal(E.visibleResults(result,q),result);
+  const byCoach=E.visibleResults(result,{...q,hideEmptyCoaches:true});
+  assert.deepEqual(byCoach.events.map(e=>e.id),['valid','valid','no rate']);
+  const byRep=E.visibleResults(result,{...q,hideEmptyReps:true});
+  assert.deepEqual(byRep.events.map(e=>e.id),['valid','valid']);
+  assert.equal(E.table(byRep,q,['overall'])[0].value,0);
+  assert.equal(result.events.length,4);
+  assert.equal(E.visibleResults(result,{...q,count:'records',hideEmptyReps:true}).events.length,3);
+});
+test('team scope extends to comparison people, independent of zero change',async()=>{
+  const q={...base,controls:true,complete:true,start:'2026-11-08',end:'2026-11-14',hideEmptyReps:true};
+  const data=E.index(['covered','other','eligible'].flatMap(id=>[-1,0,1].map(i=>point(id,i,0))),week);
+  const result=await E.analyze(q,[event('covered'),event('missing')],[data],async()=>{},p=>p.id==='eligible'?{coach:'A'}:null);
+  const view=E.visibleResults(result,q);
+  assert.deepEqual(view.anchors.map(e=>e.id),['covered']);
+  assert.deepEqual(view.controls.map(e=>e.id),['eligible']);
+  assert.equal(E.table(view,q,['overall'])[0].value,0);
+  assert.equal(result.anchors.length,2);
+});

@@ -11,7 +11,7 @@ const clean=v=>String(v??'').trim();
 const titles={
   name:['representative','representative name','rep name','agent name','associate name','employee name','full name','name','agent','rep'],
   user:['username','user name','login','login id','user id','agent login','network id','userid','nt id','lan id','agent username','employee id'],
-  coach:['coach','coach name','manager','team','job coach','supervisor','sheet'],
+  coach:['coach','coach name','team','team name','job coach','coach assigned','assigned coach','sheet'],
   date:['coaching date','activity date','date','week ending','week beginning','report date','week','interaction date','timestamp'],
   text:['coaching description','notes','comments','description','subject','text']
 };
@@ -147,13 +147,19 @@ const rows=src=>sheet(src)?books.get(src)?.rows||[]:getRowsRaw(src);
 function mapping(headers){
   return {rep:find(headers,'name')||find(headers,'user'),coach:find(headers,'coach'),date:find(headers,'date'),text:find(headers,'text')};
 }
+// A detached workbook has no headers yet. Keep its saved choices until it is attached.
+function coachColumn(headers,saved,detected){
+  if(!headers.length)return saved;
+  const column=saved??detected;
+  return headers.includes(column)?column:'';
+}
 function infer(owner,headers,fields){
   const byName=headers.includes(fields.rep)?fields.rep:find(headers,'name');
   const user=find(headers,'user');
   owner.personMode??=(!byName&&user||username(byName))?'user':'name';
   const preferred=owner.personMode==='user'?user:byName;
   if(owner.personField==null&&preferred)owner.personField=preferred;
-  if(owner.coachField==null&&headers.includes(fields.coach))owner.coachField=fields.coach;
+  owner.coachField=coachColumn(headers,owner.coachField,fields.coach);
 }
 function personKey(mode,value,resolve){
   const text=clean(value);
@@ -177,6 +183,7 @@ async function matching(q,pause){
     if(!prior||person.user)directory.set(id,person);
   }
   if(lookup){
+    const managerColumn=exact(sheet(lookup)?info(lookup,q)?.headers||[]:getHeaders(lookup)||[],['Manager','Manager Name']);
     if(!q.peopleName&&!q.peopleUser)throw Error('Choose the username or representative column on the people sheet.');
     let i=0;
     for(const row of rows(lookup)){
@@ -185,7 +192,7 @@ async function matching(q,pause){
       if(sheet(lookup)&&!visible({_rep:name,_team:coach}))continue;
       const entry=name?resolve(name):null;
       if(name&&!entry?.id||!name&&!user)continue;
-      const person={id:entry?.id||'login:'+user,name:entry?.name||user,user,coach};
+      const person={id:entry?.id||'login:'+user,name:entry?.name||user,user,coach,manager:clean(row[managerColumn])};
       register(entry?.id,person);
       if(user)register('login:'+user,person);
     }
@@ -210,5 +217,90 @@ async function matching(q,pause){
   return {identify,resolve,directory,aliases,fieldKey,ambiguousIds:ambiguous,ambiguous:ambiguous.size,
     get restricted(){return !!lookup||!!allowed.size||aliases.size>0}};
 }
-root.ResearchInputs={books,sheet,label,info,attach,prepare,shareWorkbook,report,rows,mapping,find,exact,infer,matching,columnLetter};
+// Match a representative independently of team attribution. The MyOne
+// scope check in matching() runs before any study-specific selection.
+async function teamScope(q,people,pause,discover=false){
+  const filter=q.teamFilter||{},D=root.CoachToolsStatsDirectory;
+  const teams=new Map(),managers=new Map(),orgs=new Map(),managerByCoach=new Map(),orgByCoach=new Map();
+  const normalize=(v,kind)=>clean(v)&&!['n/a','unassigned'].includes(E.fold(v))?clean(D?.resolve?.(v,kind)||v):'';
+  const canonical=new Map(),knownManagers=new Map();
+  function managerName(value){
+    if(!value)return '';
+    if(!knownManagers.has(value))knownManagers.set(value,normalize(value,'manager'));
+    return knownManagers.get(value);
+  }
+  function coachName(v){
+    if(!v)return '';
+    if(!canonical.has(v))canonical.set(v,normalize(v,'coach'));
+    return canonical.get(v);
+  }
+  function register(map,key,value){
+    if(!key||!value)return;
+    if(!map.has(key))map.set(key,value);
+    else if(E.fold(map.get(key))!==E.fold(value))map.set(key,'');
+  }
+  for(const group of D?.grouped?.()||[])for(const c of group.coaches)
+    register(managerByCoach,E.fold(coachName(c)),group.name);
+  for(const group of state.orgs||[])for(const c of group.coachNames||[]){
+    const key=E.fold(coachName(c));
+    if(!key)continue;
+    if(!orgByCoach.has(key))orgByCoach.set(key,new Set());
+    orgByCoach.get(key).add(group.name);
+  }
+  const selectedTeams=new Set((filter.teams||[]).map(v=>E.fold(coachName(v))));
+  const selectedManagers=new Set((filter.managers||[]).map(v=>E.fold(normalize(v,'manager'))));
+  const selectedOrgs=new Set((filter.orgs||[]).map(E.fold));
+  const selected=selectedTeams.size||selectedManagers.size||selectedOrgs.size;
+  const active=!!(selected||filter.assigned);
+  const roster=ensureRosterIndex().byRepKey,statTeams=new Map(),statManagers=new Map();
+  const sources=q.stats.slice();
+  if(!q.stats.length&&q.roster&&q.count==='sessions'){
+    const config=datedStatsConfig(q.roster);
+    sources.push({source:q.roster,personMode:'name',personField:config.repField,coachField:config.coachField});
+  }
+  const managerField=src=>exact(sheet(src)?info(src,q)?.headers||[]:getHeaders(src)||[],['Manager','Manager Name']);
+  // Only an unambiguous assignment from the comparison data may fill a
+  // gap. Keep performance history intact when a person changes teams.
+  if(discover||active)for(const s of sources){
+    const manager=managerField(s.source);
+    if(!s.personField||!s.coachField&&!manager)continue;
+    let n=0;
+    for(const r of rows(s.source)){
+      if(++n%2000===0)await pause();
+      const p=people.identify(s,r[s.personField],r[s.coachField]);
+      if(!p.id||p.outside)continue;
+      register(statTeams,p.id,coachName(r[s.coachField]));
+      register(statManagers,p.id,clean(r[manager]));
+    }
+  }
+  function assign(p){
+    const rec=roster.get(p.id),listed=people.directory.get(p.id);
+    const team=coachName(p.coach||listed?.coach)||(!rec?.conflict&&coachName(rec?.team||state.repTeams?.get(p.id)))||statTeams.get(p.id)||'';
+    const key=E.fold(team),linked=orgByCoach.get(key);
+    const sameTeam=!key||!statTeams.has(p.id)||key===E.fold(statTeams.get(p.id));
+    const manager=managerName(p.manager||listed?.manager)||managerByCoach.get(key)||(sameTeam?managerName(statManagers.get(p.id)):'')||'';
+    const mk=E.fold(manager);
+    if(discover){
+      if(key)teams.set(key,team);
+      if(mk)managers.set(mk,manager);
+      for(const name of linked||[])orgs.set(E.fold(name),name);
+    }
+    if(active&&(!p.id||filter.assigned&&!key))return null;
+    if(selected&&!selectedTeams.has(key)&&!selectedManagers.has(mk)&&
+        !(linked&&[...linked].some(v=>selectedOrgs.has(E.fold(v)))))return null;
+    return {coach:team,manager};
+  }
+  if(discover){
+    const manager=managerField(q.source);
+    let n=0;
+    for(const r of rows(q.source)){
+      if(++n%1500===0)await pause();
+      const p=people.identify(q,r[q.personField],r[q.coachField]);
+      if(p.id&&!p.outside)assign({...p,coach:r[q.coachField]||p.coach,manager:r[manager]||p.manager});
+    }
+    for(const p of new Set(people.directory.values()))if(!people.ambiguousIds.has(p.id))assign(p);
+  }
+  return {active,assign,choices:{teams,managers,orgs}};
+}
+root.ResearchInputs={teamScope,books,sheet,label,info,attach,prepare,shareWorkbook,report,rows,mapping,find,exact,infer,coachColumn,matching,columnLetter};
 })(window);

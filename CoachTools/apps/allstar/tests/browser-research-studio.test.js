@@ -412,8 +412,130 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
       }
     }
   }
+ // Replacing a workbook can remove any or all coach mappings.
+ await click('home');await click('start','coach');
+ const withTeams={
+  Visits:[['User Name','Coaching Date','Coach'],['ash','2026-11-11','North'],['lee','2026-11-11','East'],['max','2026-11-11','North'],['kia','2026-11-11','South']],
+  Roster:[['Login','Full Name','Coach'],['ash','Ash Keller','North'],['lee','Lee Olsen','East'],['max','Max Winter','North'],['kia','Kia Parker','South']],
+  Rates:[['Name','Week Ending','Accepted','Opportunities','Coach'],['Ash Keller','2026-11-07',2,10,'North'],['Ash Keller','2026-11-14',0,10,'North'],['Ash Keller','2026-11-21',5,10,'North'],['Lee Olsen','2026-11-14',4,10,'East']]
+ };
+ const withoutTeams=Object.fromEntries(Object.entries(withTeams).map(([k,sheet])=>[k,sheet.map(r=>r.slice(0,-1))]));
+ await upload('source',withTeams);await field('source').selectOption(tab('Visits'));
+ await p.locator('[data-fold=people] summary').click();await field('peopleSource').selectOption(tab('Roster'));
+ await click('addStat');await field('stats.0.source').selectOption(tab('Rates'));
+ await field('stats.0.calculation').selectOption('ratio');
+ await field('stats.0.numerator').selectOption('Accepted');await field('stats.0.denominator').selectOption('Opportunities');
+ await field('timing').selectOption('week');
+ const teamFields=['coachField','stats.0.coachField','peopleCoach'];
+ for(const key of teamFields)assert.equal(await field(key).inputValue(),'Coach');
+ await field('coachField').selectOption('');await field('title').fill('Optional coaches');
+ assert.equal(await field('coachField').inputValue(),'');
+ await field('coachField').selectOption('Coach');
+ await click('run');await p.locator('#ri-data').waitFor();await click('edit');
+ await upload('source',withoutTeams);
+ for(const key of teamFields)assert.equal(await field(key).inputValue(),'');
+ await click('run');
+ const gridText=()=>p.locator('#ri-data').innerText();
+ assert.match(await gridText(),/Lee Olsen.*40%/s);
+ assert.match(await gridText(),/Ash Keller\s+1\s+0%/);
+ assert.match(await gridText(),/Max Winter/);
+ await p.locator('[data-fold=empty] summary').click();await field('hideEmptyReps').check();
+ assert.doesNotMatch(await gridText(),/Max Winter|Kia Parker/);
+ assert.match(await gridText(),/Ash Keller\s+1\s+0%/);
+ await field('hideEmptyReps').uncheck();assert.match(await gridText(),/Kia Parker/);
+ await click('edit');await field('timing').selectOption('around');await click('run');
+ assert.match(await gridText(),/Ash Keller.*\+30 pp/s);
+ await click('edit');await field('timing').selectOption('week');
+ // Only the name list contains teams. A manager's group comes from Weekly Data Builder.
+ await upload('source',{...withoutTeams,Roster:withTeams.Roster});
+ await field('peopleCoach').selectOption('Coach');
+ await p.evaluate(()=>{window.CoachToolsStatsDirectory={...window.CoachToolsStatsDirectory,grouped:()=>[{name:'Pat Green',coaches:['North','South']}]};});
+ await click('browseTeams');await p.locator('#ri-team-search').fill('Pat');
+ await p.locator('input[data-team-list="managers"][value="Pat Green"]').check();
+ await p.locator('#ri-apply').click();await click('run');
+ assert.match(await gridText(),/Ash Keller/);assert.match(await gridText(),/Kia Parker/);
+ assert.doesNotMatch(await gridText(),/Lee Olsen/);
+ await field('keys.0').selectOption('coach');
+ assert.match(await gridText(),/South/);assert.match(await gridText(),/North/);
+ await p.locator('[data-fold=empty] summary').click();await field('hideEmptyCoaches').check();
+ assert.doesNotMatch(await gridText(),/South/);assert.match(await gridText(),/North/);
+ await field('keys.0').selectOption('rep');assert.match(await gridText(),/Max Winter/);
+ await field('hideEmptyReps').check();assert.doesNotMatch(await gridText(),/Max Winter/);
+ await click('export');
+ const [filteredDownload]=await Promise.all([p.waitForEvent('download'),click('xlsx')]);
+ const exported=await p.evaluate(b=>{
+   const wb=XLSX.read(b,{type:'base64'});
+   return ['Results','Calculations','Matching activity'].map(k=>XLSX.utils.sheet_to_json(wb.Sheets[k],{header:1}).slice(1).map(r=>r[0]));
+ },fs.readFileSync(await filteredDownload.path()).toString('base64'));
+ assert.deepEqual(exported,[['Ash Keller'],['Ash Keller'],['Ash Keller']]);
+ await click('save');await p.waitForFunction(()=>document.querySelector('#ri [role=status]').textContent.startsWith('Saved'));
+ await click('saved');await p.locator('#ri-library').fill('Optional coaches');await click('past');
+ assert.doesNotMatch(await gridText(),/Max Winter|Kia Parker|Lee Olsen/);
+ await field('hideEmptyReps').uncheck();assert.match(await gridText(),/Max Winter/);
+ await click('edit');await click('browseTeams');await p.locator('#ri-clear').click();
+ await p.locator('input[data-team-list="teams"][value="East"]').check();
+ await p.locator('#ri-apply').click();await click('run');
+ assert.match(await gridText(),/Lee Olsen.*40%/s);assert.doesNotMatch(await gridText(),/Ash Keller/);
+ await click('edit');await click('clearTeams');await click('run');
+ assert.match(await gridText(),/Ash Keller/);
+ // Filter on a computed rate, combine bounds and recover from an empty result.
+ await click('valueFilters');
+ const setCondition=async(index,col,op,value)=>{
+   const row=p.locator('#ri-limits article').nth(index);
+   await row.locator('[data-limit-field]').selectOption({label:col});
+   await row.locator('[data-limit-op]').selectOption(op);
+   await row.locator('[data-limit-from]').fill(value);
+ };
+ await setCondition(0,'Accepted rate · Value','gte','40%');
+ await p.locator('#ri-apply').click();
+ assert.match(await gridText(),/Lee Olsen/);assert.doesNotMatch(await gridText(),/Ash Keller|Max Winter/);
+ assert.equal(await p.locator('.ri-metrics strong').first().textContent(),'1');
+ await click('valueFilters');await p.locator('#ri-limit-add').click();
+ await setCondition(1,'Accepted rate · Value','eq','0');await p.locator('#ri-apply').click();
+ await p.locator('#ri h1').filter({hasText:'No groups match'}).waitFor();
+ await click('valueFilters');await p.locator('#ri-combine').selectOption('any');await p.locator('#ri-apply').click();
+ assert.match(await gridText(),/Ash Keller/);assert.match(await gridText(),/Lee Olsen/);assert.doesNotMatch(await gridText(),/Max Winter/);
+ await click('clearValues');
+ // With no coach fields in either All-Star source, weekly matches still work.
+ await loadWeeklyData();
+ await p.evaluate(()=>{
+   for(const [src,column] of [['weeklyRetail','Sheet'],['documented_coaching','Coach']]){
+     const data=state.data[src];
+     data.headers=data.headers.filter(h=>h!==column);
+     for(const row of data.rows)delete row[column];
+     state.sourceMeta[src]={sourceVersion:416};
+   }
+   markDataIndexDirty('no coach column',{sources:['weeklyRetail','documented_coaching']});
+ });
+ await click('home');await click('start','impact');await p.locator('[data-find="0"]').fill('Cash');
+ await p.locator('#ri .ri-options button').filter({hasText:'Cash / Consumer Appointment Rate'}).first().click();
+ await field('timing').selectOption('week');await field('stats.0.dateColumn').selectOption('Date');
+ assert.equal(await field('coachField').inputValue(),'');assert.equal(await field('stats.0.coachField').inputValue(),'');
+ await click('run');assert.match(await gridText(),/John Doe.*48%/s);
  await click('classic');await p.locator('[data-close="researchModal"]').first().click();
   await p.locator('#researchModal').waitFor({state:'hidden'});
-  assert.deepEqual(errors,[]);console.log('Research studio browser checks passed.');
+  // A missing historical coach column must also be optional in the guided editor.
+ const advancedOptional=await p.evaluate(async()=>{
+  const source='documented_coaching',headers=['Associate Name','Coaching Date','Description'];
+  state.data[source]={headers,rows:[{'Associate Name':'Taylor Smith','Coaching Date':'2026-11-11','Description':'AR'}]};
+  state.sourceMeta[source]={sourceVersion:417};
+  markDataIndexDirty('missing coach fixture',{sources:[source]});
+  saveResearchSourceMapping(source,{coach:'Old coach column',rep:'Associate Name',date:'Coaching Date'});
+  openResearchItemEditor(null);
+  els.guidedPrimarySource.value=source;els.guidedResearchSubject.value='records';els.guidedRecordType.value=source;
+  els.guidedResearchQuestion.value='count';els.guidedBreakdown.value='coach';els.guidedDisplay.value='line';
+  state.editingGuidedResearchConditions=[];state.editingGuidedResearchActive=true;syncGuidedResearchToAdvanced();
+  els.researchTypedMeasure.value='record_count';renderResearchTypedMeasureMeta();applyResearchTypedMeasureToEditor();
+  renderResearchSourceMapping(source);el('researchMappingSampleBtn').click();
+  const item=currentResearchItemFromEditor(),valid=validateGuidedResearch();
+  const result=await evaluateResearchItemAsync(item);
+  return {errors:valid.errors,field:researchMappedSourceFields(source).coach,sample:el('researchMappingSample').textContent,
+    total:result.data.reduce((n,row)=>n+row.values[0],0)};
+ });
+ assert.deepEqual(advancedOptional.errors,[]);
+ assert.equal(advancedOptional.field,'');
+ assert.match(advancedOptional.sample,/0 have missing representative/);
+ assert.equal(advancedOptional.total,1);
+ assert.deepEqual(errors,[]);console.log('Research studio browser checks passed.');
  }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});

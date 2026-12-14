@@ -1684,10 +1684,6 @@ async function categorizeImportedData(options={}){
     const warnings=[];
     const unknown=[...new Set(missingCoachRows.map(cleanName).filter(Boolean))];
     if(unknown.length) warnings.push(`${unknown.length.toLocaleString()} reps had no coach in any imported source; their Coach cell was left blank.`);
-    if(unknown.length && !confirm(`${unknown.length.toLocaleString()} representative name${unknown.length===1?'':'s'} could not be tied to a coach/team from any imported source. Proceed and categorize the rest anyway?`)){
-      updateProgress('Categorize cancelled before saving.',100);
-      return false;
-    }
     const nonRows=[...nondateByRep.values()].sort((a,b)=>(a.Coach||'').localeCompare(b.Coach||'')||a.Representative.localeCompare(b.Representative));
     datedRows.sort((a,b)=>(a.Date||'').localeCompare(b.Date||'')||(a.Coach||'').localeCompare(b.Coach||'')||a.Representative.localeCompare(b.Representative));
     const nondateStats=packs.filter(p=>!(headerMaps.get(p.source)||{}).hasDate).map(p=>({source:p.source,rows:p.rows.length}));
