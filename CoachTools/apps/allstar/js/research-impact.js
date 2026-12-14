@@ -266,6 +266,6 @@ function table(result,q,keys,controls=false){
   walk(rows,0,[]);
   return out;
 }
-const api={DAY,WEEK,fold,date,list,matcher,compile,index,analyze,table,mean,rate,correlation,summarize,split};
+const api={DAY,WEEK,fold,date,list,matcher,compile,index,analyze,table,mean,rate,correlation,summarize,split,count};
 if(typeof module==='object')module.exports=api;else root.ResearchImpact=api;
 })(globalThis);

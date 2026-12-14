@@ -4,12 +4,12 @@
 .ds-modal[aria-label="Weekly Stats Research"] .ds-dialog{width:100vw;max-width:none;height:100dvh;max-height:none;border-radius:0}
 #ri{--ink:#142f50;--blue:#1565c0;--edge:#d8e3ef;display:grid;grid-template-columns:196px minmax(0,1fr);background:#f1f5fa;flex:1;min-height:0;color:var(--ink);font:14px/1.5 "Segoe UI",Arial,sans-serif;text-align:left}
 #ri *{box-sizing:border-box;min-width:0}
-#ri main{display:flex;flex-direction:column;overflow:hidden}
-#ri header,#ri .ri-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
-#ri header{padding:10px 22px;background:white;border-bottom:1px solid var(--edge);min-height:48px}
-#ri header div{flex:1;color:#884910;font-weight:650}
-#ri aside{background:#102b4b;padding:22px 12px;color:#ccdef5;overflow:auto}
-#ri aside strong,#ri aside small,#ri aside p{display:block;color:#c3d9f2;padding:0 10px}
+#ri>main{display:flex;flex-direction:column;overflow:hidden}
+#ri>main>header,#ri .ri-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+#ri>main>header{padding:10px 22px;background:white;border-bottom:1px solid var(--edge);min-height:48px}
+#ri>main>header div{flex:1;color:#884910;font-weight:650}
+#ri>aside{background:#102b4b;padding:22px 12px;color:#ccdef5;overflow:auto}
+#ri>aside strong,#ri>aside small,#ri>aside p{display:block;color:#c3d9f2;padding:0 10px}
 #ri hr{margin:26px 10px;border:0;border-top:1px solid #35506e}
 #ri .ri-content{padding:24px clamp(16px,3vw,48px) 64px;overflow:auto;flex:1}
 #ri h1{font-size:clamp(22px,2vw,32px);letter-spacing:-.8px;margin:0 0 10px}
@@ -23,8 +23,8 @@
 #ri button{cursor:pointer;color:#155998;font-weight:650;margin:2px;transition:background .12s}
 #ri button:hover{background:#edf6ff;border-color:#719ec9}
 #ri button:focus-visible,#ri input:focus,#ri select:focus,#ri textarea:focus{outline:3px solid #79b8fa;outline-offset:1px}
-#ri aside button{color:white;width:100%;text-align:left;background:transparent;border:0;padding:12px}
-#ri aside button:hover,#ri aside button.current{background:#264c76}
+#ri>aside button{color:white;width:100%;text-align:left;background:transparent;border:0;padding:12px}
+#ri>aside button:hover,#ri>aside button.current{background:#264c76}
 #ri button.primary{background:var(--blue);color:white;border-color:var(--blue)}
 #ri label{display:grid;gap:5px;align-content:start;color:#324b69;font-size:13px;font-weight:650;margin:8px 0}
 #ri label.tick{display:flex;align-items:center;gap:8px}
@@ -52,8 +52,34 @@
 #ri .ri-metrics button{text-align:left;padding:14px;border-radius:12px}
 #ri .ri-metrics strong{display:block;font-size:22px}
 #ri .ri-plot,#ri .ri-scroll{overflow:auto}
-#ri .ri-plot svg{display:block;width:100%;max-height:350px}
+#ri .ri-dates{padding:8px 14px 14px;background:#f1f7ff;border:1px solid #d9e8fa;border-radius:12px;margin:12px 0}
+#ri .ri-dates small{display:block;color:#37597b}
+#ri .ri-dates select{background:white}
+#ri .ri-axes{align-items:end}
+#ri .ri-axes button{margin-bottom:8px}
+#ri .ri-series-hint{margin:2px 0 16px;font-size:13px}
+#ri .ri-plot:has(#ri-viewer){overflow:visible}
+#ri-viewer .asc-view-main{background:white;padding:0;box-shadow:none}
+#ri-viewer .asc-view-panel{background:#f6f9fd;border:1px solid #dbe6f1;padding:12px;border-radius:12px;max-height:min(670px,74vh)}
+#ri-viewer .asc-series-panel{padding:0;background:transparent}
+#ri-viewer .asc-view-panel :is(button,input,select){padding:6px 7px;font-size:12px}
+#ri-viewer label.asc-check{display:flex;gap:7px;align-items:center}
+#ri-viewer .asc-series-row{background:white;border-color:#d9e4f0;padding:3px}
+#ri-viewer .asc-series-row button{border:none;background:transparent;margin:0;padding:4px}
+#ri-viewer .asc-series-row button:hover{background:#e4effd}
+#ri-viewer .asc-series-row [data-v-toggle]{color:#173759}
+#ri-viewer .asc-series-row [aria-pressed=false]{color:#73849a}
+#ri-viewer .asc-series-row [data-v-isolate]{background:#e8f3ff}
+#ri-viewer .asc-panel-toggle{padding:0;line-height:1}
+#ri-viewer [data-v-search]{flex:1 1 100%;padding:9px}
+#ri-viewer .asc-view-context p{margin:0;font-weight:650}
+#ri-viewer .asc-view-plot .asc-svg{display:block;height:auto;width:100%;min-height:0}
+@media(max-width:850px){#ri-viewer .asc-view-main{position:static}#ri-viewer .asc-view-panel{max-height:none}}
 #ri .ri-scroll{max-height:65vh}
+#ri .ri-wrap :is(td,th){white-space:normal;overflow-wrap:anywhere;min-width:100px;max-width:300px}
+#ri .ri-compact :is(td,th){padding:3px 7px;font-size:12px}
+#ri #ri-data article p{white-space:pre-wrap}
+#ri #ri-data tfoot td{position:sticky;bottom:0;font-weight:700;background:#edf7ff;border-top:2px solid #b3d6fa}
 #ri table{font-size:13px;border-collapse:separate;border-spacing:0;width:100%;margin:10px 0}
 #ri td,#ri th{border:0;border-bottom:1px solid var(--edge);padding:9px;text-align:right;white-space:nowrap}
 #ri th{position:sticky;top:0;background:#eaf1fa;z-index:1}
@@ -65,5 +91,75 @@
 #ri .negative{color:#b13935;font-weight:bold}
 #ri dialog{color:var(--ink);padding:24px;width:min(850px,95vw);max-height:88vh;border-radius:16px;border:0}
 #ri dialog::backdrop{background:#0c234566}
-@media(max-width:1050px){#ri{grid-template-columns:1fr;grid-template-rows:auto minmax(0,1fr)}#ri aside{display:flex;padding:4px}#ri aside :is(strong,small,p,hr){display:none}#ri aside button{width:auto;font-size:12px}#ri .ri-layout{grid-template-columns:1fr}#ri .ri-side{position:static}#ri .ri-cards{grid-template-columns:repeat(2,1fr)}}
-@media(max-width:550px){#ri .ri-cards{grid-template-columns:1fr}#ri header{padding:6px;gap:1px}#ri button{font-size:12px}}
+@media(max-width:1050px){#ri{grid-template-columns:1fr;grid-template-rows:auto minmax(0,1fr)}#ri>aside{display:flex;padding:4px}#ri>aside :is(strong,small,p,hr){display:none}#ri>aside button{width:auto;font-size:12px}#ri .ri-layout{grid-template-columns:1fr}#ri .ri-side{position:static}#ri .ri-cards{grid-template-columns:repeat(2,1fr)}}
+@media(max-width:550px){#ri .ri-cards{grid-template-columns:1fr}#ri>main>header{padding:6px;gap:1px}#ri button{font-size:12px}}
+
+/* Single Research navigation for saved studies, advanced work and their results. */
+#ri .ri-icon{flex:none;width:18px;height:18px;vertical-align:middle;pointer-events:none}
+#ri>aside>button,#ri .ri-back,#ri .ri-card-top span,#ri .ri-run-info small,#ri #ri-advanced-tools strong{display:inline-flex;align-items:center;gap:9px}
+#ri>aside>button{font-size:13px;margin:2px 0}
+#ri .ri-back{border:0;background:#eff5fb;white-space:nowrap}
+#ri .ri-library-heading{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px}
+#ri .ri-library-heading h1{margin:2px 0}
+#ri .ri-library-heading small,#ri .ri-card-top span{color:#1d609f;font-weight:700;letter-spacing:1.2px;font-size:11px}
+#ri .ri-library-heading p{margin:0 0 8px}
+#ri .ri-library-search{position:relative;flex:0 1 355px;width:100%}
+#ri .ri-library-search svg{position:absolute;left:14px;top:12px;color:#507699}
+#ri #ri-library{padding:11px 14px 11px 42px;border-radius:12px}
+#ri #ri-filters,#ri #ri-advanced-tools,#ri #ri-selected,#ri .ri-actions,#ri .ri-card-top,#ri .ri-run-info{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+#ri #ri-filters{padding:14px 0}
+#ri #ri-filters button{background:transparent;border:0;padding:7px 13px;margin:0;border-radius:22px}
+#ri #ri-filters button:hover{background:#ddeaf9}
+#ri #ri-filters [aria-pressed=true]{background:#173e69;color:white}
+#ri #ri-filters span{margin-left:6px;font-size:12px;opacity:.85}
+#ri #ri-advanced-tools,#ri #ri-selected{background:white;border:1px solid var(--edge);border-radius:14px;padding:12px 16px;margin:0 0 16px}
+#ri #ri-advanced-tools strong{margin-right:auto}
+#ri #ri-advanced-tools details{margin:0;padding:6px}
+#ri #ri-advanced-tools details[open]{flex-basis:100%}
+#ri #ri-advanced-tools details[open] summary{margin-bottom:8px}
+#ri #ri-selected{background:#e3effd}
+#ri .ri-shelf{display:grid;gap:16px;grid-template-columns:repeat(auto-fill,minmax(min(320px,100%),1fr))}
+#ri .ri-study{margin:0;display:flex;flex-direction:column;gap:10px;background:white;padding:17px 19px;border-radius:16px;box-shadow:0 3px 10px #173e6907}
+#ri .ri-study:hover{border-color:#9abce1;box-shadow:0 4px 16px #173e6910}
+#ri .ri-study h3,#ri .ri-study p{margin:0;overflow-wrap:anywhere}
+#ri .ri-card-top,#ri .ri-run-info{justify-content:space-between}
+#ri .ri-card-top span{text-transform:uppercase}
+#ri .ri-card-top span .ri-icon{box-sizing:content-box;padding:8px;border-radius:10px;background:#e4f1ff}
+#ri [data-kind=advanced] .ri-card-top span{color:#07675f}
+#ri [data-kind=advanced] .ri-card-top span .ri-icon{background:#dcf6ee}
+#ri .ri-star{border:none;color:#7890a7;padding:8px}
+#ri .ri-star[aria-pressed=true] svg{color:#bb7006;fill:#ffce59}
+#ri .ri-run-info{margin-top:auto;padding:10px 0;border-bottom:1px solid #e8eff7}
+#ri .ri-run-info span{font-weight:650;font-size:12px;color:#26567e;overflow-wrap:anywhere}
+#ri .ri-run-info .ri-icon{width:14px}
+#ri .ri-study button,#ri #ri-advanced-tools button{margin:0;padding:8px 12px;font-size:13px}
+#ri .ri-study details,#ri .ri-study label{margin:0;font-size:13px}
+#ri .ri-options-list>div{display:flex;gap:8px;align-items:center;margin:8px 0;flex-wrap:wrap}
+#ri .ri-delete{color:#ad392e;margin-left:5px!important}
+#ri .ri-empty{grid-column:1/-1;background:#fff;border:1px dashed #bbcee4;border-radius:16px;text-align:center;padding:40px}
+#ri .ri-empty .ri-icon{width:32px;height:32px;color:#28629d;margin-bottom:10px}
+#ri #ri-more{text-align:center;margin:12px}
+#researchModal.studio[data-ri-panel]>.modal{display:grid;grid-template-columns:196px minmax(0,1fr);grid-template-rows:auto auto minmax(0,1fr)}
+#researchModal.studio[data-ri-panel]>.modal>.modalHead{grid-area:1/1/2/-1}
+#researchModal[data-ri-panel] #ri{display:contents}
+#researchModal[data-ri-panel] #ri>aside{grid-area:2/1/4/2}
+#researchModal[data-ri-panel] #ri>main{grid-area:2/2/3/-1}
+#researchModal[data-ri-panel] #ri .ri-content{display:none}
+#researchModal.studio[data-ri-panel]>.modal>.modalBody{grid-area:3/2/4/-1;display:flex!important;background:#f1f5fa;overflow:auto;padding:18px}
+#researchModal[data-ri-panel=detail] .researchToolbar,#researchModal[data-ri-panel=detail] .rwBrowseBar,#researchModal[data-ri-panel=detail] .rwLibrary>aside,#researchModal[data-ri-panel] #researchLibraryToggle{display:none}
+#researchModal[data-ri-panel=detail] .rwLibrary:not([hidden]){margin:0;display:block}
+#researchModal[data-ri-panel] #researchLibraryDetail{overflow:auto;background:white;border-radius:15px;border:1px solid #d8e3ef;padding:22px;color:#142f50}
+#researchModal[data-ri-panel] :is(.researchToolbar,.rwBrowseBar,.researchCard),#researchEditorModal.ri-edit .researchSection{background:#fff;border:1px solid #d8e3ef;border-radius:14px;padding:14px;box-shadow:0 3px 10px #173e6907}
+#researchModal[data-ri-panel] .researchToolbar{flex-wrap:wrap}
+#researchModal.studio>.modal>.modalHead,#researchEditorModal.ri-edit>.modal>.modalHead{background:#102b4b}
+#researchEditorModal.ri-edit .modalBody,.ri-editor .ds-dialog{background:#f1f5fa;color:#142f50}
+#researchEditorModal.ri-edit .modalHead [data-close],.ri-editor [data-ds-close]{border-radius:9px;background:#e5f1ff;color:#123e71;border:none;font-weight:650;padding:9px 14px}
+#researchEditorModal.ri-edit .modalBody :is(input:not([type=checkbox]),select,textarea),.ri-editor .ds-dialog :is(input:not([type=checkbox]),select,textarea){border:1px solid #c8d6e6;border-radius:8px}
+@media(max-width:1050px){
+ #ri>aside{overflow-x:auto;flex-wrap:nowrap}
+ #ri>aside>button{flex:none;width:auto;padding:9px;gap:5px}
+ #researchModal.studio[data-ri-panel]>.modal{grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto auto minmax(0,1fr)}
+ #researchModal[data-ri-panel] #ri>aside{grid-area:2/1/3/-1}
+ #researchModal[data-ri-panel] #ri>main{grid-area:3/1/4/-1}
+ #researchModal.studio[data-ri-panel]>.modal>.modalBody{grid-area:4/1/5/-1}
+}

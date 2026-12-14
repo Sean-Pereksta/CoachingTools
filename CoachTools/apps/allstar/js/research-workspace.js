@@ -446,7 +446,18 @@ currentResearchItemFromEditor=function(){const item=previousCurrentItem();const 
   try{active=localStorage.getItem(preference)==='true';}catch(_){}
   function itemById(id){return (state.researchItems||[]).find(item=>item.id===id);}
   function label(item){return item.questionKind||item.datedStats?.mode?.replace(/_/g,' ')||item.outputType||'Table';}
+  let embedded=false, priorActive=false;
+  // Borrow the snapshot renderer without changing the user's saved canvas setting.
+  function embed(mode){
+    if(!mode&&!embedded)return;
+    if(!embedded)priorActive=active;
+    const next=mode==='library'?true:mode==='canvas'?false:priorActive;
+    if(!mode||next!==active){request++;comparing=false;shownId='';displayed=[];}
+    embedded=!!mode;active=next;
+    refresh();
+  }
   function list(){
+    if(embedded){root.AllStarStudio?.syncAdvanced();return;}
     const host=node('researchLibraryItems');if(!host)return;
     const q=node('researchLibrarySearch').value.trim().toLowerCase();
     const rows=(state.researchItems||[]).filter(item=>[item.title,labelSource(item.source),label(item)].join(' ').toLowerCase().includes(q));
@@ -545,8 +556,8 @@ currentResearchItemFromEditor=function(){const item=previousCurrentItem();const 
     prev.onclick=()=>{page--;paint();};next.onclick=()=>{page++;paint();};
     search.oninput=()=>{const q=search.value.trim().toLowerCase();page=0;rows=q?result.data.filter(r=>[r.label,r.secondary,r.panel,...r.values].join(' ').toLowerCase().includes(q)):result.data;paint();};paint();
   }
-  async function compareSnapshots(){
-    const selected=[...selection].map(itemById).filter(Boolean);
+  async function compareSnapshots(ids=selection){
+    const selected=[...ids].map(itemById).filter(Boolean);
     if(selected.length!==2||selected.some(i=>!i.renderedResult)){setResearchCanvasStatus('Select two definitions with saved snapshots.');return;}
     const generation=++request;comparing=true;shownId='';displayed=selected.map(item=>item.id);
     const host=node('researchLibraryDetail');host.textContent='Opening both snapshots…';
@@ -605,7 +616,7 @@ currentResearchItemFromEditor=function(){const item=previousCurrentItem();const 
           researchRequireCommittedInputs();
           if(!saved)throw new Error('Could not store this result. Check storage and run again.');
           completed++;statuses.delete(id);
-          if(active&&(ids.length===1||shownId===id))await view(id);
+          if(active&&!embedded&&(ids.length===1||shownId===id))await view(id);
         }catch(error){
           if(state.researchRenderAllToken!==token)break;
           if(token.cancelled||error.name==='AbortError'){statuses.set(id,'Stopped. Previous snapshot retained.');if(token.cancelled)break;}
@@ -633,7 +644,7 @@ currentResearchItemFromEditor=function(){const item=previousCurrentItem();const 
     node('researchNewQuestionBtn').onclick=openResearchQuestion;
     node('researchSaveDefinitionBtn').onclick=()=>saveResearchItemFromEditor({definitionOnly:true});
     node('researchLibrarySearch').oninput=list;
-    node('researchCompareSnapshots').onclick=compareSnapshots;
+    node('researchCompareSnapshots').onclick=()=>compareSnapshots();
     node('researchRunSelected').onclick=()=>run([...selection].filter(id=>itemById(id)));
     node('researchRunStale').onclick=()=>{
       const ids=state.researchItems.filter(item=>!item.renderedResult?.inputKey||item.renderedResult.inputKey!==researchSnapshotKey(item)).map(item=>item.id);
@@ -644,7 +655,7 @@ currentResearchItemFromEditor=function(){const item=previousCurrentItem();const 
     host.onclick=event=>{const d=event.target.closest('button')?.dataset;if(d?.libOpen)view(d.libOpen);if(d?.libRun)run([d.libRun]);if(d?.libEdit)openResearchItemEditor(d.libEdit);};
     refresh();
   }
-  root.AllStarResearchLibrary={enabled:()=>active,refresh,run,invalidateMissing,showTable:showResultTable,exportCsv:exportSnapshotCsv,newQuestion:async()=>{if(root.AllStarStudio)return root.AllStarStudio.home();await openResearchWorkspace();openResearchQuestion();}};
+  root.AllStarResearchLibrary={enabled:()=>active,refresh,run,embed,view,compare:compareSnapshots,status:id=>statuses.get(id),invalidateMissing,showTable:showResultTable,exportCsv:exportSnapshotCsv,newQuestion:async()=>{if(root.AllStarStudio)return root.AllStarStudio.home();await openResearchWorkspace();openResearchQuestion();}};
   function openResearchQuestion(){
     if(root.AllStarStudio)return root.AllStarStudio.home();
     const dialog=document.createElement('dialog');dialog.className='rwQuestionDialog';
