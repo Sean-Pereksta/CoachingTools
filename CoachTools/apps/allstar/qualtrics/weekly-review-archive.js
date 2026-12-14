@@ -203,7 +203,9 @@
       project(tx, 'events', id, previous?.snapshot.events, snapshot.events, preferIncoming)
     ]);
     const summary = { id, week, scope, digest, revision: version.revision, revisionCount: count,
-      observationCount: snapshot.observations.length, savedAt: version.savedAt };
+      observationCount: snapshot.observations.length, savedAt: version.savedAt,
+      coachCount:snapshot.coaches?.length, onTimeRate:snapshot.totals?.rate, overdue:snapshot.totals?.overdueReps,
+      flagged:Array.isArray(snapshot.ruleDetails)?new Set(snapshot.ruleDetails.map(row=>row.repId)).size:undefined };
     await write(tx, 'reports', summary);
     return { ...summary, status: report ? 'revised' : 'added' };
   }

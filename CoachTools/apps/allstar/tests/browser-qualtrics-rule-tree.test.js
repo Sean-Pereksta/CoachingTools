@@ -41,7 +41,7 @@ function verifyRuleTree({tab,listId}){
   check(workbook.offsetHeight>collapsedHeight,'The last workbook expands at its natural height');
   const sheet=workbook.querySelector('.sourceChildren>.sourceBranch');
   clickVisible(sheet.querySelector('.sourceToggle'));
-  const leaf=sheet.querySelector('.sourceLeaf:last-child');
+  const leaf=Array.from(sheet.querySelectorAll('.sourceLeaf')).at(-1);
   check(list.scrollHeight>initialScrollHeight,'Opening a sheet increases the scroll range');
   check(leaf.getBoundingClientRect().bottom<=sheet.getBoundingClientRect().bottom,'The last rule fits inside its sheet');
 

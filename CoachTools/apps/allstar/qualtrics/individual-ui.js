@@ -260,13 +260,16 @@ function renderSourceTree(host,rules,query,{selected,onChange,onOpen,activeId,ex
     for(const child of branch.children)draw(body,child,names);
     for(const rule of branch.leaves){
       const title=rule.title||'Untitled rule';
-      const leaf=add(body,selected?'label':'button','sourceLeaf');
-      if(selected)checkbox(leaf,new Set([rule.id]),title).dataset.individualRule=rule.id;
+      const wrapper=selected&&onOpen?add(body,'div','qt-leaf'):body;
+      if(selected&&onOpen)checkbox(wrapper,new Set([rule.id]),'Include '+title+' in Weekly Report').dataset.weeklyRule=rule.id;
+      const leaf=add(wrapper,selected&&!onOpen?'label':'button','sourceLeaf');
+      if(selected&&!onOpen)checkbox(leaf,new Set([rule.id]),title).dataset.individualRule=rule.id;
       else{
         leaf.dataset.ruleId=rule.id;leaf.setAttribute('aria-pressed',String(rule.id===activeId));
         leaf.onclick=()=>onOpen(rule);
       }
       add(leaf,'span','sourceTitle',title);
+      if(selected&&onOpen)add(leaf,'small','qt-source',isCoreDataRule(rule)?'Key files':files.has(rule.id)?'Matched':'No file');
       leaf.title=[title,ruleTypeLabel(rule),rule.baseName].filter(Boolean).join(' · ');
     }
   }

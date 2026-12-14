@@ -158,11 +158,13 @@
       evidence:[...new Set(measures.map(m=>m.source + ' · ' + m.summary))].slice(0,12)};
   }
 
-  function dashboardRows(rule, files, people, exclusions, rosterIndex) {
+  async function dashboardRows(rule, files, people, exclusions, rosterIndex, checkpoint) {
+    let scanned=0;
     const rows = new Map();
     for (const file of files) {
       const source = fileLabel(file), header = isHeaderCountRule(rule) ? rule.countRule?.nameHeader || rule.agentHeader : rule.agentHeader;
       for (const raw of file.rows || []) {
+        if(++scanned%400===0)await checkpoint();
         const name = raw[header] ?? individualReportRepresentative(raw,rule);
         const id = resolveIdentityFromRow(raw,name);
         const rosterMatch=rosterIndex ? QualtricsIndividualMessages.matchRosterName(id.name,rosterIndex) : null;
@@ -304,9 +306,11 @@
       (policy.phrases.length && !present(row.desc) && !row.descParts?.length) || (policy.impact.length && !present(joined) && !present(row.desc)));
     return missing ? unknown() : null;
   }
-  function coachingEvents(selected,end,people) {
+  async function coachingEvents(selected,end,people,checkpoint) {
+    let scanned=0;
     const events=new Map();
     for (const row of state.coachingRows) {
+      if(++scanned%100===0)await checkpoint();
       const repId=row.repKey || row.key;
       if (!people.has(repId) || !row.date || row.date>end) continue;
       const date=ymd(row.date), matches=new Map(), candidates=[];
@@ -357,6 +361,11 @@
   }
   async function evaluate({week=context().week,settings={}}={}) {
     const startRevision=revision, end=parseDate(week);
+    let lastYield=Date.now();
+    async function checkpoint(){
+      if(Date.now()-lastYield>=12){await allStarBridgeYield();lastYield=Date.now();}
+      if(revision!==startRevision)throw Error('Sources changed. Generate the report again.');
+    }
     if (!end) throw Error('Choose a valid reporting week.');
     end.setHours(23,59,59,999);
     const observations=[],exclusions=[],readiness=[],people=new Map(),selected=[];
@@ -364,13 +373,15 @@
     for (const base of knownRepUniverse().values()) people.set(base.repKey,{repId:base.repKey,repName:base.repName,coach:base.coach,team:base.team});
     const tracked=Array.isArray(settings.trackedRuleIds) ? new Set(settings.trackedRuleIds) : null;
     for (const saved of state.rules) {
+      if(tracked&&!tracked.has(saved.id))continue;
+      await checkpoint();
       const rule=reviewRule(saved);
       const files=matchedFiles(rule);
       if (tracked ? !tracked.has(rule.id) : !(files.length || state.selectedOtherRuleIds.has(rule.id))) continue;
       const d=descriptor(rule,settings);
       const inputs={rule,d,files,policy:coachingPolicy(rule),selection:selectionCriteria(rule),period:urgencyCoachingPeriod(rule,end,currentCoachLookbackWeeks()),
         ruleVersion:rule.updatedAt || rule.createdAt || QualtricsWorkflow.fingerprint([rule])};
-      if (!isCoreDataRule(rule)) inputs.rows=dashboardRows(rule,files,people,exclusions,rosterIndex);
+      if (!isCoreDataRule(rule)) inputs.rows=await dashboardRows(rule,files,people,exclusions,rosterIndex,checkpoint);
       else if (isStatCountRule(rule)) inputs.counts=countTable(rule,end);
       else if (isCoachingCorrectiveRule(rule)) {
         inputs.corrective=new Map(buildCoachingCorrectiveRecords(rule,end).map(row=>[row.repKey,row]));
@@ -441,7 +452,7 @@
         canVerify:policy.canVerify,historyAvailable:obs.historyAvailable,source:obs.source,
         lookbackStart:ymd(period.start),lookbackDays:period.lookbackWeeks*7}];
     }
-    const events=coachingEvents(selected,end,people).filter(e=>canonical(e.repId));
+    const events=(await coachingEvents(selected,end,people,checkpoint)).filter(e=>canonical(e.repId));
     for (const event of events) event.repId=canonical(event.repId);
     const latestMatch=new Map();
     for (const event of events) {

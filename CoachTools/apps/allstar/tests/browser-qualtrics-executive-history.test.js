@@ -23,7 +23,7 @@ const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
       state.teamMap=new Map(people.map(([name,ruleId,coach])=>[repKey(name),{name,coach,team:coach}]));
       els.reportDate.value='2026-11-17'; els.executiveHistoryMonths.value='3'; els.executiveHistoryAppearances.value='2'; els.executiveHistoryCoachings.value='2';
       window.capturedDownloads=[]; downloadBlob=(blob,name)=>window.capturedDownloads.push({blob,name});
-      state.report=null; switchTab('report');
+      state.report=null; switchTab('report'); $('qtExtras').open=true;
     });
     await page.locator('#reviewExecutiveHistoryBtn').click();
     const snapshot=await page.evaluate(()=>{

@@ -59,7 +59,7 @@ generator=generator.replace('<script src="email-package.js"><\/script>',()=>'<sc
 const beforeExecutiveEmail=generator;
 generator=generator.replace(/<script src="executive-email\.js" onerror="[^"]*"><\/script>/,()=>'<script data-qualtrics-source="qualtrics/executive-email.js">\n'+read('qualtrics/executive-email.js').replace(/<\/script/gi,'<\\/script')+'\n<\/script>');
 if(generator===beforeExecutiveEmail) throw new Error('Qualtrics executive history email module script tag was not found for bundling.');
-for (const name of ['model','archive','adapter','emails','ui']) {
+for (const name of ['model','archive','adapter','emails','ui','flow']) {
   const file='weekly-review-'+name+'.js';
   const marker='<script src="'+file+'"></script>';
   if (!generator.includes(marker)) throw new Error('Missing Weekly Review script: '+file);

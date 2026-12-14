@@ -7,14 +7,17 @@ const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const JSZip = require('../../../vendor/jszip.min.js');
 const XLSX = require('../../../vendor/xlsx.full.min.js');
 
-async function exercise(browser, embedded) {
+async function frameDebug(page){
+  return Promise.all(page.frames().map(f=>f.evaluate(()=>[document.getElementById('status')?.innerText,document.getElementById('qtRunMessage')?.innerText,document.getElementById('keyBatchStatus')?.innerText,document.getElementById('qtChecks')?.innerText]).catch(()=>'')));
+}
+async function exercise(browser, embedded, portable=false) {
   const context = await browser.newContext({acceptDownloads:true});
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   const local = file => pathToFileURL(path.resolve(__dirname, '..', file)).href;
   try {
-    await page.goto(local(embedded ? 'allstar.html' : 'qualtrics/generator.html'));
+    await page.goto(local(portable ? 'dist/All-Star-Portable.html' : embedded ? 'allstar.html' : 'qualtrics/generator.html'));
     let frame = page.mainFrame();
     if (embedded) {
       await page.waitForFunction(() => typeof document.getElementById('qualtricsEmailBtn')?.onclick === 'function');
@@ -24,9 +27,10 @@ async function exercise(browser, embedded) {
       await page.waitForFunction(() => !!state.qualtricsCoreConnectedSignature);
     }
     const app = frame.locator('#weeklyReviewRoot');
-    await app.locator('[data-act="email"]').waitFor();
-    assert.equal(await frame.locator('#view-weekly').isVisible(), true);
-    await app.locator('[data-act="tools"]').first().click();
+    page.setDefaultTimeout(6000);
+    await frame.waitForFunction(()=>!!document.querySelector('#weeklyReviewRoot').__weeklyReview);
+    assert.equal(await frame.locator('[data-tab="weekly"]').count(),0);
+    assert.ok(await frame.locator('#generateWeeklyReport').isDisabled());
     assert.equal(await frame.locator('#view-keyfiles').isVisible(), true);
     await frame.evaluate(async () => {
       await saveRuleObj(normalizeRule({id:'caller-name',title:'Caller Name',baseName:'Caller Name',agentHeader:'Agent Name',
@@ -48,11 +52,45 @@ async function exercise(browser, embedded) {
         coaching:{mode:'descriptionContains',descriptionPhrases:['confirm how to address']}}), {fullRender:false});
       await addDashboardFiles([new File([csv], 'Name Audit.csv', {type:'text/csv'})]);
     });
-    await frame.locator('[data-tab="weekly"]').click();
+    await frame.locator('[data-tab="report"]').click();
+    assert.ok(await frame.locator('#generateWeeklyReport').isDisabled());
+    await frame.locator('[data-tab="keyfiles"]').click();
+    await frame.locator('#toggleKeyBatch').click();
+    const date = await frame.locator('#reportDate').inputValue();
+    const files = [
+      ['QA','Agent Name,Team,Coach,Interaction Start Time,Score %','Morgan Reed,Retail,Taylor Brooks,'+date+',95%'],
+      ['Checklist','Associate Name,Job Coach,Incident Date,Incident','Morgan Reed,Taylor Brooks,'+date+',Attendance'],
+      ['Weekly Stats','Agent Name,Team,Coach,Date Column,Consumer Opportunities','Morgan Reed,Retail,Taylor Brooks,'+date+',12'],
+      ['Coaching','Associate Name,Job Coach,Coaching Date,Description','Morgan Reed,Taylor Brooks,'+date+',Caller Name practice']
+    ].map(([name,headers,row])=>({name:name+'.csv',mimeType:'text/csv',buffer:Buffer.from(headers+'\r\n'+row)}));
+    await frame.locator('#keyBatchPicker').setInputFiles(files);
+    page.on('dialog',d=>d.accept());
+    await frame.waitForFunction(()=>state.keyBatch && !state.keyBatch.busy);
+    const issues=await frame.evaluate(()=>state.keyBatch.items.map(i=>batchIssue(i,state.keyBatch.items)).filter(Boolean));
+    assert.deepEqual(issues,[]);
+    await frame.locator('#applyKeyBatch').click();
+    await frame.locator('#keyBatchTools').waitFor({state:'hidden'});
+    await frame.locator('[data-tab="rules"]').click();
+    assert.equal(await frame.locator('[data-weekly-rule]:checked').count(),2);
+    await frame.locator('#qtPreview').click();
+    await frame.locator('#qtEvidence details').first().waitFor();
+    assert.match(await frame.locator('#qtEvidence').innerText(),/1 unique reps/);
+    await frame.locator('[data-weekly-rule]').first().evaluate(el=>el.click());
+    assert.equal(await frame.locator('[data-weekly-rule]:checked').count(),1);
+    await frame.locator('#qtSelect').click();
+    assert.equal(await frame.locator('[data-weekly-rule]:checked').count(),2);
+    await frame.locator('[data-tab="report"]').click();
+    assert.equal(await app.isVisible(),false);
+    await frame.locator('#generateWeeklyReport').click();
     await app.getByRole('button', {name:'Morgan Reed',exact:true}).waitFor();
     await app.locator('[data-act="toggle-matrix"]').click();
     await app.getByRole('button', {name:/0%.*0\/12/}).first().click();
     assert.match(await app.innerText(), /Morgan Reed/);
+    await app.locator('[data-act="queue"]').first().click();
+    const emails=page.waitForEvent('download');
+    await frame.locator('#generateReportBtn').click();
+    const bundle=await JSZip.loadAsync(await fs.readFile(await (await emails).path()));
+    assert.ok(Object.keys(bundle.files).filter(f=>f.endsWith('.eml')).length>=2);
     await app.locator('[data-act="queue"]').first().click();
     await app.locator('[data-act="email"]').click();
     const download = page.waitForEvent('download');
@@ -73,7 +111,7 @@ async function exercise(browser, embedded) {
     assert.equal(unmatched['Coaching status'], 'No matching coaching');
     assert.match(unmatched['Matching coaching must document'], /confirm how to address/i);
     await frame.waitForFunction(async () => (await WeeklyReviewArchive.listEvents({})).some(e => e.type === 'email-exported'));
-    await app.locator('[data-act="archive-review"]').click();
+    await frame.locator('#qtSave').click();
     await app.locator('[data-act="archive-save"]').click();
     await frame.waitForFunction(async () => (await WeeklyReviewArchive.listWeeks()).length === 1);
     const snapshot = await frame.evaluate(async () => {
@@ -89,7 +127,17 @@ async function exercise(browser, embedded) {
     const message = snapshot.emails.find(r => r.coach === 'Taylor Brooks').text;
     assert.match(message, /confirm how to address/i, 'Saved emails retain the rule-specific coaching phrase');
     assert.ok(!snapshot.events.some(e => e.type === 'sent'));
-    await app.locator('[data-act="individual"]').click();
+    await frame.locator('#qtSave').click();
+    await app.locator('[data-act="archive-save"]').click();
+    await app.getByText(/already archived/).waitFor();
+    await frame.locator('[data-tab="rules"]').click();
+    await frame.locator('[data-weekly-rule]').first().evaluate(el=>el.click());
+    await frame.locator('[data-tab="report"]').click();
+    assert.ok(await app.isHidden());
+    await frame.locator('#generateWeeklyReport').click();
+    await app.locator('[data-act="email"]').waitFor();
+    assert.equal(await app.locator('[data-rule-group]').count(),1);
+    await frame.locator('.tabBtn[data-tab="individual"]').click();
     assert.equal(await frame.locator('#view-individual').isVisible(), true);
     await frame.evaluate(async () => {
       switchTab('report');
@@ -100,7 +148,18 @@ async function exercise(browser, embedded) {
     await frame.evaluate(() => exportUrgencyEmailPdf());
     const pdf = await fs.readFile(await (await pdfDownload).path());
     assert.equal(pdf.subarray(0,5).toString(), '%PDF-');
+    await frame.locator('[data-tab="keyfiles"]').click();
+    await frame.locator('#qtClear').click();
+    await frame.locator('[data-tab="report"]').click();
+    assert.ok(await frame.locator('#generateWeeklyReport').isDisabled());
+    assert.equal(await app.isVisible(),false);
+    await frame.locator('.tabBtn[data-tab="history"]').click();
+    await frame.locator('#weeklyArchiveRoot [data-act="arch-open"]').click();
+    await frame.locator('#weeklyArchiveRoot [data-act="arch-review"]').click();
+    await frame.locator('#weeklyArchiveRoot').getByRole('button',{name:'Morgan Reed',exact:true}).waitFor();
     assert.deepEqual(errors, []);
+  } catch(error){
+    console.error(errors,await frameDebug(page));throw error;
   } finally { await context.close(); }
 }
 
@@ -109,6 +168,7 @@ async function exercise(browser, embedded) {
   try {
     await exercise(browser, false);
     await exercise(browser, true);
-    console.log('Weekly Review passed standalone and embedded rule intake, matrix, ZIP and archive checks.');
+    await exercise(browser, true, true);
+    console.log('Weekly Report passed standalone, portable and embedded rule intake, matrix, ZIP and archive checks.');
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

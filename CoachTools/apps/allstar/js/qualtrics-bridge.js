@@ -317,6 +317,17 @@ function openQualtricsEmailWorkspace(){
 
 function handleQualtricsMessage(event){
   if(event.source!==els.qualtricsEmailFrame?.contentWindow) return; const data=event.data||{};
+  if(data.type==='qualtrics-load-key-files'){
+    sendQualtricsCoreFiles(true).then(()=>sendQualtricsWeeklyStats());
+    return;
+  }
+  if(data.type==='qualtrics-clear-key-files'){
+    state.qualtricsCoreBuildToken=id();state.qualtricsWeeklyBuildToken=id();
+    state.qualtricsCoreConnectedSignature=state.qualtricsCorePendingSignature='';
+    state.qualtricsAutoConnectSuppressed=true;
+    if(els.qualtricsBridgeStatus)els.qualtricsBridgeStatus.textContent='Key files cleared. Load from All-Star Data to reconnect.';
+    return;
+  }
   if(data.type==='qualtrics-source-publish-check'){
     const port=event.ports[0];
     port?.postMessage({operationId:data.operationId,current:qualtricsTransferCurrent(data.kind,data.operationId,data.scope,data.revision)});port?.close();return;

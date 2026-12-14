@@ -253,7 +253,7 @@
       need, critical, streak, unresolved:!!latestMeasured?.below, warning:need?.warning || ''};
   }
   function isInScope(coach, team, scope) {
-    return (!scope.coach || scope.coach === coach) && (!scope.team || scope.team === team);
+    return (!scope.allowedCoaches || scope.allowedCoaches.includes(coach)) && (!scope.coach || scope.coach === coach) && (!scope.team || scope.team === team);
   }
   const emptyCounts = () => ({due:0, onTime:0, late:0, open:0, unverified:0, timingUnknown:0, coached:0, rate:null});
   function addNeed(counts, need) {

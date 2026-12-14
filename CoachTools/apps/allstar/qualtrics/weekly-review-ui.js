@@ -40,7 +40,7 @@
         [row.repName,row.coach,row.team,...arr(row.cells).map(c => c.behavior)].some(s => String(s || '').toLowerCase().includes(search))));
   }
   const pageRows = (rows, page = 0, size = pageSize) => rows.slice(page * size, (page + 1) * size);
-  const scopeLabel = s => [s?.team,s?.coach].filter(Boolean).join(' / ') || 'All teams and coaches';
+  const scopeLabel = s => [s?.organization,s?.team,s?.coach].filter(Boolean).join(' / ') || 'All teams and coaches';
   function download(filename, data, type) {
     const objectURL = URL.createObjectURL(data instanceof Blob ? data : new Blob([data], {type}));
     const a = document.createElement('a');
@@ -72,7 +72,7 @@
       selectedRep:'', selectedBehavior:'', queueScroll:0, activity:0, generation:0, cache:new Map(),
       currentArchive:null, currentRevision:null, merge:null, reviewMode:'coach', emailCoach:'', lastNotice:''
     };
-    const scope = () => ({team:state.team, coach:state.coach});
+    const scope = () => ({team:state.team, coach:state.coach,...state.extraScope});
     const teamSettings = team => ({dueDays:7, checkDays:7, repeatThreshold:2, behindDays:14,
       ...(state.settings['*'] || {}), ...(state.settings[team || '*'] || {})});
     const settings = () => ({...teamSettings(state.team),teams:Object.fromEntries(Object.entries(state.settings).filter(([name]) => name !== '*').map(([name]) => [name,teamSettings(name)]))});
@@ -89,6 +89,12 @@
       state.settings = all;
     }
     function header() {
+      if (hooks.manual || hooks.archiveOnly) {
+        const tabs = state.tab === 'Weekly Archive' && !state.model ? ['Weekly Archive'] : ['Weekly Review','Rep History','Weekly Archive'];
+        return '<nav class="wr-nav" aria-label="Weekly report">' + tabs.map(name => button('tab',
+          name === 'Weekly Review' ? (hooks.archiveOnly ? 'Saved report' : 'Overview') : name,'wr-tab',
+          target('tab',name) + (name===state.tab ? ' aria-current="page"' : ''))).join('') + '</nav>';
+      }
       const nav = ['Weekly Review','Rep History','Weekly Archive'].map(name => button('tab',name,'wr-tab',target('tab',name) + (name === state.tab ? ' aria-current="page"' : ''))).join('');
       return '<header class="wr-header"><div><span class="wr-parent">All-Star Report / Qualtrics Email</span><h1>' + h(state.tab) +
         '</h1></div><div class="wr-inline">' + button('messages','Messages') + button('individual','Individual Messages') + button('tools','Tools') +
@@ -98,6 +104,7 @@
       root.innerHTML = header() + '<main class="wr-body">' + body + '</main><div role="status" aria-live="polite" data-slot="notice" class="wr-notice">' + h(state.lastNotice) + '</div>';
     }
     function scopeFields() {
+      if (hooks.manual || hooks.archiveOnly) return '<p class="wr-meta">'+h((hooks.archiveOnly?'Saved week · ':'Week ending ')+state.week+' · '+scopeLabel(scope()))+'</p>';
       const last = state.weeks.filter(w => (!w.scope?.team || !state.team || w.scope.team === state.team) && (!w.scope?.coach || !state.coach || w.scope.coach === state.coach)).map(w => w.week).sort().pop();
       return '<div class="wr-scope">' + label('Reporting week ending','<input type="date" data-field="week" value="' + h(state.week) + '">') +
         label('Team','<select data-field="team">' + options(uniqueText([...state.availableTeams,state.team]),state.team,'All teams') + '</select>') +
@@ -137,12 +144,14 @@
     }
     async function refresh() {
       const id = activity(), ctx = context(), conf = settings(), sc = scope();
+      if(hooks.manual && state.run)conf.trackedRuleIds=state.run.ids;
       const [weeks,epoch] = await Promise.all([archive.listWeeks(),archive.getEpoch()]);
       if (!isCurrent(id)) return;
       state.weeks = weeks; state.epoch = epoch;
       const weekExists = weeks.some(w => w.week === state.week);
-      const liveWeek = (!ctx.week || ctx.week === state.week) && (!weekExists || state.liveOverride === state.week);
+      const liveWeek = !hooks.archiveOnly && (!ctx.week || ctx.week === state.week) && (!weekExists || state.liveOverride === state.week);
       const useSources = !!ctx.ready && liveWeek;
+      if(hooks.manual && (!state.run || !useSources || !hooks.current())) throw Error('Inputs changed. Generate the weekly report again.');
       state.replacing = useSources && weekExists && state.liveOverride === state.week;
       const baseKey = JSON.stringify([state.week,sc,conf,useSources ? [ctx.revision,state.generation] : 'archived',day()]);
       const persistKey = 'review-v5:' + baseKey;
@@ -156,7 +165,7 @@
         Object.assign(state,saved.data); scheduleRender(); return;
       }
       if (useSources && !state.model && state.tab === 'Weekly Review') {
-        const previous = await archive.getReviewCache(headlineKey);
+        const previous = hooks.manual ? null : await archive.getReviewCache(headlineKey);
         if (!isCurrent(id)) return;
         if (previous) shell(scopeFields() + '<section class="wr-card" aria-busy="true"><h2>Checking loaded sources</h2>' +
           '<p>Previous evaluation · ' + h(previous.total) + ' representatives · ' + h(previous.urgent) + ' to act on today</p>' +
@@ -165,6 +174,11 @@
       const cutoff = state.week < day() ? state.week : day();
       const exact = weeks.find(w => w.week === state.week && (w.scope?.team || '') === sc.team && (w.scope?.coach || '') === sc.coach);
       const sourceConfig = {...teamSettings(''),teams:conf.teams};
+      if(hooks.manual){
+        sourceConfig.trackedRuleIds = state.run.ids;
+        for(const policy of Object.values(sourceConfig.teams)) policy.trackedRuleIds=state.run.ids;
+        hooks.stage('Evaluating selected rules and verifying coaching…',35);
+      }
       const evidenceKey = JSON.stringify([state.week,epoch,sourceConfig,useSources ? [ctx.revision,state.generation] : 'archived',cutoff]);
       const reuse = state.raw?.key === evidenceKey ? state.raw : {};
       const [prior,storedEvents,input,emailEvents,asSaved] = await Promise.all([
@@ -175,6 +189,7 @@
       if (!isCurrent(id)) return;
       state.raw = {key:evidenceKey,prior,events:storedEvents,input};
       const roster = arr(input.roster || asSaved?.roster), events = [...storedEvents,...arr(input.events)];
+      if(hooks.manual && !roster.length && !arr(input.observations).length)throw Error('No representatives matched the loaded data. Check the names, dates and report filters.');
       const live = arr(input.observations);
       const inReplacement = row => row.week === state.week && scoped(row,sc);
       const removed = [], ids = new Set(roster.map(row => row.repId)), recorded = new Set();
@@ -191,7 +206,16 @@
         });
         all = mergeCurrent(kept,live.filter(inReplacement));
       } else all = mergeCurrent(prior,live);
-      const model = engine.build({week:state.week,cutoff,scope:sc,settings:asSaved?.settings || conf,observations:all,events,roster});
+      if(hooks.manual) {
+        if(!hooks.current())throw Error('Inputs changed. Generate the weekly report again.');
+        hooks.stage('Comparing previous weeks and checking commitments…',78);
+        await new Promise(resolve=>setTimeout(resolve,0));
+        if(!isCurrent(id)||!hooks.current())return;
+      }
+      const modelScope=hooks.manual ? hooks.modelScope(sc,all,roster) : sc;
+      const model = engine.build({week:state.week,cutoff,scope:modelScope,settings:asSaved?.settings || conf,observations:all,events,roster});
+      if(hooks.manual)hooks.stage('Preparing coach and executive results…',94);
+      if(hooks.manual && !model.queue.length && !model.coaches.length)throw Error('No representatives in this scope. Review team, coach and minimum size.');
       const currentRows = all.filter(o => o.week === state.week);
       const owners = [...currentRows,...roster,...model.queue];
       const data = {
@@ -328,19 +352,33 @@
       body.innerHTML = head + result + '</tbody></table></div>' + (count < rows.length ?
         button('all-rule-rows','Show all ' + rows.length + ' representatives','wr-link') : '');
     }
+    function overview(m) {
+      const people = new Map();
+      for (const row of m.ruleDetails || []) people.set(row.repId,(people.get(row.repId) ?? true) && row.status==='Verified coaching');
+      const rate = row => row.rate==null?'—':row.rate+'%';
+      const cards = [['Reps flagged',people.size],['All topics verified',[...people.values()].filter(Boolean).length],
+        ['Overdue reps',m.totals.overdueReps],['Repeat concerns',m.queue.filter(r=>r.signals.includes('Corrective concern')).length],
+        ['On time · 5 weeks',rate(m.totals)]];
+      return '<div class="qt-stats">'+cards.map(([k,v])=>'<div><small>'+h(k)+'</small><strong>'+h(v)+'</strong></div>').join('')+'</div>'+
+        '<details class="wr-card"><summary>Coach accountability · '+m.coaches.length+' coaches</summary><div class="wr-scroll"><table class="wr-table">'+
+        '<thead><tr><th>Coach</th><th>On time</th><th>Late</th><th>Overdue needs</th><th>Oldest</th><th>Last five weeks</th><th>Status</th></tr></thead><tbody>'+
+        m.coaches.map(c=>'<tr><th>'+h(c.coach)+'</th><td>'+rate(c)+'</td><td>'+c.late+'</td><td>'+c.overdueNeeds+'</td><td>'+c.oldestDays+' days</td><td>'+
+          c.weekly.map(w=>'<span title="'+h(w.week)+'">'+rate(w)+'</span>').join(' · ')+'</td><td>'+h(c.status)+'</td></tr>').join('')+
+        '</tbody></table></div></details>';
+    }
     function renderQueue() {
       const m = state.model;
       const ctx = context(), weekExists = state.weeks.some(w => w.week === state.week);
-      const sources = ctx.ready && !state.useSources ? '<div class="wr-callout">' + h(weekExists ? 'Showing archived evidence for ' + state.week + '. Reapplying loaded sources replaces this scope’s observations in the next revision.' :
+      const sources = !hooks.archiveOnly && ctx.ready && !state.useSources ? '<div class="wr-callout">' + h(weekExists ? 'Showing archived evidence for ' + state.week + '. Reapplying loaded sources replaces this scope’s observations in the next revision.' :
         'Loaded sources are assigned to ' + ctx.week + '.') + ' ' + button('apply-live','Use loaded sources for ' + state.week,'wr-link') + '</div>' : '';
       const issues = state.readiness.length || state.exclusions.length ? '<details class="wr-callout"><summary>Source checks and exclusions (' +
         state.exclusions.length + ' excluded)</summary>' + state.readiness.map(v => '<p>' + h(v) + '</p>').join('') +
         state.exclusions.map(v => '<p>' + h([v.repName,v.source,v.reason].filter(Boolean).join(' · ')) + '</p>').join('') +
         button('tools','Open source and rules tools','wr-link') + '</details>' : '';
-      shell(scopeFields() + '<div class="wr-toolbar"><div class="wr-inline">' +
+      shell(scopeFields() + overview(m) + '<div class="wr-toolbar"><div class="wr-inline">' +
         button('toggle-queue','Action queue',state.view === 'queue' ? 'wr-selected' : '') + button('toggle-matrix','Behavior matrix',state.view === 'matrix' ? 'wr-selected' : '') +
-        button('settings','Tracked behaviors') + '</div><div class="wr-inline">' + button('email','Review and generate','wr-primary') +
-        button('archive-review','Archive this week') + '</div></div>' +
+        (hooks.archiveOnly?'':button('settings','Tracked behaviors')) + '</div><div class="wr-inline">' + button('email','Review Emails','wr-primary') +
+        (hooks.archiveOnly?'':button('archive-review','Save to History')) + '</div></div>' +
         sources + issues + (!m.queue.length && !ctx.ready ? '<div class="wr-callout">Load the roster and rule sources to start this week. ' + button('tools','Open tools','wr-link') + '</div>' : '') +
         activeBars() + '<div class="wr-card"><div class="wr-controls">' +
         label('Find a rep or behavior','<input data-field="search" type="search" value="' + h(state.search) + '">') +
@@ -358,8 +396,8 @@
       if (!isCurrent(id)) return;
       const live = arr(state.currentRows).filter(r => r.repId === repId);
       const row = findRow(repId);
-      const events = [...arr(saved.events),...arr(state.currentEvents).filter(e => e.repId === repId)];
-      const observations = mergeCurrent(arr(saved.observations),live);
+      const events = [...arr(saved.events).filter(e=>!hooks.archiveOnly || (e.week<state.week && e.date<=state.model.cutoff)),...arr(state.currentEvents).filter(e => e.repId === repId)];
+      const observations = mergeCurrent(arr(saved.observations).filter(r=>!hooks.archiveOnly || r.week<state.week),live);
       const model = engine.build({week:state.week,cutoff:state.model.cutoff,settings:state.evaluatedSettings || settings(),observations,events,roster:row ? [row] : []});
       state.selectedBehavior ||= row?.primary?.behaviorId || observations.at(-1)?.behaviorId || '';
       state.history = {observations, events, earlier:arr(saved.earlier), timeline:model.history(repId,state.selectedBehavior)};
@@ -400,7 +438,7 @@
           '<ol class="wr-timeline">' + (timeline || '<li>No dated evidence for this behavior.</li>') + '</ol></div>' +
           (notes.length ? '<details class="wr-card"><summary>Dated activity (' + notes.length + ')</summary>' +
             notes.map(e => '<p>' + h(e.date + ' · ' + eventName(e.type)) + ' ' + h(e.practice || e.outcome || '') + '</p>').join('') + '</details>' : '') +
-          (state.selectedBehavior ? '<details class="wr-card"><summary>Record coaching or complete a follow-up</summary><form data-form="activity" class="wr-form">' +
+          (state.selectedBehavior && !hooks.archiveOnly ? '<details class="wr-card"><summary>Record coaching or complete a follow-up</summary><form data-form="activity" class="wr-form">' +
             label('Activity','<select name="type">' + option('coaching','Documented coaching','coaching') + option('followup','Follow-up completed','coaching') + '</select>') +
             label('Date','<input type="date" required name="date" max="' + h(day()) + '" value="' + h(state.model.cutoff) + '">') +
             label('Owner','<input name="owner" value="' + h(c?.owner || row?.coach || '') + '">') +
@@ -419,7 +457,7 @@
       const config = settings(), rules = arr(adapter.rules(config));
       const settingsRows = rules.map(rule => {
         const r = config.behaviors?.[rule.id] || {};
-        const enabled = Array.isArray(config.trackedRuleIds) ? config.trackedRuleIds.includes(rule.id) : rule.selected !== false;
+        const enabled = hooks.manual ? state.run.ids.includes(rule.id) : Array.isArray(config.trackedRuleIds) ? config.trackedRuleIds.includes(rule.id) : rule.selected !== false;
         const pinned = arr(config.pinned).includes(r.behaviorId || rule.behaviorId || rule.id);
         return '<fieldset class="wr-rule" data-ruleid="' + h(rule.id) + '"><legend>' + h(rule.name || rule.id) + '</legend><div class="wr-inline">' +
           '<label class="wr-check"><input type="checkbox" data-setting="tracked"' + (enabled ? ' checked' : '') + '>Track behavior</label>' +
@@ -468,7 +506,7 @@
       updated.pinned = uniq(updated.pinned);
       if (updated.pinned.length > 5) throw new Error('Choose up to five pinned behaviors.');
       delete updated.teams;
-      savePrefs(updated); state.view = 'queue'; note('Tracking settings saved.'); return refresh();
+      savePrefs(updated); if(hooks.manual)return hooks.tracking(updated.trackedRuleIds); state.view = 'queue'; note('Tracking settings saved.'); return refresh();
     }
     function getPlan(coach) {
       const key = getFocusKey(coach);
@@ -506,12 +544,13 @@
         '<div class="wr-toolbar"><div class="wr-inline">' +
         button('export-email','Generate EML','wr-primary',r ? '' : 'disabled') + button('export-package','Email + workbook ZIP','',r ? '' : 'disabled') +
         button('export-workbook','Full queue workbook','',r ? '' : 'disabled') + button('export-all','All coach emails + executive ZIP','',coaches.length ? '' : 'disabled') +
-        '</div>' + button('archive-review','Archive this week') + '</div>');
+        '</div>' + (hooks.archiveOnly?'':button('archive-review','Save to History')) + '</div>');
     }
     const safeName = value => String(value || 'All').replace(/[<>:"/\\|?*\u0000-\u001f]/g,'-').slice(0,100);
     const reportKey = r => JSON.stringify([r.audience,r.coach,r.to,r.subject,r.text]);
     function distinctReports(reports) { return [...new Map(reports.map(r => [reportKey(r),r])).values()]; }
     async function exportReport(kind) {
+      if(hooks.manual && !hooks.current())throw Error('Generate the weekly report again before exporting.');
       const r = getCurrentReport(), week = state.week, m = state.model, sc = scope(), stamp = new Date().toISOString();
       if (q('[data-field="recipient"]')?.reportValidity() === false) return;
       const all = kind === 'export-all', coach = !all && state.reviewMode === 'coach' ? state.emailCoach : undefined;
@@ -522,11 +561,12 @@
       }
       if (kind === 'export-email') download(r.filename,emails.eml(r,{time:stamp}),'message/rfc822');
       else {
-        const isCurrent = () => state.model === m && state.week === week;
+        const isCurrent = () => state.model === m && state.week === week && (!hooks.manual || hooks.current());
         const blob = await emails.zip(reports,{model:m,coach,XLSX:global.XLSX,JSZip:global.JSZip,isCurrent});
         if (!isCurrent()) throw new Error('The selected reporting week changed during export.');
         download('Coaching-' + safeName(coach || sc.team) + '-' + week + '.zip',blob,'application/zip');
       }
+      if(hooks.archiveOnly){note('Saved report exported.');return;}
       for (const exported of reports) await archive.recordEvent({type:'email-exported',date:day(),at:stamp,week,scope:sc,report:exported});
       state.exported = distinctReports([...state.exported,...reports]);
       note(reports.length + (reports.length === 1 ? ' email exported.' : ' emails exported.'));
@@ -551,8 +591,8 @@
         firstCoachingDue:cell.dueDate,nextCheck:cell.nextCheck,owner:cell.need?.owner || row.coach
       })));
       const summary = ({queue:rows,...metrics}) => metrics;
-      return {week:state.week,scope:sc,cutoff:model.cutoff,settings:state.evaluatedSettings || settings(),trackedBehaviors:model.behaviors,observations,
-        queue,ruleDetails:model.ruleDetails,ruleCatalog:model.ruleCatalog,needs:model.needs,coaches:model.coaches.map(summary),totals:summary(model.totals),roster:state.roster.filter(r => scoped(r,sc)),
+      return {...(hooks.manual?{inputs:state.run.inputs,assessment:model}:{}),week:state.week,scope:sc,cutoff:model.cutoff,settings:state.evaluatedSettings || settings(),trackedBehaviors:model.behaviors,observations,
+        queue,ruleDetails:model.ruleDetails,ruleCatalog:model.ruleCatalog,needs:model.needs,coaches:model.coaches.map(summary),totals:summary(model.totals),roster:state.roster.filter(r => scoped(r,sc) && (!model.scope.allowedCoaches || model.scope.allowedCoaches.includes(r.coach))),
         events:arr(state.currentEvents).filter(e => (!e.repId || model.queue.some(r => r.repId === e.repId)) && (!e.date || e.date <= model.cutoff)),
         emails:distinctReports(state.exported),exclusions:errors,legacyAppearances:state.legacy.filter(l => model.queue.some(r => r.repId === l.repId))};
     }
@@ -561,6 +601,9 @@
       return '<dl class="wr-manifest">' + [
         ['Reporting week',s.week],['Scope',scopeLabel(s.scope)],['Tracked behaviors',arr(s.trackedBehaviors).map(b => b.behavior).join(', ') || 'None'],
         ['Assessed results',measured.length],['Missing data',obs.length - measured.length],['Exclusions',arr(s.exclusions).length],
+        ...(s.inputs?.keyFiles ? [['Key files',s.inputs.keyFiles.map(f=>f.file).join(', ')],
+          ['Report sources',arr(s.inputs.reports).map(f=>[f.file,f.sheet].filter(Boolean).join(' / ')).join(', ')],
+          ['Selected rules',arr(s.inputs.rules).map(r=>r.title).join(', ')]]:[]),
         ['Exported emails',arr(s.emails).length]
       ].map(([k,v]) => '<dt>' + h(k) + '</dt><dd>' + h(v) + '</dd>').join('') + '</dl>' +
         (arr(s.exclusions).length ? '<details><summary>View exclusions</summary><ul>' + s.exclusions.map(v => '<li>' + h([v.repName,v.source,v.reason].filter(Boolean).join(' · ')) + '</li>').join('') + '</ul></details>' : '') +
@@ -573,6 +616,7 @@
         button('archive-save','Save weekly archive','wr-primary',state.replacing || s.observations.length || s.emails.length || s.needs.length ? '' : 'disabled') + '</div>');
     }
     async function saveArchive() {
+      if(hooks.manual && !hooks.current())throw Error('Generate the weekly report again before saving.');
       const s = snapshot(), result = await archive.saveWeek(s);
       state.currentArchive = null; state.tab = 'Weekly Archive'; state.view = 'queue';
       state.weeks = await archive.listWeeks();
@@ -582,8 +626,9 @@
     }
     function archiveList() {
       if (!state.weeks.length) return empty('No weeks archived yet.');
-      return '<div class="wr-scroll"><table class="wr-table"><thead><tr><th>Week ending</th><th>Scope</th><th>Observations</th><th>Revisions</th><th></th></tr></thead><tbody>' +
-        state.weeks.map((w,i) => '<tr><th>' + h(w.week) + '</th><td>' + h(scopeLabel(w.scope)) + '</td><td>' + h(w.observationCount) +
+      return '<div class="wr-scroll"><table class="wr-table"><thead><tr><th>Week ending</th><th>Scope</th><th>Coaches</th><th>Reps flagged</th><th>On time</th><th>Overdue reps</th><th>Observations</th><th>Revisions</th><th></th></tr></thead><tbody>' +
+        state.weeks.map((w,i) => '<tr><th>' + h(w.week) + '</th><td>' + h(scopeLabel(w.scope)) + '</td><td>' +
+          h(w.coachCount??'—')+'</td><td>'+h(w.flagged??'—')+'</td><td>'+h(w.onTimeRate==null?'—':w.onTimeRate+'%')+'</td><td>'+h(w.overdue??'—')+'</td><td>'+h(w.observationCount) +
           '</td><td>' + h(w.revisionCount) + '</td><td>' + button('arch-open','Open week','wr-link',target('index',i)) + '</td></tr>').join('') + '</tbody></table></div>';
     }
     function renderArchive() {
@@ -643,7 +688,10 @@
       else await archive.mergeBackup(file.data,{conflicts:conflict});
       state.merge = state.currentArchive = null;
       state.cache.clear(); state.view = 'queue'; state.tab = 'Weekly Archive';
-      await refresh();
+      if(hooks.manual || hooks.archiveOnly){
+        hooks.invalidate('Weekly archive updated. Regenerate the report.');
+        await root.__weeklyReview.showArchive();
+      }else await refresh();
       note(file.restore ? 'Full backup restored.' : 'Weekly archive merged.');
     }
     async function onClick(event) {
@@ -693,6 +741,17 @@
       if (a === 'arch-open') return openArchive(Number(b.dataset.index));
       if (a === 'arch-close') {state.currentArchive = null; renderArchive(); return;}
       if (a === 'arch-review') {
+        if(hooks.archiveOnly || hooks.manual){
+          const s=state.currentArchive.snap;
+          if(hooks.manual)return hooks.openHistory(s);
+          const restored = s.assessment?.queue ? s.assessment : compactModel(engine.build({
+            week:s.week,cutoff:s.cutoff,settings:s.settings,scope:s.scope,observations:s.observations,events:s.events,roster:s.roster
+          }));
+          Object.assign(state,{week:s.week,team:s.scope?.team||'',coach:s.scope?.coach||'',extraScope:s.scope,tab:'Weekly Review',view:'queue',
+            model:restored,currentRows:s.observations,currentEvents:s.events,evaluatedSettings:s.settings,roster:arr(s.roster),
+            exclusions:arr(s.exclusions),legacy:arr(s.legacyAppearances),page:0,search:'',action:'',focus:new Map(),recipients:new Map()});
+          return renderQueue();
+        }
         const s = state.currentArchive.snap; state.week = s.week; Object.assign(state,{team:s.scope?.team || '',coach:s.scope?.coach || '',liveOverride:'',tab:'Weekly Review',view:'queue'});
         progress(); return refresh();
       }
@@ -761,6 +820,7 @@
       const form = event.target;
       if (!form.dataset.form) return;
       event.preventDefault();
+      if(hooks.archiveOnly)throw Error('Saved reports are read-only. Record follow-up from a generated report.');
       if (form.dataset.form === 'settings') return saveSettings(form);
       const fields = Object.fromEntries(new FormData(form)), {date,nextCheck,type} = fields;
       if (nextCheck && nextCheck < date) throw new Error('Choose a next check on or after the activity date.');
@@ -771,6 +831,7 @@
       const submit = form.querySelector('button[type="submit"]'); submit.disabled = true;
       try {
         await archive.recordEvent(entry);
+        if(hooks.manual)return hooks.invalidate('Activity saved. Regenerate to update the report.');
         await refresh();
         await selectHistory(entry.repId,entry.behaviorId);
         note(eventName(type) + ' saved for ' + date + '.');
@@ -778,6 +839,8 @@
     }
     let refreshTimer, dirty = false;
     function changed() {
+      if(hooks.archiveOnly)return;
+      if(hooks.manual)return hooks.schedule();
       state.generation++; state.cache.clear(); dirty = true;
       clearTimeout(refreshTimer);
       refreshTimer = setTimeout(() => {
@@ -796,6 +859,34 @@
     },true);
     root.addEventListener('click',guards(onClick)); root.addEventListener('change',guards(onChange));
     root.addEventListener('input',guards(onInput)); root.addEventListener('submit',guards(onSubmit));
+    if(hooks.archiveOnly || hooks.manual){
+      const api = {
+        reset(){
+          activity(); state.generation++; state.cache.clear(); state.raw=null; state.model=null; state.run=null;
+          state.currentRows=null; state.currentEvents=[]; state.roster=[]; state.history=state.currentArchive=null;
+          state.exported=[];state.exclusions=[];state.legacy=[];state.focus.clear();root.replaceChildren();
+        },
+        async generate(run){
+          api.reset();
+          Object.assign(state,{run,week:run.week,liveOverride:run.week,team:run.team,coach:run.coach,extraScope:run.extraScope,
+            tab:'Weekly Review',view:'queue',page:0,columns:0,action:'',search:'',multiple:false,lastNotice:'',selectedRep:'',selectedBehavior:'',reviewMode:'coach',emailCoach:''});
+          await refresh();
+          if(!state.model || !hooks.current())throw Error('Inputs changed. Generate the weekly report again.');
+        },
+        async showArchive(snap){
+          const id=activity();
+          const weeks=await archive.listWeeks();if(!isCurrent(id))return;
+          Object.assign(state,{tab:'Weekly Archive',currentArchive:null,weeks});
+          const index=snap?weeks.findIndex(w=>w.week===snap.week&&scopeLabel(w.scope)===scopeLabel(snap.scope)):-1;
+          if(index>=0)return openArchive(index);
+          renderArchive();
+        },
+        emails(){state.tab='Weekly Review';state.view='email';renderEmail();},
+        save(){state.tab='Weekly Review';state.view='archive-review';renderArchiveReview();},
+        excel(){global.XLSX.writeFile(emails.workbook(state.model,undefined,global.XLSX),'Weekly-report-'+state.week+'.xlsx');}
+      };
+      root.__weeklyReview=api;return api;
+    }
     scheduleRender();
     const api = {refresh:guards(refresh),ready:null};
     root.__weeklyReview = api; api.ready = api.refresh();

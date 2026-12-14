@@ -1,0 +1,343 @@
+/* Single point of entry for live weekly reporting. History never reads uploaded rows. */
+'use strict';
+globalThis.WeeklyFlow = (() => {
+  let live, history, timer, running=false, active=null, proof=null, pendingHistory=null;
+  const excluded=new Set(), included=new Set();
+  const slots=()=>Object.entries(QualtricsKeyIntake.slots);
+  const labels={qa:'90-Day QA',coaching:'Documented Coaching',checklist:'Checklist / Correctives',weeklyStats:'Weekly Stats'};
+  const hasSlot=id=>!!(state.keySlotInfo?.[id] && state.masterRows[id]?.length && (id==='qa' ? state.keySlotInfo.qa.hasScore : state[id+'Rows']?.length));
+  const tables=()=>state.dashboardFiles.filter(f=>f.status!=='error' && f.rows?.length);
+  const number=n=>n.toLocaleString();
+  const card=(name,value,filter)=>'<'+(filter?'button type="button" data-filter="'+filter+'"':'div')+'><small>'+esc(name)+'</small><strong>'+esc(String(value))+'</strong></'+(filter?'button':'div')+'>';
+  function slotCard(id,label,info,file,rows,range){
+    const ok=hasSlot(id);
+    return '<section data-state="'+(ok?'ok':file?'warn':'empty')+'"><strong>'+esc(labels[id]||label)+'</strong><b>'+
+      (ok?'✓ Ready':file?'Check source':'Missing')+'</b><div>'+esc(file||'Choose a source')+'</div><small>'+
+      (file?esc([...(info?.sheets||[]),info?.origin,number(rows.length)+' records',range].filter(Boolean).join(' · ')):'CSV, TSV, TXT or Excel')+
+      '</small><div class="row"><button class="btn small" data-slot-replace="'+id+'">'+(file?'Replace':'Upload')+'</button>'+
+      (file?'<button class="btn small" data-inspect="'+id+'">View</button><button class="btn small" data-remove="'+id+'">Remove</button>':'')+'</div></section>';
+  }
+  function remove(ids){
+    if(!confirm(ids.length===1?'Remove '+labels[ids[0]]+'?':'Clear the four key files? Report uploads, saved rules and history will stay in place.'))return;
+    state.keySlotEpoch=(state.keySlotEpoch||0)+1;
+    state.allStarCoreImportToken=uid();state.weeklyImportToken=uid();
+    for(const session of Object.values(state.incomingBridge||{}))session.port.close();
+    state.incomingBridge={};
+    if(parent!==window)parent.postMessage({type:'qualtrics-clear-key-files'},'*');
+    state.keyBatch?.controller.abort();state.keyBatch=null;renderBatchReview();
+    for(const id of ids){clearConnectedSource(id);$(id+'Input').value='';}
+    if(ids.includes('coaching')){state.coachingDiagnostics={source:'none',headers:[],received:0,parsed:0,survived:0};$('coachingDiagnosticPanel').replaceChildren();}
+    $('qtInspect').querySelector('div').replaceChildren();
+    $('qtImportStatus').textContent='Sources removed. Saved rules and history are unchanged.';
+    $('keyBatchStatus').textContent='Choose files and review their destinations.';
+    state.report=null;state.keyRuleJob=null;
+    $('reportBody').replaceChildren();$('keyRuleTestResult').replaceChildren();
+    rebuildDerivedMaps();renderOtherRulePicker();renderWeeklyColumnSelectors(currentRule());renderStatCountSelectors(currentRule());
+    renderStatCountRuleChips();renderStatRuleChips();renderCoachingCorrectiveRuleChips();
+    invalidate('Key files changed. Complete the missing sources to regenerate.');
+  }
+  function inspect(id){
+    const d=$('qtInspect'), rows=state.masterRows[id].slice(0,20).map(r=>r.raw||r);
+    const headers=Object.keys(rows[0]||{});
+    d.querySelector('div').innerHTML='<h2>'+esc(labels[id])+' · first 20 records</h2><div class="tableWrap"><table><thead><tr>'+
+      headers.map(h=>'<th>'+esc(h)+'</th>').join('')+'</tr></thead><tbody>'+rows.map(r=>'<tr>'+headers.map(h=>'<td>'+esc(r[h]??'')+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
+    d.showModal();
+  }
+  function fileMap(){
+    const files=tables(), map=individualReportFilesByRule(files);
+    for(const file of files)if(file.ruleId){
+      if(!map.has(file.ruleId))map.set(file.ruleId,[]);
+      if(!map.get(file.ruleId).includes(file))map.get(file.ruleId).push(file);
+    }
+    return map;
+  }
+  function selected(map=fileMap()){
+    return state.rules.filter(r=>isCoreDataRule(r)?state.selectedOtherRuleIds.has(r.id):
+      included.has(r.id)||(!excluded.has(r.id)&&map.has(r.id)));
+  }
+  function choose(ids){
+    for(const r of state.rules){
+      const on=ids.has(r.id);
+      if(isCoreDataRule(r)){if(on)state.selectedOtherRuleIds.add(r.id);else state.selectedOtherRuleIds.delete(r.id);}
+      else if(on){excluded.delete(r.id);if(!library.map?.has(r.id))included.add(r.id);else included.delete(r.id);}
+      else {included.delete(r.id);if(library.map?.has(r.id))excluded.add(r.id);}
+    }
+    saveOtherRuleSelection();renderOtherRulePicker();WeeklyReviewAdapter.invalidate();update();
+  }
+  function treeOptions(){
+    const ids=new Set(selected().map(r=>r.id));
+    return {selected:ids,onChange(){choose(ids);if(els.ruleTypeFilter.value==='weeklySelected')renderRules();}};
+  }
+  function issue(r,map){
+    if(!r.title?.trim())return 'Name this rule';
+    if(!r.id)return 'Save this rule first';
+    if(isStatRule(r))return metricSourceValidation(r.statRule)||(!String(r.statRule.goalRaw??'').trim()?'Set a goal':'');
+    if(isStatCountRule(r))return !r.statCount.conditionHeader?'Select a count column':'';
+    if(isCoachingCorrectiveRule(r))return ccCoachingPhraseValidation(r).ok?'':'Check coaching phrases';
+    const files=map.get(r.id);
+    if(!files?.length)return 'No matching report';
+    const columns=isHeaderCountRule(r)?[r.countRule?.nameHeader]:[r.agentHeader,...(r.criteria||[]).map(c=>c.header)];
+    // An empty condition list is a supported "all rows" rule.
+    const names=['Agent Name','Associate Name','Representative Name','Rep Name','Agent','Representative','Rep','CSR Name','Name'];
+    if(files.some(f=>f.headers?.some(c=>names.some(h=>headerKey(h)===headerKey(c)))))columns.shift();
+    const missing=columns.filter(Boolean).find(h=>files.some(f=>!f.headers?.some(c=>headerKey(c)===headerKey(h))));
+    return missing?'Missing column: '+missing:'';
+  }
+  let library={};
+  function matches(r,filter){
+    return ({weeklySelected:library.ids?.has(r.id),fileMatch:library.map?.has(r.id),
+      needsFile:!isCoreDataRule(r)&&!library.map?.has(r.id),issues:library.errors?.has(r.id),pulled:proof?.rules.has(r.id)})[filter]||false;
+  }
+  function read(){
+    const map=fileMap(), rules=selected(map), ids=new Set(rules.map(r=>r.id)), files=tables();
+    const errors=new Map();
+    for(const r of state.rules){const why=issue(r,map);if(why)errors.set(r.id,why);}
+    const failed=rules.find(r=>errors.has(r.id));
+    const week=els.reportDate.value, audience=normalizeReportAudienceSettings({scope:els.reportAudienceScope.value,value:els.reportAudienceValue.value,minPeople:els.minTeamReportReps.value});
+    const checks=slots().map(([id])=>[labels[id],hasSlot(id),'keyfiles']);
+    checks.push([files.length?files.length+' report sheets':'Upload report files',!!files.length,'reportfiles'],
+      [failed?failed.title+' · '+errors.get(failed.id):rules.length?rules.length+' rules selected':'Select rules',!!rules.length&&!failed,'rules'],
+      [week||'Choose week ending',!!week&&ymd(parseDate(week))===week,'qtWeek']);
+    if(audience.scope!=='all')checks.push(['Select '+(audience.scope==='org'?'organization':'coach'),!!audience.value,'reportAudienceValue']);
+    if(state.coachAliasIndex?.unresolved?.length)checks.push(['Resolve coach names',false,'keyfiles']);
+    if(state.hireDateSettings?.filterEnabled&&!state.hireDateByRep.size)checks.push(['Check hire-date mapping',false,'hireDateSource']);
+    if(rulesetDraftDirty&&!state.ruleStudio)checks.push(['Save rule changes',false,'rules']);
+    return {week,audience,team:$('qtTeam').value,checks,ok:checks.every(c=>c[1]),files,map,rules,ids,errors};
+  }
+  function signature(x){
+    return JSON.stringify([x.week,x.team,x.audience,state.evaluationRevision,state.keySlotEpoch,state.keySlotInfo,
+      x.files.map(f=>[f.id,f.ruleId,f.fileName,f.rows.length,f.matchSignature]),QualtricsWorkflow.fingerprint(x.rules),
+      state.hireDateSettings,state.hireDateByRep.size,state.coachAliasOverrides,state.organizations,
+      els.globalCoachLookback.value,currentWeeklyStatsFilter(),state.reportSettings,state.historyRevision]);
+  }
+  function current(){
+    if(!active)return false;
+    const x=read();
+    return x.ok && active.signature===signature(x);
+  }
+  function invalidate(message){
+    active=null;live?.reset();
+    $('weeklyReviewRoot').hidden=$('qtDownloads').hidden=true;
+    $('qtRunMessage').textContent=message;
+    $('generateWeeklyReport').textContent='Generate Weekly Report';
+    schedule();
+  }
+  function schedule(){
+    if(!live)return;
+    clearTimeout(timer);timer=setTimeout(update,50);
+  }
+  function update(){
+    if(!live)return;
+    const x=read();library=x;
+    const {map,files,errors,rules,checks}=x;
+    $('qtWeek').value=els.reportDate.value;
+    if(active && (!x.ok || signature(x)!==active.signature))invalidate('Report out of date. Regenerate before saving or exporting.');
+    if(proof&&proof.key!==signature(x)){proof=null;$('qtEvidence').replaceChildren();}
+    const ready=checks.slice(0,4).filter(c=>c[1]).length;
+    $('qtCount').textContent=ready+' of 4 ready';$('qtReady').value=ready;
+    const matched=new Set([...map.values()].flat()), missing=state.dashboardFiles.length-matched.size;
+    const ruleStats=card('Total rules',state.rules.length,'all')+card('Selected',rules.length,'weeklySelected')+
+      card('Matched sheets',matched.size,'fileMatch')+card('Needs attention',errors.size,'issues')+card('Unique reps matched',proof?.count??'Preview','pulled');
+    $('qtRuleStats').innerHTML='<div class="qt-stats">'+ruleStats+'</div>';
+    const groups=new Map();
+    for(const f of state.dashboardFiles){
+      const key=f.workbookName||f.fileName;
+      if(!groups.has(key))groups.set(key,[]);
+      groups.get(key).push(f);
+    }
+    $('qtFileStats').innerHTML='<div class="qt-stats">'+card('Files',groups.size)+card('Worksheets',files.length)+
+      card('Records',number(files.reduce((n,f)=>n+f.rows.length,0)))+card('Matching rules',map.size)+card('Needs review',missing)+'</div>'+
+      [...groups].map(([name,list])=>'<details class="qt-book"><summary>'+esc(name)+' · '+list.length+' sheets</summary>'+
+        list.map(f=>'<p>'+esc(f.sheetName||f.fileName)+' — '+esc(state.rules.filter(r=>map.get(r.id)?.includes(f)).map(r=>r.title).join(', ')||'No matching rule')+'</p>').join('')+'</details>').join('');
+    $('qtChecks').innerHTML=checks.map(([label,ok,to])=>'<button type="button" class="'+(ok?'qt-ok':'qt-warn')+'" data-go="'+to+'">'+(ok?'✓ ':'! ')+esc(label)+'</button>').join('');
+    $('generateWeeklyReport').disabled=running||!x.ok;
+    $('reviewReportBtn').disabled=$('exportEmailCoachingNeedsBtn').disabled=running||!x.ok||!!state.emailWorkflowRunning;
+    $('qtPreview').disabled=running||!rules.length;
+    for(const row of $('ruleList').querySelectorAll('[data-rule-id]')){
+      const id=row.dataset.ruleId, slot=row.querySelector('.qt-source');
+      if(!slot)continue;
+      slot.textContent=errors.get(id) || (map.has(id)?'Matched':'Key files');
+      slot.classList.toggle('qt-issue',errors.has(id));
+    }
+    $('qtDirty').textContent=state.ruleStudio?.dirty?'Unsaved draft':rulesetDraftDirty?'Unsaved changes':'';
+    $('qtDiscard').disabled=!$('qtDirty').textContent;
+    const statuses={keyfiles:ready===4,reportfiles:files.length>0,rules:rules.length>0&&!rules.some(r=>errors.has(r.id)),report:!!active&&!running};
+    for(const b of document.querySelectorAll('.tabBtn')){
+      b.dataset.state=statuses[b.dataset.tab]?'ok':b.dataset.tab in statuses?'pending':'';
+      if(b.dataset.tab===state.activeTab)b.setAttribute('aria-current','step');else b.removeAttribute('aria-current');
+    }
+  }
+  function stage(message,percent){
+    if(!running)return;
+    $('qtRunMessage').textContent=message;
+    setProgress(percent,message);
+  }
+  function modelScope(sc,all,roster){
+    const {week,audience}=active;
+    if(audience.scope!=='org' && audience.minPeople===1)return sc;
+    const allowed=new Set(), pulled=new Map();
+    for(const row of [...roster,...all]){
+      if(!reportAudienceAllowsCoach(row.coach,audience))continue;
+      allowed.add(row.coach);
+      if(row.week===week && (!sc.team || row.team===sc.team) && row.ruleEvidence?.some(r=>r.pulled)){
+        if(!pulled.has(row.coach))pulled.set(row.coach,new Set());
+        pulled.get(row.coach).add(row.repId);
+      }
+    }
+    return {...sc,allowedCoaches:[...allowed].filter(c=>audience.minPeople===1 || pulled.get(c)?.size>=audience.minPeople)};
+  }
+  async function generate(){
+    if(running)return;
+    const x=read();
+    if(!x.ok){update();return;}
+    const {audience,team,week,rules,files}=x;
+    const inputs={rules:structuredClone(rules),audience,week,team,
+      keyFiles:slots().map(([id])=>({slot:id,file:state.masterFileNames[id],sheets:state.keySlotInfo[id].sheets,rows:state.masterRows[id].length})),
+      reports:files.map(f=>({file:f.workbookName||f.fileName,sheet:f.sheetName,rows:f.rows.length})),
+      lookback:currentCoachLookbackWeeks(),stats:currentWeeklyStatsFilter(),hireDate:{...state.hireDateSettings}};
+    const run={signature:signature(x),week,team,audience,ids:[...x.ids],inputs,coach:audience.scope==='coach'?audience.value:'',
+      extraScope:audience.scope==='org'?{organization:reportAudienceOrganization(audience.value).name,organizationId:audience.value}:{}};
+    running=true;active=run;
+    $('weeklyReviewRoot').hidden=$('qtDownloads').hidden=true;
+    try{
+      update();stage('Checking key files and '+files.length+' worksheets…',10);
+      await allStarBridgeYield();
+      if(!current())throw Error('Inputs changed. Please regenerate.');
+      await live.generate(run);
+      if(!current())throw Error('Inputs changed. Please regenerate.');
+      $('weeklyReviewRoot').hidden=$('qtDownloads').hidden=false;
+      $('generateWeeklyReport').textContent='Regenerate Report';
+      $('qtRunMessage').textContent='Ready · '+week+' · '+rules.length+' rules. Generate Email Files downloads the coach and executive ZIP. Nothing is sent.';
+    }catch(err){invalidate(err.message||String(err));}
+    finally{running=false;setProgress(null);update();}
+  }
+  function panel(show){
+    document.querySelector('.rulesWorkspace').classList.toggle('qt-collapsed',!show);
+    $('qtResults').hidden=!show;$('qtPanel').setAttribute('aria-expanded',String(show));
+    $('qtPanel').textContent=show?'Hide Results':'Show Results';
+  }
+  async function preview(){
+    panel(true);
+    const out=$('qtEvidence'),x=read(),key=signature(x);
+    if(!x.rules.length||!x.week){out.textContent='Choose a reporting week and at least one saved rule.';return;}
+    out.textContent='Checking the selected rules…';
+    try{
+      const data=await WeeklyReviewAdapter.evaluate({week:x.week,settings:{trackedRuleIds:[...x.ids]}});
+      if(key!==signature(read())){out.textContent='Inputs changed. Run the preview again.';return;}
+      const model=WeeklyReviewModel.build({...data,week:x.week,scope:{team:x.team},cutoff:x.week<ymd(new Date())?x.week:ymd(new Date())});
+      const rows=model.ruleDetails.filter(row=>reportAudienceAllowsCoach(row.coach,x.audience));
+      const count=new Set(rows.map(r=>r.repId)).size;
+      const verified=rows.filter(r=>r.status==='Verified coaching').length;
+      proof={key,count,rules:new Set(rows.map(r=>r.ruleId))};
+      out.innerHTML='<h3>Selected rules · '+count+' unique reps</h3><p>'+verified+' of '+rows.length+' findings verified</p>'+
+        '<progress value="'+verified+'" max="'+Math.max(1,rows.length)+'"></progress><p>Before team minimums · current files only</p>';
+      let index=0;
+      const more=document.createElement('button');more.className='btn small';more.textContent='Show more';out.append(more);
+      more.onclick=()=>{
+        const chunk=rows.slice(index,index+40);
+        for(const r of chunk){
+          const details=document.createElement('details');
+          const lines=[r.ruleName,r.source,...(r.criteria||[]),...(r.requirements||[]),r.matchedDate,...(r.matchedEvidence||[]).map(e=>[e.date,e.reason,...(e.matchedTerms||[])].filter(Boolean).join(' · '))];
+          details.innerHTML='<summary>'+esc(r.repName)+' · '+esc(r.status)+'</summary><p>'+esc(lines.filter(Boolean).join(' · '))+'</p>';
+          more.before(details);
+        }
+        index+=chunk.length;more.hidden=index>=rows.length;
+      };
+      more.click(); update();
+    }catch(err){out.textContent=err.message||String(err);}
+  }
+  function editorChanged(){
+    state.keyRuleJob=null;$('cancelKeyRuleTest').hidden=true;
+    if($('keyRuleTestResult').childElementCount)$('keyRuleTestResult').textContent='Rule changed. Run the test again.';
+    schedule();
+  }
+  function setupEditor(){
+    const workspace=document.querySelector('.rulesWorkspace');
+    const previewSection=$('keyRuleTestResult').closest('.ruleSection');
+    const aside=document.createElement('aside');aside.id='qtResults';aside.className='card';
+    aside.innerHTML='<div class="qt-kicker">Rule results</div><div id="qtEvidence"></div>';aside.append(previewSection);workspace.append(aside);
+    const tools=document.querySelector('.qt-tools');
+    tools.append($('importRulesInput').closest('label'),$('exportRulesBtn'));
+    for(const [index,section] of document.querySelectorAll('.ruleEditorBody > .ruleSection').entries()){
+      section.style.setProperty('--section-index',"'"+String(index+1).padStart(2,'0')+"'");
+    }
+    $('qtNew').onclick=()=>$('newRuleBtn').click();
+    $('qtTest').onclick=()=>{panel(true);previewSection.open=true;$('sampleKeyRuleBtn').click();};
+    $('qtDiscard').onclick=()=>{
+      if(!confirm('Discard unsaved changes in this editor?'))return;
+      autoSaveRuleEdit.cancel?.();
+      if(state.ruleStudio)leaveRuleStudio(true);
+      else{rulesetDraftDirty=false;fillRuleForm(currentRule());updateRulesetStatus();}
+      update();
+    };
+    $('qtPanel').onclick=()=>panel(aside.hidden);
+    $('qtSelect').onclick=()=>{choose(new Set([...fileMap().keys(),...state.selectedOtherRuleIds]));renderRules();};
+    $('qtPreview').onclick=preview;
+    $('qtRuleStats').onclick=e=>{
+      const k=e.target.closest('[data-filter]')?.dataset.filter;if(!k)return;
+      if(k==='pulled'&&!proof)return preview();
+      els.ruleTypeFilter.value=k;els.ruleSearchInput.value='';renderRules();
+    };
+    $('ruleStudioGuide').addEventListener('click',e=>{if(e.target.closest('[data-rule-step="test"]'))panel(true);},true);
+    $('ruleList').addEventListener('click',e=>{if(e.target.closest('[data-rule-id]'))$('keyRuleTestResult').replaceChildren();});
+  }
+  function enter(tab){
+    if(!live)return;
+    if(tab==='history'){
+      history.showArchive(pendingHistory).catch(e=>setStatus(e.message));pendingHistory=null;
+    }
+    if(tab==='report'){
+      $('qtWeek').value=els.reportDate.value;
+      const select=$('qtTeam'),previous=select.value;
+      const teams=new Set([...state.teamMap.values()].map(p=>p.team).filter(Boolean));
+      select.replaceChildren(new Option('All teams',''),...[...teams].sort().map(t=>new Option(t,t)));
+      if(teams.has(previous))select.value=previous;
+    }
+    update();
+  }
+  function mount(){
+    const paths={
+      keyfiles:'M5 3h10l4 4v14H5z M14 3v6h5 M8 13h8 M8 17h6',
+      reportfiles:'M2 6h8l2 3h10v11H2z M12 17v-5m-3 2 3-3 3 3',
+      rules:'M4 5h6m4 0h6M4 12h11m4 0h1M4 19h2m4 0h10 M10 3h4v4h-4z M15 10h4v4h-4z M6 17h4v4H6z',
+      report:'M3 3v18h18M8 16v-4m5 4V7m5 9V4',
+      individual:'M3 4h18v15H3z M3 5l9 8 9-8',
+      history:'M3 12a9 9 0 1 0 3-6L3 9m0-5v5h5m4-2v5l4 3'
+    };
+    for(const b of document.querySelectorAll('.tabBtn'))b.insertAdjacentHTML('afterbegin',
+      '<svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="'+paths[b.dataset.tab]+'"/></svg>');
+    const hooks={openIndividual:()=>switchTab('individual'),openTools:()=>switchTab('keyfiles'),invalidate};
+    live=QualtricsWeeklyReviewUI.mount($('weeklyReviewRoot'),{...hooks,manual:true,current,schedule,stage,modelScope,
+      tracking(ids){choose(new Set(ids));invalidate('Behavior settings saved. Regenerate the report.');},
+      openHistory(s){pendingHistory=s;switchTab('history');}});
+    history=QualtricsWeeklyReviewUI.mount($('weeklyArchiveRoot'),{...hooks,archiveOnly:true});
+    $('qtScope').append(...els.reportAudienceScope.closest('.reportAudienceControls').children);
+    $('qtScope').after($('reportAudienceStatus'));
+    $('qtWeek').oninput=()=>{els.reportDate.value=$('qtWeek').value;};
+    $('qtWeek').onchange=()=>{els.reportDate.value=$('qtWeek').value;els.reportDate.dispatchEvent(new Event('change',{bubbles:true}));update();};
+    $('qtTeam').onchange=update;
+    $('qtChecks').onclick=e=>{
+      const go=e.target.closest('[data-go]')?.dataset.go;if(!go)return;
+      if($(go)){if(go==='hireDateSource')$('qtExtras').open=true;$(go).focus();}
+      else switchTab(go);
+    };
+    $('qtBridge').hidden=window===parent;
+    $('qtBridge').onclick=()=>{parent.postMessage({type:'qualtrics-load-key-files'},'*');$('qtImportStatus').textContent='Requested All-Star sources. Manual uploads take priority.';};
+    $('qtClear').onclick=()=>remove(slots().map(([id])=>id));
+    $('keySlotSummary').addEventListener('click',e=>{
+      if(e.target.dataset.inspect)inspect(e.target.dataset.inspect);
+      if(e.target.dataset.remove)remove([e.target.dataset.remove]);
+    });
+    setupEditor();
+    $('generateWeeklyReport').onclick=generate;
+    for(const [id,action] of [['generateReportBtn',()=>{live.emails();$('weeklyReviewRoot').querySelector('[data-act="export-all"]').click();}],
+      ['qtSave',()=>live.save()],['qtExcel',()=>live.excel()]]){
+      $(id).onclick=()=>{if(!current())return invalidate('Inputs changed. Generate the report again.');action();};
+    }
+    for(const event of ['input','change'])document.addEventListener(event,e=>{
+      if(!e.target.closest('#weeklyReviewRoot,#weeklyArchiveRoot,#view-individual') && e.target.type!=='search')schedule();
+    });
+    renderKeyFileSlots();renderRules();enter(state.activeTab);
+  }
+  return {mount,enter,slotCard,treeOptions,update,schedule,editorChanged,matches};
+})();

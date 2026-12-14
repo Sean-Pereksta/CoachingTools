@@ -19,8 +19,9 @@
 <script src="weekly-review-adapter.js"></script>
 <script src="weekly-review-emails.js"></script>
 <script src="weekly-review-ui.js"></script>
+<script src="weekly-review-flow.js"></script>
 <style>
-.weeklyWorkspaceReady.weeklyReviewActive > .topbar{display:none}
+
 .sheetPicker{width:min(620px,94vw);max-height:90vh;overflow:auto;border:1px solid var(--line);border-radius:16px;padding:22px;color:#17243a;box-shadow:0 20px 70px #10182840;overflow-wrap:anywhere}
 .sheetPicker::backdrop{background:#14243b88}
 .sheetPicker h2{margin:0 0 8px}
@@ -128,26 +129,24 @@ label{color:#526174;font-size:10.5px}input,select,textarea{border-color:#d6dee8;
 .sourceTree button:focus-visible{outline:2px solid #2563eb;outline-offset:-2px}
 </style>
 </head>
-<body class="weeklyReviewActive">
+<body class="qt-flow">
 <header class="topbar">
   <div class="brand"><h1>Coaching Email Generator</h1><div>Qualtrics uploads → saved rules → coach-ready email reports</div></div>
   <nav class="tabs">
-    <button class="tabBtn active" data-tab="weekly">Weekly Review</button>
-    <button class="tabBtn" data-tab="keyfiles">1. Data / Key Files</button>
+    <button class="tabBtn active" data-tab="keyfiles">1. Data / Key Files</button>
     <button class="tabBtn" data-tab="reportfiles">2. Report Files</button>
     <button class="tabBtn" data-tab="rules">3. Build Rules</button>
-    <button class="tabBtn" data-tab="report">4. Action Report</button>
+    <button class="tabBtn" data-tab="report">4. Weekly Report</button>
     <button class="tabBtn" data-tab="individual">5. Individual Messages</button>
     <button class="tabBtn" data-tab="history">History</button>
   </nav>
-  <button class="btn small" type="button" id="toggleQualtricsWorkflow" aria-pressed="false">Try guided workflow</button>
+  <button class="btn small" type="button" id="toggleQualtricsWorkflow" aria-pressed="false">Guided editor</button>
   <span class="spacer"></span>
   <div class="progressWrap" id="progressWrap"><div class="progress"><span id="progressBar"></span></div><span class="mono mini" id="progressText">0%</span></div>
   <div class="status" id="status" role="status" aria-live="polite">Ready. Rules and follow-up history save locally in IndexedDB.</div>
 </header>
 
 <main class="wrap">
-  <section class="view active" id="view-weekly"><div id="weeklyReviewRoot" aria-label="Weekly Review"><p role="status">Opening Weekly Review…</p></div></section>
   <section class="view" id="view-rules">
     <div class="stepBanner">
       <strong>Step 3 — Build Rules</strong>
@@ -155,6 +154,13 @@ label{color:#526174;font-size:10.5px}input,select,textarea{border-color:#d6dee8;
       <span class="sub">Select a file rule from the library, confirm exactly which export name it matches, preserve its dashboard/coaching/stat logic, and add formatted instructions that will appear above that file in every coach report.</span>
     </div>
 
+    <div id="qtRuleStats"></div>
+    <div class="row qt-tools">
+      <button type="button" class="btn primary" id="qtNew">+ Create Rule</button>
+      <button type="button" class="btn" id="qtSelect">Select Rules Matching Files</button>
+      <button type="button" class="btn" id="qtPreview">Preview Selected Rules</button>
+      <button type="button" class="btn" id="qtPanel" aria-expanded="true">Hide Results</button>
+    </div>
     <div class="rulesWorkspace">
       <aside class="card rulesLibrary">
         <div class="rulesLibraryHeader">
@@ -162,7 +168,7 @@ label{color:#526174;font-size:10.5px}input,select,textarea{border-color:#d6dee8;
           <div class="rulesLibraryStats" id="rulesLibraryStats"></div>
           <div class="rulesLibraryTools">
             <label>Find a file rule<input id="ruleSearchInput" type="search" placeholder="Search name, source, metric, category or message"></label>
-            <label>Show<select id="ruleTypeFilter"><option value="all">All rule types</option><option value="enabled">Individual enabled</option><option value="disabled">Individual disabled</option><option value="concern">Concern</option><option value="strength">Strength</option><option value="individual">Individual</option><option value="multiHeader">Multi-header</option><option value="headerCount">Header count</option><option value="statRule">Stat Rules</option><option value="statCount">Stat Count</option><option value="coachingCorrective">Documented Coaching → Corrective</option><option value="withGuidance">With guidance</option><option value="withoutGuidance">Missing guidance</option></select></label>
+            <label>Show<select id="ruleTypeFilter"><option value="all">All rule types</option><option value="weeklySelected">Selected for weekly report</option><option value="fileMatch">Matched files</option><option value="needsFile">Unmatched</option><option value="issues">Needs attention</option><option value="pulled">Pulled representatives</option><option value="enabled">Individual enabled</option><option value="disabled">Individual disabled</option><option value="concern">Concern</option><option value="strength">Strength</option><option value="individual">Individual</option><option value="multiHeader">Multi-header</option><option value="headerCount">Header count</option><option value="statRule">Stat Rules</option><option value="statCount">Stat Count</option><option value="coachingCorrective">Documented Coaching → Corrective</option><option value="withGuidance">With guidance</option><option value="withoutGuidance">Missing guidance</option></select></label>
           </div>
           <div class="currentRuleNotice" id="openRuleSetNotice"><span>Selected file rule: <strong id="openRuleSetName">None selected</strong></span><span class="pill blue" id="openRuleSetType">No type</span></div>
         </div>
@@ -181,6 +187,7 @@ label{color:#526174;font-size:10.5px}input,select,textarea{border-color:#d6dee8;
           <div id="ruleStudioGuide" hidden><div class="row" aria-label="Rule editing steps"><button class="btn" type="button" data-rule-step="source">Source</button><button class="btn" type="button" data-rule-step="conditions">Conditions</button><button class="btn" type="button" data-rule-step="qualifies">Who qualifies</button><button class="btn" type="button" data-rule-step="message">Message</button><button class="btn" type="button" data-rule-step="test">Test rule</button></div><p id="ruleStudioSentence"></p><div id="ruleStudioState" role="status" class="sub"></div></div>
         </div>
         <div class="ruleEditorHero">
+          <span id="qtDirty" role="status"></span><button class="btn" type="button" id="qtTest">Test Rule</button><button class="btn" type="button" id="qtDiscard">Discard Changes</button>
           <div><h2 id="ruleEditorTitle">File Rule Editor</h2><div class="sub" id="ruleEditorSubtitle">Choose a saved rule or create a new one.</div></div>
           <span class="pill blue" id="openRuleSetEditorPill">Open: None selected</span>
           <span class="spacer"></span>
@@ -493,22 +500,33 @@ label{color:#526174;font-size:10.5px}input,select,textarea{border-color:#d6dee8;
             </div>
           </details>
 
-          <div class="row"><button class="btn" data-switch="keyfiles">Back to 4 Key Files</button><span class="spacer"></span><button class="btn primary" data-switch="reportfiles">Next: Add Report Files</button></div>
+          <div class="row"><button class="btn" data-switch="reportfiles">Back to Report Files</button><span class="spacer"></span><button class="btn primary" data-switch="report">Next: Weekly Report</button></div>
         </div>
       </div>
     </div>
   </section>
 
-  <section class="view" id="view-keyfiles">
+  <section class="view active" id="view-keyfiles">
     <div class="card" id="keyBatchCard">
-      <div class="row"><h2>Add key files</h2><span class="spacer"></span><button type="button" class="btn" id="toggleKeyBatch" aria-expanded="true">Use individual uploads</button></div>
-      <div id="keyBatchTools">
+      <div class="row"><h2>Data / Key Files</h2><strong id="qtCount"></strong><span class="spacer"></span>
+        <button type="button" class="btn primary" id="toggleKeyBatch">+ Add Multiple Files</button>
+        <button type="button" class="btn" id="qtBridge" hidden>Load from All-Star Data</button>
+        <button type="button" class="btn bad" id="qtClear">Clear Key Files</button>
+      </div>
+      <progress id="qtReady" max="4" value="0" aria-label="Key files ready"></progress>
+      <div id="keySlotSummary"></div>
+      <div id="qtDrop">Drop up to four key files here or choose Add Multiple Files to assign them.</div>
+      <dialog id="keyBatchTools" aria-labelledby="qtAssign">
+        <div class="row"><h2 id="qtAssign">Assign key files</h2><span class="spacer"></span>
+          <button class="btn" id="qtMore">Add More Files</button><button class="btn" id="qtReset">Clear Assignments</button>
+          <button class="btn" id="qtClose">Close</button></div>
         <div id="keyDropZone" class="note"><label>Choose files or drop them here<input type="file" id="keyBatchPicker" multiple accept=".csv,.tsv,.txt,.xls,.xlsx"></label></div>
-        <div id="keySlotSummary" class="readinessGrid"></div>
         <div class="sub" role="status" aria-live="polite" id="keyBatchStatus">Choose any combination of the four key files.</div>
         <div id="keyBatchReview"></div>
         <div class="row"><button type="button" class="btn primary" id="applyKeyBatch" hidden>Apply files</button><button type="button" class="btn" id="cancelKeyBatch" hidden>Cancel</button></div>
-      </div>
+      </dialog>
+      <dialog id="qtInspect"><form method="dialog"><button class="btn">Close</button></form><div></div></dialog>
+      <div id="qtImportStatus" role="status"></div>
     </div>
 
     <div class="card reportConfigCard" id="weeklyStatsActivityFilter" style="margin-bottom:14px">
@@ -521,7 +539,7 @@ label{color:#526174;font-size:10.5px}input,select,textarea{border-color:#d6dee8;
       <div class="sub" id="weeklyStatsFilterStatus" role="status" aria-live="polite">Off — no reps are hidden by this filter.</div>
     </div>
     <div class="stepBanner">
-      <strong>Step 1 — Add the 4 key files</strong>
+      <strong>Source settings</strong>
       <span class="sub">Start with 90-day QA, documented coaching, checklist/correctives, and weekly stats. These four files power the name resolution, coach/team mapping, recent-coaching checks, checklist checks, and performance trend checks used later in rule previews and reports.</span>
     </div>
     <div class="grid">
@@ -560,11 +578,12 @@ label{color:#526174;font-size:10.5px}input,select,textarea{border-color:#d6dee8;
       <div class="row"><h3>Coach Name Overlap Review</h3><span class="spacer"></span><button class="btn blue" id="refreshCoachAliasBtn">Refresh Coach Matches</button><button class="btn primary" id="correctSelectedCoachAliasesBtn">Correct All Selected</button></div>
       <div class="sub">Last-name-only coach values automatically combine when there is one clear full-name match, like Katz → Todd Katz. When one last name has multiple full-name possibilities, select the correct coach here before generating the report.</div>
       <div id="coachAliasReview" class="aliasReview"></div>
-      <div class="row" style="margin-top:12px"><span class="spacer"></span><button class="btn primary" data-switch="rules">Next: Build Rules</button></div>
+      <div class="row" style="margin-top:12px"><span class="spacer"></span><button class="btn primary" data-switch="reportfiles">Next: Report Files</button></div>
     </div>
   </section>
 
   <section class="view" id="view-history">
+    <div id="weeklyArchiveRoot" aria-label="Weekly report history"></div>
     <div class="card">
       <div class="row"><h2>History</h2><span class="spacer"></span><button type="button" class="btn" id="openExecutiveHistory">Executive History settings and exports</button><button type="button" class="btn" id="downloadHistoryHere">Download history</button></div>
       <div id="historyProvenance" class="sub"></div>
@@ -583,9 +602,10 @@ label{color:#526174;font-size:10.5px}input,select,textarea{border-color:#d6dee8;
 
   <section class="view" id="view-reportfiles">
     <div class="stepBanner">
-      <strong>Step 3 — Add report files after rules are built</strong>
+      <strong>Step 2 — Report Files</strong>
       <span class="sub">Drop the Qualtrics dashboard/report exports here. Matching saved rules will apply automatically, and unmatched report files can be turned into a new rule set from this page.</span>
     </div>
+    <div id="qtFileStats"></div>
     <div class="card reportConfigCard">
       <div class="row"><div><h2 style="margin:0">Report Weight and Display Order</h2><div class="sub">Turn on either option to add controls to every uploaded report and every four-key-file report below.</div></div><span class="spacer"></span><div class="reportConfigToggles"><label class="inlineCheck"><input id="reportOrderEnabled" type="checkbox"> Use custom report order</label><label class="inlineCheck"><input id="reportWeightsEnabled" type="checkbox"> Use report weights</label></div></div>
       <div id="reportConfigExplanation" class="note" style="margin-top:10px"><strong>Optional:</strong> turn on custom order, report weights, or both.</div>
@@ -602,11 +622,25 @@ label{color:#526174;font-size:10.5px}input,select,textarea{border-color:#d6dee8;
     <div class="card">
       <div class="row"><h2>Report File Rule Preview</h2><span class="spacer"></span><button class="btn blue" id="refreshReportFilePreviewBtn">Refresh Rule Preview</button></div>
       <div class="sub">After report files are loaded, this refreshes the Build Rules preview so you can confirm which names each selected rule will pull from the actual report files.</div>
-      <div class="row" style="margin-top:12px"><button class="btn" data-switch="rules">Back to Rules</button><span class="spacer"></span><button class="btn primary" data-switch="report">Next: Generate Report</button></div>
+      <div class="row" style="margin-top:12px"><button class="btn" data-switch="keyfiles">Back to Key Files</button><span class="spacer"></span><button class="btn primary" data-switch="rules">Continue to Build Rules</button></div>
     </div>
   </section>
 
   <section class="view" id="view-report">
+    <div class="card qt-run">
+      <div class="row"><h2>Weekly Report</h2><span class="spacer"></span><button type="button" class="btn" data-switch="history">Saved weeks</button></div>
+      <div id="qtChecks"></div>
+      <div id="qtScope" class="row"><label>Week ending<input type="date" id="qtWeek"></label><label>Team<select id="qtTeam"><option value="">All teams</option></select></label></div>
+      <div id="qtRunMessage" role="status" aria-live="polite"></div>
+      <div class="row qt-actions"><button class="btn primary" id="generateWeeklyReport" disabled>Generate Weekly Report</button>
+        <div class="row" id="qtDownloads" hidden>
+          <button class="btn primary" id="generateReportBtn">Generate Email Files</button>
+          <button class="btn" id="qtSave">Save to History</button><button class="btn" id="qtExcel">Export Excel</button>
+        </div>
+      </div>
+    </div>
+    <div id="weeklyReviewRoot" aria-label="Weekly Report" hidden></div>
+    <details id="qtExtras" class="card"><summary>Additional tools · hire-date filter, coaching needs, PDF and earlier history</summary>
     <div class="card coachingNeedsExportCard">
       <div class="row"><div><h2 style="margin:0">Representatives Needing Coaching</h2><div class="sub">Export one row per representative using the current email report scope, rules, and report date. Includes every qualifying topic and the last coaching dates.</div></div><span class="spacer"></span><button class="btn blue" id="exportEmailCoachingNeedsBtn" type="button">Export All Representatives Needing Coaching</button></div>
       <div class="sub">High: no concern topics coached recently. Medium: some topics still need coaching. Low — follow-up: all topics coached recently, with a repeated or elevated concern. All topics use the past X weeks setting, listed in the CSV.</div>
@@ -620,7 +654,7 @@ label{color:#526174;font-size:10.5px}input,select,textarea{border-color:#d6dee8;
       </section>
       <div class="sub" id="emailHistoryOutputStatus" role="status">! No history loaded — history frequency was not applied</div>
       <div id="emailReviewContext" class="sub"></div>
-      <div class="row emailPrimaryActions"><button class="btn primary" id="generateReportBtn">Generate Email Files</button><button class="btn" id="reviewReportBtn" type="button">Review Email Output</button><span class="sub">Downloads coach and executive emails in a ZIP. Nothing is sent.</span></div>
+      <div class="row emailPrimaryActions"><button class="btn" id="reviewReportBtn" type="button">Build supporting PDF and coaching detail</button></div>
       <details class="emailAdvanced" id="executiveHistoryEdition" open>
         <summary>Executive history edition</summary>
         <div class="reportAudienceControls">
@@ -654,7 +688,8 @@ label{color:#526174;font-size:10.5px}input,select,textarea{border-color:#d6dee8;
       <div id="emailIntroEditor" class="emailIntroEditor" contenteditable="true" data-placeholder="Paste or type the opening message for the emails here..." style="margin-top:10px"></div>
       </details>
     </div>
-    <div id="reportBody" style="display:grid;gap:14px"><div class="empty">Add report files or select rules, then choose Generate Email Files or Review Email Output.</div></div>
+    <div id="reportBody" style="display:grid;gap:14px"></div>
+    </details>
   </section>
 
   <section class="view" id="view-individual">
@@ -793,7 +828,7 @@ const STORES = { rules:'rules', history:'problemHistory', settings:'settings' };
 const CONCERN_HISTORY_LOAD_KEY = 'concernHistoryLoadedFile.v1';
 const state = {
   db:null,
-  activeTab:'weekly',
+  activeTab:'keyfiles',
   rules:[],
   currentRuleId:null,
   currentHeaders:[],
@@ -1403,6 +1438,7 @@ function rebuildDataIndexes(){
 }
 function rowsForRep(kind,repK){ return state.indexes?.[kind]?.get(repK) || []; }
 function rebuildDerivedMaps(){
+  globalThis.WeeklyFlow?.schedule();
   state.evaluationRevision=(state.evaluationRevision||0)+1;
   if(typeof invalidateExecutiveHistoryPreview==='function') invalidateExecutiveHistoryPreview();
   rebuildIdentityAliases();
@@ -1835,6 +1871,7 @@ function renderRules(){
   els.ruleList.innerHTML = '';
   renderOpenRuleSetName(currentRule());
   renderRuleLibraryStats();
+  WeeklyFlow.update();
   if(!state.rules.length){ els.ruleList.innerHTML = '<div class="empty">No file rules saved yet. Create one to define matching, coaching logic, and coach instructions.</div>'; if(!state.ruleStudio)fillRuleForm(null); return; }
   const query=els.ruleSearchInput?.value||'';
   const filter=els.ruleTypeFilter?.value||'all';
@@ -1842,9 +1879,10 @@ function renderRules(){
     const hasGuide=r.guidance?.enabled!==false && !!String(r.guidance?.html||'').trim();
     const individual=r.individualMessage||{}, enabled=individual.concern?.enabled||individual.strength?.enabled;
     const matchesFilter=(filter==='enabled'&&enabled)||(filter==='disabled'&&!enabled)||(filter==='individual'&&enabled)||(filter==='concern'&&individual.concern?.enabled)||(filter==='strength'&&individual.strength?.enabled)||filter==='all' || filter===r.ruleType || (filter==='withGuidance'&&hasGuide) || (filter==='withoutGuidance'&&!hasGuide);
-    return matchesFilter;
+    return matchesFilter || WeeklyFlow.matches(r,filter);
   });
   renderSourceTree(els.ruleList,filtered,query,{
+    ...WeeklyFlow.treeOptions(),
     activeId:state.currentRuleId,expand:filter!=='all',
     async onOpen(rule){
       if(state.ruleStudioEnabled){await beginRuleStudio(rule);return;}
@@ -1853,6 +1891,7 @@ function renderRules(){
     }
   });
   els.ruleList.scrollTop=scrollTop;
+  WeeklyFlow.schedule();
 }
 function sanitizeRichHtml(html){
   const box=document.createElement('div'); box.innerHTML=String(html||'');
@@ -2228,6 +2267,7 @@ const OTHER_RULE_SELECTION_KEY='coachingEmailGeneratorOtherRuleIds';
 function saveOtherRuleSelection(){ try{ localStorage.setItem(OTHER_RULE_SELECTION_KEY,JSON.stringify([...state.selectedOtherRuleIds])); }catch(e){} }
 function loadOtherRuleSelection(){ try{ state.selectedOtherRuleIds=new Set(JSON.parse(localStorage.getItem(OTHER_RULE_SELECTION_KEY)||'[]')); }catch(e){ state.selectedOtherRuleIds=new Set(); } }
 function renderOtherRulePicker(){
+  globalThis.WeeklyFlow?.schedule();
   if(!els.otherRulePicker) return;
   const rules=state.rules.filter(isCoreDataRule).sort((a,b)=>String(a.title).localeCompare(String(b.title)));
   for(const id of [...state.selectedOtherRuleIds]) if(!rules.some(r=>r.id===id)) state.selectedOtherRuleIds.delete(id);
@@ -2261,7 +2301,7 @@ function chooseReportSheets(name,choices,sample){
   dialog.innerHTML=`
     <h2>${sample?'Choose one sample sheet':'Choose report sheets'}</h2>
     <strong>${esc(name)}</strong>
-    <p>${sample?'Only the selected sheet supplies headers and sample rows.':'Each checked sheet becomes a separate report. Individual Reviews can use every matching rule. Automatic Action Reports require one matching rule per sheet.'}</p>
+    <p>${sample?'Only the selected sheet supplies headers and sample rows.':'Each checked sheet becomes a separate report. Weekly Report and Individual Messages can use multiple matching rules. Choose them in Build Rules.'}</p>
     ${sample?'':'<div class="row"><button class="btn blue" data-mode="matched">Select sheets with saved rules</button><button class="btn" data-mode="all">Select all</button><button class="btn" data-mode="none">Clear all</button></div>'}
     <div class="sheetChoices">${choices.map(c=>{
       const status=c.empty?'Empty sheet':c.rules.length===1?'Matched · '+c.rules[0].title:c.rules.length?'Multiple matches · '+c.rules.map(r=>r.title).join(', '):'No matching rule';
@@ -2404,6 +2444,7 @@ function viewReportRows(file){
   page(0);document.body.append(dialog);dialog.showModal();
 }
 function renderDashboardFileList(){
+  globalThis.WeeklyFlow?.schedule();
   populateIndividualScopedOptions();
   els.dashboardFileList.innerHTML = '';
   if(!state.dashboardFiles.length){ els.dashboardFileList.innerHTML='<div class="empty">No dashboard files loaded yet.</div>'; return; }
@@ -2413,7 +2454,7 @@ function renderDashboardFileList(){
     const setting=reportSettingForFile(f,fileIndex+1);
     const statusClass = f.status==='matched'?'good': f.status==='error'?'bad':'warn';
     const div=document.createElement('div'); div.className='fileBadge'+((state.reportSettings.orderEnabled||state.reportSettings.weightsEnabled)?' reportConfigured':'');
-    div.innerHTML = `<div><strong>${esc(f.fileName)}</strong><small>${f.workbookName&&f.workbookName!==f.fileName?esc(f.workbookName)+" • ":""}${f.error?esc(f.error):`${(f.rows||[]).length.toLocaleString()} rows • header row ${(f.headerIndex??0)+1} • ${esc(f.sheetName||'')}`}</small></div>${reportControlsHtml(setting)}<div class="row"><span class="pill ${statusClass}">${f.status==='matched'?'✓ Loaded • 1 applicable rule selected: '+esc(rule?.title||'matched'):f.status==='unmatched'?(QualtricsWorkflow.matchingRules(f.fileName,state.rules).length>1?'Multiple matching rules — review required':'No matching rule'):'Error'}</span>${f.status==='unmatched'?`<button class="btn small" data-build-from-file="${esc(f.id)}">Build Rule</button>`:''}<button class="btn small bad" data-remove-file="${esc(f.id)}">×</button></div>`;
+    div.innerHTML = `<div><strong>${esc(f.fileName)}</strong><small>${f.workbookName&&f.workbookName!==f.fileName?esc(f.workbookName)+" • ":""}${f.error?esc(f.error):`${(f.rows||[]).length.toLocaleString()} rows • header row ${(f.headerIndex??0)+1} • ${esc(f.sheetName||'')}`}</small></div>${reportControlsHtml(setting)}<div class="row"><span class="pill ${statusClass}">${f.status==='matched'?'✓ Loaded • matching rule: '+esc(rule?.title||'matched'):f.status==='unmatched'?(QualtricsWorkflow.matchingRules(f.fileName,state.rules).length>1?'Multiple matches · select in Build Rules':'No matching rule'):'Error'}</span>${f.status==='unmatched'?`<button class="btn small" data-build-from-file="${esc(f.id)}">Build Rule</button>`:''}<button class="btn small bad" data-remove-file="${esc(f.id)}">×</button></div>`;
     if(!f.error){
       const view=document.createElement('button');view.className='btn small';view.textContent='View rows';
       view.onclick=()=>viewReportRows(f);div.lastElementChild.prepend(view);
@@ -2483,7 +2524,7 @@ async function loadCoaching(file, options={}){
     state.coachingRows=dated;
     state.coachingDiagnostics=Object.assign({},state.coachingDiagnostics,{source:options.source||'manual upload',headers,received,parsed:out.length,withName,withCoachingDate,validDate,survived:state.coachingRows.length});
     state.keySlotInfo ||= {};
-    state.keySlotInfo.coaching={origin:options.origin||'Manual file',first:dated.at(-1)?.date,last:dated[0]?.date,revision:(state.keySlotInfo.coaching?.revision||0)+1};
+    state.keySlotInfo.coaching={sheets:parsed.sheets.map(s=>s.sheetName),origin:options.origin||'Manual file',first:dated.at(-1)?.date,last:dated[0]?.date,revision:(state.keySlotInfo.coaching?.revision||0)+1};
   };
   if(options.stage)return {apply,accepted:out.length,dated:dated.length};
   if(importEpoch!==(state.keySlotEpoch||0))return;
@@ -2516,7 +2557,7 @@ async function loadChecklist(file, options={}){
     invalidateHireDateLookupSource('core:checklist');
     state.checklistRows=dated;
     state.keySlotInfo ||= {};
-    state.keySlotInfo.checklist={origin:options.origin||'Manual file',first:dated.at(-1)?.date,last:dated[0]?.date,revision:(state.keySlotInfo.checklist?.revision||0)+1};
+    state.keySlotInfo.checklist={sheets:parsed.sheets.map(s=>s.sheetName),origin:options.origin||'Manual file',first:dated.at(-1)?.date,last:dated[0]?.date,revision:(state.keySlotInfo.checklist?.revision||0)+1};
   };
   if(options.stage)return {apply,accepted:out.length,dated:dated.length};
   if(importEpoch!==(state.keySlotEpoch||0))return;
@@ -2559,7 +2600,7 @@ async function loadWeeklyStats(file, options={}){
     state.masterRows.weeklyStats=out; state.masterFileNames.weeklyStats=file.name; autoSelectCoreRules('weeklyStats');
     // Weekly Stats are deliberately independent from the optional hire-date mapping.
     state.keySlotInfo ||= {};
-    state.keySlotInfo.weeklyStats={origin:options.origin||'Manual file',first:dated.at(-1)?.date,last:dated[0]?.date,revision:(state.keySlotInfo.weeklyStats?.revision||0)+1};
+    state.keySlotInfo.weeklyStats={sheets:parsed.sheets.map(s=>s.sheetName),origin:options.origin||'Manual file',first:dated.at(-1)?.date,last:dated[0]?.date,revision:(state.keySlotInfo.weeklyStats?.revision||0)+1};
   };
   if(options.stage)return {apply,accepted:out.length,dated:dated.length};
   if(importEpoch!==(state.keySlotEpoch||0))return;
@@ -2598,7 +2639,7 @@ async function loadQA(file, options={}){
     invalidateHireDateLookupSource('core:qa');
     state.qaRows=dated;
     state.keySlotInfo ||= {};
-    state.keySlotInfo.qa={origin:options.origin||'Manual file',first:dated.at(-1)?.date,last:dated[0]?.date,revision:(state.keySlotInfo.qa?.revision||0)+1};
+    state.keySlotInfo.qa={hasScore:out.some(r=>Number.isFinite(r.score)),sheets:parsed.sheets.map(s=>s.sheetName),origin:options.origin||'Manual file',first:dated.at(-1)?.date,last:dated[0]?.date,revision:(state.keySlotInfo.qa?.revision||0)+1};
   };
   if(options.stage)return {apply,accepted:out.length,dated:dated.length};
   if(importEpoch!==(state.keySlotEpoch||0))return;
@@ -3942,7 +3983,7 @@ bind=function(){
       state.rulesetAttachment={...(state.rulesetAttachment||{}),name:file.name,error:String(error.message||error)}; updateRulesetStatus(); toast('Rules import needs review: '+(error.message||error));
     }finally{ event.target.value=''; }
   };
-  els.generateReportBtn.onclick=()=>runEmailWorkflow(true); if(els.reviewReportBtn) els.reviewReportBtn.onclick=()=>runEmailWorkflow(false);
+  if(els.reviewReportBtn) els.reviewReportBtn.onclick=()=>runEmailWorkflow(false);
   renderCcCoachingPhraseEditor();
 };
 
@@ -6804,8 +6845,9 @@ function renderKeyFileSlots(){
   summary.innerHTML=Object.entries(QualtricsKeyIntake.slots).map(([id,slot])=>{
     const info=state.keySlotInfo?.[id],file=state.masterFileNames[id],rows=state.masterRows[id]||[];
     const range=info?.first&&info.last?ymd(info.first)+' to '+ymd(info.last):'No dated rows';
-    return '<div class="note"><strong>'+esc(slot.label)+'</strong><div>'+esc(file||'Missing')+'</div>'+(file?'<div class="sub">'+esc([info?.origin||'Loaded file',rows.length.toLocaleString()+' accepted',range].join(' · '))+'</div>':'')+'<button class="btn small" type="button" data-slot-replace="'+id+'">'+(file?'Replace':'Choose file')+'</button></div>';
+    return WeeklyFlow.slotCard(id,slot.label,info,file,rows,range);
   }).join('');
+  globalThis.WeeklyFlow?.schedule();
 }
 function batchIssue(item,items){
   if(item.skip)return '';
@@ -6824,6 +6866,7 @@ function renderBatchReview(){
   review.replaceChildren();
   const apply=$('applyKeyBatch'),cancel=$('cancelKeyBatch');
   cancel.hidden=!batch;apply.hidden=!batch||batch.busy;
+  $('qtMore').disabled=$('qtReset').disabled=$('keyBatchPicker').disabled=!!batch?.busy;
   if(!batch)return;
   const slots=QualtricsKeyIntake.slots;
   for(const [i,item] of batch.items.entries()){
@@ -6834,16 +6877,18 @@ function renderBatchReview(){
     const previous=state.masterFileNames[item.slot];
     row.innerHTML='<strong>'+esc(item.file.name)+'</strong><div class="sub">'+esc(candidates.length?'Possible sources: '+candidates.join(', '):'No distinctive key-file headers found.')+'</div><fieldset '+(batch.busy?'disabled':'')+'><legend>Review destination</legend><label>Slot<select data-edit="slot">'+option('','Choose destination',!item.slot)+Object.entries(slots).map(([id,slot])=>option(id,slot.label,id===item.slot)).join('')+option('report','Report Files',item.slot==='report')+'</select></label>'+(item.slot==='report'?[]:item.sheets).map((s,idx)=>'<label><input type="checkbox" style="width:auto" data-sheet="'+idx+'" '+(item.selected.includes(s)?'checked':'')+'> '+esc(s.name)+'</label>').join('')+'<label><input type="checkbox" style="width:auto" data-edit="skip" '+(item.skip?'checked':'')+'> Skip this file</label></fieldset><div class="sub">'+esc(sheetSummary)+'</div>'+(previous?'<div>Replaces '+esc(previous)+'</div>':'')+(item.selected.length?'<details><summary>Inspect headers and sample</summary>'+item.selected.map(s=>'<div class="tableWrap"><table><thead><tr>'+s.headers.map(h=>'<th>'+esc(h)+'</th>').join('')+'</tr></thead><tbody>'+s.sample.map(r=>'<tr>'+s.headers.map((_,i)=>'<td>'+esc(r[i]??'')+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>').join('')+'</details>':'')+'<div>'+esc(item.skip?'Skipped':batchIssue(item,batch.items)||'Ready to apply')+'</div>';
     if(!batch.busy){
+      const remove=document.createElement('button');remove.className='btn small';remove.textContent='Remove file';
+      remove.onclick=()=>{batch.items.splice(i,1);if(!batch.items.length)state.keyBatch=null;renderBatchReview();};row.append(remove);
       const replacement=document.createElement('input');replacement.type='file';replacement.accept='.csv,.tsv,.txt,.xlsx,.xls';
       const label=document.createElement('label');label.textContent='Replace this candidate';label.append(replacement);row.append(label);
       replacement.onchange=()=>{if(replacement.files[0]){item.file=replacement.files[0];item.skip=false;discoverBatchFile(batch,item);}};
       if(item.error){const retry=document.createElement('button');retry.className='btn';retry.textContent='Retry';retry.onclick=()=>discoverBatchFile(batch,item);row.append(retry);}
-      if(item.slot==='report'&&!item.skip){const route=document.createElement('button');route.className='btn';route.textContent='Add to Report Files';route.onclick=async()=>{batch.busy=true;renderBatchReview();try{if((await addDashboardFiles([item.file])).length){item.skip=true;switchTab('reportfiles');}}finally{batch.busy=false;renderBatchReview();}};row.append(route);}
+      if(item.slot==='report'&&!item.skip){const route=document.createElement('button');route.className='btn';route.textContent='Add to Report Files';route.onclick=async()=>{batch.busy=true;renderBatchReview();try{if((await addDashboardFiles([item.file])).length){item.skip=true;$('keyBatchTools').close();switchTab('reportfiles');}}finally{batch.busy=false;renderBatchReview();}};row.append(route);}
     }
     review.append(row);
   }
   const valid=batch.items.filter(item=>!item.skip&&!batchIssue(item,batch.items));
-  apply.disabled=!valid.length;apply.textContent=batch.items.some(item=>!item.skip&&batchIssue(item,batch.items))?'Apply valid files':'Apply files';
+  apply.disabled=!valid.length||batch.items.some(item=>!item.skip&&batchIssue(item,batch.items));apply.textContent='Add Assigned Files';
 }
 async function discoverBatchFile(batch,item){
   const wasBusy=batch.busy;batch.busy=true;item.sheets=[];item.selected=[];item.error='';item.prepared=null;
@@ -6852,22 +6897,27 @@ async function discoverBatchFile(batch,item){
     const candidates=[...new Set(item.sheets.flatMap(s=>s.candidates.filter(id=>s.evidence[id].score===s.evidence[s.candidates[0]].score)))];
     item.slot=item.requested||((candidates.length===1)?candidates[0]:!candidates.length&&([item.file.name,...item.sheets.map(s=>s.name)].some(name=>QualtricsWorkflow.matchingRules(name,state.rules).length))?'report':'');
     item.selected=item.sheets.filter(s=>item.slot&&s.candidates.includes(item.slot));
-    if(!item.selected.length&&item.sheets.length===1)item.selected=item.sheets.slice();
+    if(!item.selected.length && item.sheets.length===1)item.selected=item.sheets.slice();
   }catch(error){item.error=String(error.message||error);}
   finally{batch.busy=wasBusy;if(state.keyBatch===batch)renderBatchReview();}
 }
 async function startKeyBatch(files,requested=''){
   if(!files.length)return;
-  state.keyBatch?.controller.abort();
-  const batch={controller:new AbortController(),busy:true,items:Array.from(files,file=>({file,requested,slot:'',sheets:[],selected:[]}))};state.keyBatch=batch;
+  if(state.keyBatch?.busy){$('keyBatchStatus').textContent='Wait for the current files to finish loading, then add more.';return;}
+  const items=Array.from(files,file=>({file,requested,slot:'',sheets:[],selected:[]}));
+  const batch=state.keyBatch||{controller:new AbortController(),items:[]};
+  batch.busy=true;batch.items.push(...items);state.keyBatch=batch;
+  if(!$('keyBatchTools').open)$('keyBatchTools').showModal();
   $('keyBatchStatus').textContent='Checking sheets and headers…';renderBatchReview();
-  for(const item of batch.items){if(batch.controller.signal.aborted)return;await discoverBatchFile(batch,item);}
+  for(const item of items){if(batch.controller.signal.aborted)return;await discoverBatchFile(batch,item);}
   if(state.keyBatch!==batch)return;batch.busy=false;renderBatchReview();$('keyBatchStatus').textContent='Review the proposed destinations, then apply your files.';
 }
 async function applyKeyBatch(){
   const batch=state.keyBatch;if(!batch||batch.busy)return;
   const valid=batch.items.filter(item=>!item.skip&&!batchIssue(item,batch.items));
-  if(!valid.length)return;
+  if(!valid.length||batch.items.some(item=>!item.skip&&batchIssue(item,batch.items)))return;
+  const replacing=valid.filter(i=>state.masterFileNames[i.slot]).map(i=>state.masterFileNames[i.slot]);
+  if(replacing.length&&!confirm('Replace these loaded sources? '+replacing.join(', ')))return;
   const baselineEpoch=state.keySlotEpoch||0;
   const versions=new Map(valid.map(item=>[item.slot,state.keySlotInfo?.[item.slot]?.revision]));
   batch.busy=true;renderBatchReview();
@@ -6887,12 +6937,12 @@ async function applyKeyBatch(){
     }
     if(state.keyBatch!==batch||batch.controller.signal.aborted)return;
     if(baselineEpoch!==(state.keySlotEpoch||0)||valid.some(item=>versions.get(item.slot)!==state.keySlotInfo?.[item.slot]?.revision)){for(const item of valid)item.prepared=null;throw Error('Sources changed during validation. Review the replacements and apply again.');}
-    if(valid.some(item=>item.error))throw Error('Some files need attention. Retry them or choose Apply valid files.');
-    for(const item of valid){item.prepared.apply();item.prepared=null;item.skip=true;}
+    if(valid.some(item=>item.error))throw Error('Some files need attention. Retry them or skip those files.');
+    for(const item of valid){item.prepared.apply();state.keySlotInfo[item.slot].sheets=item.selected.map(s=>s.name);item.prepared=null;item.skip=true;}
     rebuildDerivedMaps();renderOtherRulePicker();renderWeeklyColumnSelectors(currentRule());renderStatCountSelectors(currentRule());renderStatCountRuleChips();updateStatRuleFieldVisibility();updateCoachingCorrectiveFieldVisibility();renderStatRuleChips();renderCoachingCorrectiveRuleChips();
     markRulePreviewStale('Key files changed. Test the rule again to see current evidence.');
     $('keyBatchStatus').textContent=valid.length+' file(s) applied. '+((state.coachAliasIndex?.unresolved||[]).length?'Review overlapping coach names below.':'Ready for rules.');
-    if(batch.items.every(i=>i.skip)){batch.controller.abort();state.keyBatch=null;}
+    if(batch.items.every(i=>i.skip)){batch.controller.abort();state.keyBatch=null;$('qtImportStatus').textContent=$('keyBatchStatus').textContent;$('keyBatchTools').close();}
   }catch(error){if(state.keyBatch===batch)$('keyBatchStatus').textContent=error.message||String(error);}
   finally{batch.busy=false;renderBatchReview();}
 }
@@ -6900,17 +6950,17 @@ function guidedQualtricsNavigation(){try{return localStorage.getItem('qualtricsG
 function bindQualtricsNavigation(){
   const control=$('toggleQualtricsWorkflow'),tabs=document.querySelector('nav.tabs');
   function show(guided){
-    const order=guided?[['keyfiles','Data'],['rules','Rules'],['report','Review & Generate'],['history','History'],['reportfiles','Report Files'],['individual','Individual Messages']]:
-      [['keyfiles','1. Data / Key Files'],['reportfiles','2. Report Files'],['rules','3. Build Rules'],['report','4. Action Report'],['individual','5. Individual Messages'],['history','History']];
-    for(const [id,label] of order){const button=tabs.querySelector('[data-tab="'+id+'"]');button.textContent=label;tabs.append(button);}
-    control.setAttribute('aria-pressed',String(guided));control.textContent=guided?'Use classic workflow':'Try guided workflow';
+    const order=
+      [['keyfiles','1. Data / Key Files'],['reportfiles','2. Report Files'],['rules','3. Build Rules'],['report','4. Weekly Report'],['individual','5. Individual Messages'],['history','History']];
+    for(const [id,label] of order){const button=tabs.querySelector('[data-tab="'+id+'"]');if(button.textContent!==label)button.textContent=label;tabs.append(button);}
+    control.setAttribute('aria-pressed',String(guided));control.textContent=guided?'Advanced editor':'Guided editor';
   }
   show(guidedQualtricsNavigation());
   control.onclick=()=>{
     const guided=control.getAttribute('aria-pressed')!=='true';
     try{localStorage.setItem('qualtricsGuidedNavigation',String(guided));}catch{}
     show(guided);
-    if(guided===$('keyBatchTools').hidden)$('toggleKeyBatch').click();
+    WeeklyFlow.update();
     if(state.ruleStudioEnabled!==guided)$('toggleRuleStudio').click();
   };
 }
@@ -6921,21 +6971,23 @@ function bindKeyFileWorkflow(){
   $('keySlotSummary').onclick=e=>{const id=e.target.closest('[data-slot-replace]')?.dataset.slotReplace;if(id){requested=id;picker.click();}};
   picker.oncancel=()=>{requested='';};
   drop.ondragover=e=>e.preventDefault();drop.ondrop=e=>{e.preventDefault();startKeyBatch([...e.dataTransfer.files]);};
-  $('cancelKeyBatch').onclick=()=>{state.keyBatch?.controller.abort();state.keyBatch=null;renderBatchReview();$('keyBatchStatus').textContent='Import canceled. Previously loaded files are ready.';picker.focus();};
+  $('cancelKeyBatch').onclick=()=>{state.keyBatch?.controller.abort();state.keyBatch=null;renderBatchReview();$('keyBatchStatus').textContent='Import canceled. Previously loaded files are ready.';$('keyBatchTools').close();};
   $('applyKeyBatch').onclick=applyKeyBatch;
   review.onchange=e=>{
     const row=e.target.closest('[data-key-item]'),batch=state.keyBatch,item=batch?.items[Number(row?.dataset.keyItem)];if(!item||batch.busy)return;
     item.prepared=null;
     if(e.target.dataset.edit==='skip')item.skip=e.target.checked;
-    else if(e.target.dataset.edit==='slot'){item.slot=e.target.value;item.error='';}
+    else if(e.target.dataset.edit==='slot'){item.slot=e.target.value;item.error='';const found=item.sheets.filter(s=>s.candidates.includes(item.slot));if(found.length)item.selected=found;}
     else if(e.target.hasAttribute('data-sheet')){const s=item.sheets[Number(e.target.dataset.sheet)];item.selected=item.selected.filter(x=>x!==s);if(e.target.checked)item.selected.push(s);item.selected.sort((a,b)=>item.sheets.indexOf(a)-item.sheets.indexOf(b));item.error='';}
     const selector=e.target.hasAttribute('data-sheet')?'[data-sheet="'+e.target.dataset.sheet+'"]':'[data-edit="'+e.target.dataset.edit+'"]';renderBatchReview();review.querySelector('[data-key-item="'+row.dataset.keyItem+'"] '+selector)?.focus();
   };
-  const toggle=$('toggleKeyBatch'),applyChoice=individual=>{$('keyBatchTools').hidden=individual;toggle.setAttribute('aria-expanded',String(!individual));toggle.textContent=individual?'Use batch review':'Use individual uploads';};
-  let individual=!guidedQualtricsNavigation();
-  try{const saved=localStorage.getItem('qualtricsIndividualUploads');if(saved!==null)individual=saved==='true';}catch{}
-  applyChoice(individual);bindQualtricsNavigation();
-  toggle.onclick=()=>{const individual=!$('keyBatchTools').hidden;if(individual&&state.keyBatch)$('cancelKeyBatch').click();applyChoice(individual);try{localStorage.setItem('qualtricsIndividualUploads',String(individual));}catch{}};
+  bindQualtricsNavigation();
+  const dialog=$('keyBatchTools');
+  $('toggleKeyBatch').onclick=()=>{requested='';renderBatchReview();dialog.showModal();};
+  $('qtMore').onclick=()=>{requested='';picker.click();};
+  $('qtReset').onclick=()=>{for(const item of state.keyBatch?.items||[])Object.assign(item,{slot:'',skip:false,prepared:null});renderBatchReview();};
+  $('qtClose').onclick=()=>dialog.close();
+  $('qtDrop').ondragover=drop.ondragover;$('qtDrop').ondrop=drop.ondrop;
   $('sampleKeyRuleBtn').onclick=()=>testQualtricsRule(false);$('fullKeyRuleBtn').onclick=()=>testQualtricsRule(true);$('cancelKeyRuleTest').onclick=()=>{state.keyRuleJob=null;$('keyRuleTestResult').textContent='Rule test canceled.';$('cancelKeyRuleTest').hidden=true;};
   bindHistoryBrowser();
   bindEmailRevisions();
@@ -6985,13 +7037,14 @@ function bindHistoryBrowser(){
   state.renderHistoryBrowser=render;
   for(const field of ['historyBrowseMode','historyBrowseSearch','historyBrowseFrom','historyBrowseThrough','historyBrowseCoach','historyBrowseRule'])$(field).addEventListener('input',debounce(()=>{offset=0;anchors=[null];render();},120));
   $('historyBack').onclick=()=>{offset-=50;render();};$('historyNext').onclick=()=>{offset+=50;render();};
-  $('openExecutiveHistory').onclick=()=>{switchTab('report');$('executiveHistoryEdition').open=true;$('executiveHistoryMonths').focus();};
+  $('openExecutiveHistory').onclick=()=>{switchTab('report');$('qtExtras').open=true;$('executiveHistoryEdition').open=true;$('executiveHistoryMonths').focus();};
   $('downloadHistoryHere').onclick=()=>withDatedHistory(exportProblemReps);
 }
 
 
 function renderEmailWorkflowStatus(){
   if(els.emailReviewContext&&state.report?.inputContext){const r=state.report;els.emailReviewContext.textContent=[r.reportDate,r.audience.label,'Sources: '+Object.values(r.inputContext.sources).filter(Boolean).join(', '),'Rules: '+r.inputContext.rules.join(', '),r.flagged.length+' included findings',r.audienceExcludedRecords+' outside audience',r.excludedCoaches.length+' teams below minimum'].join(' · ');}
+  globalThis.WeeklyFlow?.schedule();
   const uploads=state.dashboardFiles||[], files=uploads.filter(file=>file.status==='matched'&&file.rows?.length), rules=(state.rules||[]).filter(rule=>isCoreDataRule(rule)&&state.selectedOtherRuleIds?.has(rule.id));
   const missing=new Set(), hasSource=source=>!!(state.masterRows?.[source]?.length||state[`${source}Rows`]?.length);
   for(const rule of rules){
@@ -7012,7 +7065,7 @@ function renderEmailWorkflowStatus(){
   if(els.exportEmailsBtn) els.exportEmailsBtn.disabled=!state.report||!!state.emailWorkflowRunning||!!state.report.weeklyStatsFilterStale;
   if(els.exportUrgencyPdfBtn) els.exportUrgencyPdfBtn.disabled=!state.report||!!state.emailWorkflowRunning||!!state.report.weeklyStatsFilterStale;
   if(els.saveHistoryBtn) els.saveHistoryBtn.disabled=!state.report||!!state.report.historySaved||!!state.emailWorkflowRunning;
-  for(const id of ['generateReportBtn','reviewReportBtn','exportEmailCoachingNeedsBtn']) if(els[id]) els[id].disabled=!!state.emailWorkflowRunning||!!state.individualReviewRun||!!state.individualCoachingExportRun;
+  for(const id of ['reviewReportBtn','exportEmailCoachingNeedsBtn']) if(els[id]) els[id].disabled=!!state.emailWorkflowRunning||!!state.individualReviewRun||!!state.individualCoachingExportRun;
 }
 function emailEvaluationSignature(){
   const controls=['reportDate','globalCoachLookback','historyWindowDays','historySortWeight','impactRecentLookbackDays','minTeamReportReps'];
@@ -7036,6 +7089,7 @@ function bindEmailRevisions(){
   const changed=e=>{
     const node=e.target;
     if(node.closest?.('#ruleStudioTools,#keyRuleTestResult')||(state.ruleStudio&&node.closest?.('.ruleEditorBody')))return;
+    if(node.closest?.('#ruleList,.rulesLibraryTools,#qtResults'))return;
     if(output.has(node.id)||node.closest?.('#emailIntroEditor'))state.outputRevision=(state.outputRevision||0)+1;
     else if(evaluation.has(node.id)||(node.closest?.('#view-rules,#view-reportfiles')&&!/search/i.test(node.type||'')))state.evaluationRevision=(state.evaluationRevision||0)+1;
   };
@@ -7159,14 +7213,12 @@ async function openBlankRuleForm(){
 }
 function flashBtn(btn){ if(!btn) return; btn.classList.remove('flash'); void btn.offsetWidth; btn.classList.add('flash'); setTimeout(()=>btn.classList.remove('flash'),900); }
 function switchTab(tab){
-  const returningToWeekly=tab==='weekly' && state.activeTab!=='weekly';
   state.activeTab=tab;
-  document.body.classList.toggle('weeklyReviewActive',tab==='weekly');
   if(tab==='rules')renderRules();
   document.querySelectorAll('.tabBtn').forEach(b=>b.classList.toggle('active',b.dataset.tab===tab));
   document.querySelectorAll('.view').forEach(v=>v.classList.toggle('active',v.id===`view-${tab}`));
   impactRenderAllViews();
-  if(returningToWeekly) $('weeklyReviewRoot').dispatchEvent(new Event('weekly-review-open'));
+  WeeklyFlow.enter(tab);
   if(tab==='history')state.renderHistoryBrowser?.();
   if(tab==='report'){ renderEmailWorkflowStatus(); renderConcernHistoryStatus(); }
   if(tab==='individual'){ renderIndividualDataSelection(); renderIndividualScope(); renderIndividualRosterStatus(); renderIndividualSummary(); renderIndividualReview(); }
@@ -7190,6 +7242,7 @@ function bind(){
   const editor=document.querySelector('.ruleEditorBody');
   for(const event of ['input','change']) editor?.addEventListener(event,e=>{
     if(e.target.closest('#keyRuleTestResult'))return;
+    WeeklyFlow.editorChanged();
     if(state.ruleStudio){state.ruleStudio.dirty=true;state.ruleStudio.revision++;refreshRuleStudioSummary();return;}
     rulesetDraftDirty=true;updateRulesetStatus();
   });
@@ -7273,7 +7326,7 @@ function bind(){
   for(const control of [els.hideRepsWithoutRecentStats,els.weeklyStatsFilterWeeks]) control?.addEventListener('change',refreshWeeklyStatsFilter);
   for(const control of [els.hideRepsWithoutRecentStats,els.weeklyStatsFilterWeeks]) control?.addEventListener('input',()=>{ markWeeklyStatsFilterResultsStale(); invalidateIndividualRunCache('weekly stats filter edited'); });
   if(els.globalCoachLookback) els.globalCoachLookback.addEventListener('change',()=>{ saveCoachLookbackWeeks(); invalidateIndividualRunCache('coaching weeks changed'); markRulePreviewStale('Coaching weeks changed. Refresh Preview or generate the report to update coaching counts.'); setStatus(`Matching coaching from the past ${currentCoachLookbackWeeks()} weeks will count, including the full report date. Generate the report to refresh results.`); });
-  els.generateReportBtn.onclick=()=>runEmailWorkflow(true); if(els.reviewReportBtn) els.reviewReportBtn.onclick=()=>runEmailWorkflow(false); els.saveHistoryBtn.onclick=saveProblemHistory; if(els.clearConcernHistoryBtn) els.clearConcernHistoryBtn.onclick=()=>queueConcernHistory(clearConcernHistory); els.exportEmailsBtn.onclick=exportEmails; if(els.exportUrgencyPdfBtn) els.exportUrgencyPdfBtn.onclick=exportUrgencyEmailPdf; els.exportProblemRepsBtn.onclick=()=>withDatedHistory(exportProblemReps); els.importProblemRepsInput.onchange=e=>{ const file=e.target.files[0]; queueConcernHistory(()=>importProblemReps(file)); }; if(els.urgencyCoverageGreen) els.urgencyCoverageGreen.addEventListener('change',saveUrgencyCoverageControls); if(els.urgencyCoverageYellow) els.urgencyCoverageYellow.addEventListener('change',saveUrgencyCoverageControls);
+  if(els.reviewReportBtn) els.reviewReportBtn.onclick=()=>runEmailWorkflow(false); els.saveHistoryBtn.onclick=saveProblemHistory; if(els.clearConcernHistoryBtn) els.clearConcernHistoryBtn.onclick=()=>queueConcernHistory(clearConcernHistory); els.exportEmailsBtn.onclick=exportEmails; if(els.exportUrgencyPdfBtn) els.exportUrgencyPdfBtn.onclick=exportUrgencyEmailPdf; els.exportProblemRepsBtn.onclick=()=>withDatedHistory(exportProblemReps); els.importProblemRepsInput.onchange=e=>{ const file=e.target.files[0]; queueConcernHistory(()=>importProblemReps(file)); }; if(els.urgencyCoverageGreen) els.urgencyCoverageGreen.addEventListener('change',saveUrgencyCoverageControls); if(els.urgencyCoverageYellow) els.urgencyCoverageYellow.addEventListener('change',saveUrgencyCoverageControls);
   if(els.concernHistoryStatusBtn) els.concernHistoryStatusBtn.onclick=()=>{ const opening=els.concernHistoryViewer.classList.contains('hidden'); els.concernHistoryViewer.classList.toggle('hidden',!opening); els.concernHistoryStatusBtn.setAttribute('aria-expanded',String(opening)); if(opening) renderConcernHistoryStatus(); };
   if(els.closeConcernHistoryViewerBtn) els.closeConcernHistoryViewerBtn.onclick=()=>{ els.concernHistoryViewer.classList.add('hidden'); els.concernHistoryStatusBtn.setAttribute('aria-expanded','false'); };
   if(els.expandConcernHistoryBtn) els.expandConcernHistoryBtn.onclick=()=>{ state.concernHistoryExpanded=!state.concernHistoryExpanded; renderConcernHistoryStatus(); };
@@ -7287,7 +7340,7 @@ function bind(){
 }
 async function init(){
   bind();bindRuleStudio(); loadExecutiveHistorySettings(); loadCoachLookbackWeeks(); loadCoachAliasOverrides(); loadHireDateSettings(); loadEmailIntro(); loadOtherRuleSelection(); loadReportSettings(); loadReportAudienceSettings(); loadUrgencyCoverageControls(); els.reportDate.value=ymd(new Date()); loadWeeklyStatsFilter();
-  switchTab('weekly');
+  switchTab('keyfiles');
   rebuildCoachAliasIndex();
   renderHireDateControls(); renderCoreChips(); renderDashboardFileList(); renderUploadReadiness(); renderOtherRulePicker(); renderStatCountSelectors(currentRule()); updateStatCountFieldVisibility(); renderReportAudienceControls(); populateOrgSummarySelect(); markRulePreviewStale('Select a saved rule, then use Refresh Preview when ready.');
   state.db=await openDB(); const savedRules=await getAll(STORES.rules);state.rules=savedRules.map(normalizeRule);state.historyDeferred=true; await Promise.all([loadConcernHistorySnapshot(),loadIndividualMessageSettings()]); renderConcernHistoryStatus();
@@ -7297,12 +7350,7 @@ async function init(){
   if(state.ruleStudioEnabled&&state.rules[0])await beginRuleStudio(state.rules[0]);else renderStudioControls();
   setStatus(`Ready. Loaded ${state.rules.length} saved rule set(s) and ${state.concernHistoryLoad?.totalAppearances||0} prior concern appearances.`);
   if(window.parent!==window) window.parent.postMessage({type:'qualtrics-generator-ready'},'*');
-  await window.QualtricsWeeklyReviewUI.mount($('weeklyReviewRoot'), {
-    openMessages: () => switchTab('report'),
-    openIndividual: () => switchTab('individual'),
-    openTools: () => switchTab('keyfiles')
-  });
-  document.body.classList.add('weeklyWorkspaceReady');
+  WeeklyFlow.mount();
 }
 init().catch(err=>{ console.error(err); setStatus('Startup error: '+(err.message||err)); });
 </script>
