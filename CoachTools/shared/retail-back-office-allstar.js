@@ -1,12 +1,18 @@
 (function attachRetailBackOfficeReport(root) {
   'use strict';
 
+  // Research mounts the same report in its workspace. The standalone tool
+  // continues to own its document and use the normal CoachTools sources.
+  root.RetailBackOfficeReport = { mount };
+  if (document.getElementById('rbo-home')) mount(document);
+
+  function mount(container, options = {}) {
   const core = root.RetailBackOfficeCore;
-  const sources = root.RetailBackOfficeSources;
+  const sources = options.sources || root.RetailBackOfficeSources;
   const editor = root.RetailBackOfficeEditor;
   const ruleLibrary = root.RetailBackOfficeRuleLibrary;
   const reviewPageSize = 25;
-  const $ = id => document.getElementById('rbo-' + id);
+  const $ = id => container.getElementById('rbo-' + id);
   const number = new Intl.NumberFormat(undefined, { maximumFractionDigits: 4 });
   const percent = new Intl.NumberFormat(undefined, { style: 'percent', maximumFractionDigits: 2 });
 
@@ -83,7 +89,7 @@
   function fillRuleSets(id, placeholder, selectedId, entries) {
     const select = $(id);
     const items = $(id + '-items');
-    const restoreFocus = items.contains(document.activeElement);
+    const restoreFocus = items.contains(container.activeElement);
     const option = element('option', placeholder);
     option.value = '';
     option.disabled = true;
@@ -354,6 +360,7 @@
 
   function mountEditor() {
     editor.mount($('editor'), {
+      sources,
       config: structuredClone(state.config),
       workbooks: state.samples,
       stored: state.stored,
@@ -882,4 +889,22 @@
   showLibrary();
   setDefaultDates();
   mountEditor();
+  if (options.onChart) {
+    const chart = element('button', 'Chart these results', 'rbo-primary');
+    chart.type = 'button';
+    chart.id = 'rbo-chart-results';
+    chart.addEventListener('click', () => {
+      if (state.report) options.onChart(state.report, state.runConfig, percentStat);
+    });
+    $('export-results').before(chart);
+  }
+  return {
+    editReport(config, message) {
+      if (state.busy || !mayReplaceDraft()) return false;
+      changeReport(core.normalizeConfig(config), message, true);
+      setView('build');
+      return true;
+    }
+  };
+  }
 })(globalThis);

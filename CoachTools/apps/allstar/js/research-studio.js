@@ -2,14 +2,14 @@
 (function(){
 'use strict';
 if(typeof window==='undefined'||!window.MutationObserver)return;
-const E=window.ResearchImpact,D=window.AllStarDatedStats,html=esc,finite=Number.isFinite;
+const I=window.ResearchInputs,E=window.ResearchImpact,D=window.AllStarDatedStats,html=esc,finite=Number.isFinite;
 const $=s=>document.querySelector(s),modal=$('#researchModal'),host=document.createElement('section');
 host.id='ri';host.hidden=true;modal.querySelector('.modal').append(host);
 const pref='allStar.studies.v1.',read=k=>JSON.parse(localStorage.getItem(pref+k)||'[]'),write=(k,x)=>localStorage.setItem(pref+k,JSON.stringify(x));
 let q,result,version=0,rows=[],filtered=[],page=0,sortBy=-1,ascending=false,search='',snapshot=false,selected=new Set(),collapsed=new Set(),lastKey='',cache=new Map();
 const clone=x=>JSON.parse(JSON.stringify(x)),scope=()=>typeof allStarGlobalScopeKey==='function'?allStarGlobalScopeKey():'all';
-const heads=s=>(getHeaders(s)||[]).filter(h=>h&&!h.startsWith('_'));
-const sources=()=>concreteResearchSources().filter(s=>heads(s.value).length);
+const heads=s=>I.sheet(s)?I.info(s,q)?.headers||[]:(getHeaders(s)||[]).filter(h=>h&&!h.startsWith('_'));
+const sources=()=>[...concreteResearchSources().filter(s=>heads(s.value).length),...[...I.books.keys()].map(value=>({value,label:I.label(value)}))];
 const options=(a,v)=>a.map(pair=>{
   const [k,l]=Array.isArray(pair)?pair:[pair,pair];
   return '<option value="'+html(k)+'" '+((Array.isArray(v)?v.includes(k):String(v)===String(k))?'selected':'')+'>'+html(l)+'</option>';
@@ -21,22 +21,29 @@ const check=(l,k,v)=>'<label class="tick"><input data-k="'+k+'" type="checkbox" 
 const area=(l,k,v)=>'<label>'+l+'<textarea data-k="'+k+'" rows="3">'+html(v)+'</textarea></label>';
 const section=(n,title,body)=>'<section class="ri-step"><h3><b>'+n+'</b>'+title+'</h3>'+body+'</section>';
 const grid=(...body)=>'<div class="ri-grid">'+body.join('')+'</div>';
-const counts=[['records','Matching rows'],['sessions','Distinct sessions'],['people','Unique representatives'],['coaches','Unique coaches'],['distinct','Unique column values'],['hits','Phrase occurrences'],['days','Distinct days'],['weeks','Distinct weeks'],['last','Days since latest'],['percent','% of rows matching'],['average','Average value'],['sum','Sum'],['ratio','Rate from totals'],['formula','Calculate two values']];
+const counts=[['records','Count matching rows'],['sessions','Distinct sessions'],['people','Unique representatives'],['coaches','Unique coaches'],['distinct','Unique column values'],['hits','Phrase occurrences'],['days','Distinct days'],['weeks','Distinct weeks'],['last','Days since latest'],['percent','% of rows matching'],['average','Average value'],['sum','Sum'],['ratio','Divide two columns · rate from totals'],['formula','Calculate two values']];
 const modes=[['count','Count something','Count rows, people, sessions or words.'],['coach','Track coaching','See who was coached and how often.'],['impact','Coaching effectiveness','Track coaching and add a performance statistic.'],['trend','Track a statistic','Follow one measure across dates or teams.'],['compare','Compare activity','Match dated records with other measures.'],['advanced','Advanced research','Models, distributions, formulas and saved reports.']];
 const scopeName=()=>window.CoachToolsStorage?.getScope?.()?.label||'Current data view';
 function mapping(s){
+  if(I.sheet(s))return I.mapping(heads(s));
   if(isDatedStatsSource(s)){const c=datedStatsConfig(s);return {date:c.dateField,rep:c.repField,coach:c.coachField}}
   return researchMappedSourceFields(s);
 }
 function textFields(s){return [...new Set([mapping(s).text,...heads(s).filter(h=>/desc|comment|note|coaching type|behavior|action plan|topic/i.test(h))].filter(Boolean))]}
 function rule(s){return {id:id(),source:s,name:'',terms:'',op:'any',join:'and',fields:textFields(s)}}
-function start(mode){
+function start(mode,reportSource,reportTitle){
   if(mode==='advanced')return classic();
-  const coaching=['coach','impact'].includes(mode),s=coaching?'documented_coaching':sources()[0]?.value||'documented_coaching';
+  const coaching=['coach','impact'].includes(mode);
+  const first=sources().find(s=>state.data[s.value]?.rows?.length||state.sourceMeta[s.value]?.rowCount||I.sheet(s.value));
+  const s=coaching?'documented_coaching':first?.value||'documented_coaching';
   const trend=mode==='trend';
   q={id:id(),title:'',folder:'',source:s,mode,count:coaching?'sessions':trend?'average':'records',field:'',den:'',op:'+',filters:[],types:[],start:'',end:'',stats:[],
     keys:[trend?'date':'rep'],weight:'rep',within:'equal',anchor:'first',timing:'around',before:3,after:3,min:1,offset:0,
     display:'both',chart:trend?'line':'bar',complete:false,controls:false,include:false,extras:[],columns:[]};
+  if(reportSource){
+    Object.assign(q,{source:reportSource,title:reportTitle,field:'Total points',count:'average',chart:'bar',reportSource:true,reportColumns:heads(reportSource),reportPercentages:I.info(reportSource)?.percentages||[]});
+    result=null;snapshot=false;lastKey='';edit();return run();
+  }
   if(['compare','impact'].includes(mode))addStat();
   snapshot=false;result=null;edit();
 }
@@ -55,6 +62,7 @@ function maximize(m){if(!m.classList.contains('rwWorkspaceFullscreen'))m.querySe
 // Keep the navigation mounted. Only the work area changes when switching tools.
 const paths={
   home:'M12 5v14 M5 12h14',
+  office:'M7 3h10v6a5 5 0 0 1-10 0z M7 5H3v2a5 5 0 0 0 5 5 M17 5h4v2a5 5 0 0 1-5 5 M12 14v6 M7 21h10',
   saved:'M4 5h4v15H4z M10 5h4v15h-4z M16 6l3-1 3 14-3 1z',
   types:'M3 4h9l9 9-8 8-10-10z M8 8h.1',
   classic:'M3 7h5m4 0h9M3 17h10m4 0h4 M8 5h4v4H8z M13 15h4v4h-4z',
@@ -65,8 +73,45 @@ const paths={
   star:'M12 3l3 6 7 1-5 5 1 6-6-3-6 3 1-6-5-5 7-1z'
 };
 const icon=k=>'<svg class="ri-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+paths[k]+'"/></svg>';
-const navigation=[['home','New research'],['saved','Library'],['types','Coaching types'],['classic','Advanced tools']];
+const navigation=[['home','New research'],['office','Back Office'],['saved','Library'],['types','Coaching types'],['classic','Advanced tools']];
 const history=[],advancedSelection=new Set();
+let office;
+function openOffice(restore=false){
+  if(!restore&&pageName()!=='office')remember();
+  version++;
+  frame('','<strong>Back Office All Star Report</strong>','office');
+  if(!office){
+    office=window.ResearchBackOffice.instance({sources,heads,configuration:()=>q,scope,chart:(src,title)=>{
+      remember();
+      return start('count',src,title).catch(error=>notice(error.message));
+    }});
+  }
+  scroller().append(office.pane);
+}
+function scoreStudy(){
+  if(!result||result.scope!==scope())return notice('Run the study again in this data view.');
+  const entries=resultTable([q.grain==='rows'?'entry':'rep']);
+  const focus=Number(q.focus||0),stat=q.stats[focus],rate=stat?stat.kind==='percentage'&&!around():['percent','ratio'].includes(q.count);
+  const measure=(stat?stat.name+(around()?' change':''):q.field||Object.fromEntries(counts)[q.count])+' · result';
+  const data=entries.filter(r=>r.name&&r.name!=='Unassigned').map(r=>{
+    const value=stat?r.stats[focus].value:r.value;
+    return {Representative:r.name,Coach:r.part[0]?.coach||'',[measure]:finite(value)&&rate?value/100:value};
+  });
+  if(!data.length)return notice('Choose a representative or username column before scoring.');
+  const name=q.title||I.label(q.source),config=RetailBackOfficeCore.createConfig(),team=id(),rule=id();
+  const src=I.report('Study · '+name,['Representative','Coach',measure],data);
+  const source={kind:'stored',dataset:'research-source:'+src,fields:{name:'Representative'}};
+  config.name=name;config.authoritativeTeamId=team;
+  config.teams=[{id:team,name:'Selected representatives',source,statIds:[rule]}];
+  config.stats=[{id:rule,name:measure,calculation:'value',format:rate?'percent':'number',direction:stat?.lower?'low':'high',
+    source:{...source,fields:{...source.fields,value:measure}}}];
+  openOffice();
+  office.engine.editReport(config,'Created from '+data.length+' study results. Save these rules to run them. Use this study again to refresh its rows after reopening.');
+}
+function chooseRows(){
+  return grid(select('Show representatives','grain',[['person','One result per representative'],['rows','One result for every row'],['one','Only a specific row']],q.grain||'person'),
+    q.grain==='one'?input(I.sheet(q.source)?'Worksheet row number':'Data row number','oneRow',q.oneRow||1,'number','min="1" step="1"'):'');
+}
 let libraryFilter='all',libraryQuery='',libraryLimit=24,libraryRevision=0;
 const api=()=>window.AllStarResearchLibrary;
 const pageName=()=>host.dataset.page;
@@ -79,7 +124,7 @@ function resetNavigation(){
 }
 function remember(){
   const view=pageName();
-  if(!['new','results','saved','types'].includes(view))return;
+  if(!['new','results','saved','types','office'].includes(view))return;
   const record={view,top:scroller()?.scrollTop||0,scope:scope(),libraryQuery,libraryFilter,libraryLimit};
   if(view==='results'||view==='new')Object.assign(record,{q:clone(q),result,lastKey,snapshot,page,sortBy,ascending,search,collapsed:new Set(collapsed)});
   if(view==='types')Object.assign(record,{draft:clone(draft),returnToEditor});
@@ -90,7 +135,9 @@ function back(){
   version++;
   const prior=history.pop();
   if(!prior||prior.scope!==scope())return home();
-  if(prior.view==='saved'){
+  if(prior.view==='office'){
+    openOffice(true);
+  }else if(prior.view==='saved'){
     ({libraryFilter,libraryQuery,libraryLimit}=prior);library();
   }else if(prior.view==='types'){
     typeScreen(prior.draft.id,prior.returnToEditor,prior.draft);
@@ -109,8 +156,8 @@ function frame(body,action='',tab='new'){
   host.querySelector('[data-current-scope]').textContent=scopeName();
   updateNav(tab);
   const prev=history.at(-1)?.view;
-  const target=({new:'question',results:'results',saved:'library',types:'coaching types'})[prev]||'Research';
-  const backLink=tab==='home'?'':'<button class="ri-back" data-act="back">'+icon('back')+'Back to '+target+'</button>';
+  const target=({new:'question',results:'results',office:'Back Office',saved:'library',types:'coaching types'})[prev]||'Research';
+  const backLink=tab==='home'?'':tab==='results'&&prev==='office'?button('back','← Back to Back Office','ri-back')+button('edit','Edit study'):tab==='results'?'<button class="ri-back" data-act="edit">'+icon('back')+'Back to study</button>':'<button class="ri-back" data-act="back">'+icon('back')+'Back to '+target+'</button>';
   host.querySelector('main').innerHTML='<header>'+backLink+'<div role="status" aria-live="polite"></div>'+action+'</header><div class="ri-content">'+body+'</div>';
 }
 function updateNav(tab){
@@ -126,10 +173,10 @@ function enterLibrary(filter='all'){
 }
 function classic(){enterLibrary('advanced')}
 function home(){
-  version++;resetNavigation();frame('<div class="ri-hero"><small>ALL-STAR &nbsp; / &nbsp; RESEARCH</small><h1>Start with a question</h1><p>Start with a count. Add a statistic whenever you want to see what changed.</p></div><div class="ri-cards">'+modes.map(([k,t,d],i)=>'<button data-act="start" data-i="'+k+'"><b>'+['#','◎','↗','∿','⇄','⋯'][i]+'</b><strong>'+t+'</strong><span>'+d+'</span></button>').join('')+'</div><h2>Recent studies</h2>'+recent(),(sessionStorage.getItem(pref+'draft')?button('resume','Resume draft'):'')+button('types','Manage coaching types'),'home');
+  version++;resetNavigation();frame('<div class="ri-hero"><small>ALL-STAR &nbsp; / &nbsp; RESEARCH</small><h1>Build a study</h1><p>Choose your data, match people and pick a chart. Start with All-Star data or add your own workbook.</p><button data-act="office">Open Back Office · Build rules and run reports</button></div>'+draftButtons()+'<div class="ri-cards">'+modes.map(([k,t,d],i)=>'<button data-act="start" data-i="'+k+'"><b>'+['#','◎','↗','∿','⇄','⋯'][i]+'</b><strong>'+t+'</strong><span>'+d+'</span></button>').join('')+'</div><h2>Recent studies</h2>'+recent(),button('types','Manage coaching types'),'home');
 }
 function dimensions(){
-  return [['overall','All people'],['rep','Representative'],['coach','Coach on activity'],['manager','Manager'],['org','Organization'],['group','Research group'],['type','Matched coaching type'],['date','Date'],['week','Reporting week'],['month','Month'],
+  return [['overall','All people'],['rep',q.personMode==='user'&&!q.peopleName?'Username':'Representative'],['entry','Individual row'],['coach','Coach on activity'],['manager','Manager'],['org','Organization'],['group','Research group'],['type','Matched coaching type'],['date','Date'],['week','Reporting week'],['month','Month'],
     ...heads(q.source).map(h=>['f:'+h,h+' · activity']),...(q.stats.length?[['assigned','Coach in performance week'],['frequency','Session frequency'],...heads(q.stats[0].source).map(h=>['s:'+h,h+' · statistic'])]:[])];
 }
 function breakdown(){
@@ -137,19 +184,19 @@ function breakdown(){
 }
 function description(){
   const names=Object.fromEntries(dimensions());
-  return (Object.fromEntries(counts)[q.count]||'Count')+' in '+labelSource(q.source)+(q.field?' · '+q.field:'')+
+  return (Object.fromEntries(counts)[q.count]||'Count')+' in '+I.label(q.source)+(q.field?' · '+q.field:'')+
     (q.types.length?' matching '+q.types.map(t=>t.name).join(' or '):'')+
     q.filters.map((f,i)=>' '+(i?f.join:'where')+' '+f.fields.join(' / ')+' '+f.op+' '+E.list(f.terms).join(', ')).join('')+
-    ' ('+(q.start||'earliest')+' to '+(q.end||'latest')+'). '+(q.stats.length?
-    'Match each representative’s '+(q.activityDate||'activity date')+' to '+q.stats.map(s=>(s.name||'a statistic')+' in '+labelSource(s.source)+' ('+(s.dateColumn||'statistic date')+')').join(' and ')+'. '+
-    (q.timing==='around'?'Use up to '+q.before+' valid periods before and '+q.after+' after. '+(q.include?'Include the event period after. ':'Skip the event period. '):
-    'Match '+(q.timing==='day'?'source date':'reporting week')+' with offset '+q.offset+'. '):'')+(q.stats.length?'Average by '+Object.fromEntries(weights)[q.weight].toLowerCase()+'. ':'')+'Group by '+q.keys.map(k=>names[k]).join(' → ')+'.';
+    (q.start?' from '+q.start:'')+(q.end?' through '+q.end:'')+'. '+(q.stats.length?
+    'Compare '+q.stats.map(s=>(s.name||'a statistic')+' in '+I.label(s.source)).join(' and ')+'. '+
+    (q.timing==='person'?'Use all matching rows per person. ':q.timing==='around'?'Use up to '+q.before+' weeks with data before and '+q.after+' after each match. '+(q.include?'Count the event week as follow-up. ':'Exclude the event week from both averages. '):
+    'Match by '+(q.timing==='day'?'exact date':'reporting week')+(Number(q.offset)?' with offset '+q.offset:'')+'. '):'')+(q.stats.length?Object.fromEntries(weights)[q.weight]+'. ':'')+'Group by '+q.keys.map(k=>names[k]).join(' → ')+'.';
 }
 function ruleForm(r,p,type=false){
   return (type?input('Coaching type name',p+'name',r.name):'')+
-    grid(select('Search these fields',p+'fields',heads(r.source),r.fields,true),
+    grid(multiFields('Search these fields',p+'fields',heads(r.source),r.fields),
     select('Match',p+'op',[['any','Contains any phrase'],['all','Contains all phrases'],...(!type?[['none','Contains none'],['equal','Exactly matches'],['starts','Starts with'],['ends','Ends with'],['filled','Contains anything'],['blank','Is blank'],['gt','Greater than'],['lt','Less than'],['between','Between']]:[])],r.op))+
-    '<small>Use Ctrl or Shift to select several columns. Enter one phrase or number per line.</small>'+
+    '<small>Check the columns to search. Enter one phrase or number per line.</small>'+
     (['blank','filled'].includes(r.op)?'':grid(area('Words, phrases or values',p+'terms',r.terms),area('Exclude any of these phrases',p+'exclude',r.exclude)))+
     '<div class="ri-row">'+check('Whole words',p+'whole',r.whole)+check('Case sensitive',p+'sensitive',r.sensitive)+'</div>';
 }
@@ -161,9 +208,9 @@ function typeScreen(key='',inside=false,priorDraft=null){
   draft=priorDraft||clone(types.find(t=>t.id===key)||rule(inside?q.source:'documented_coaching'));
   frame('<h1>Coaching types</h1><p>Turn the phrases you coach on into a reusable category. One session can match multiple types and still counts once overall.</p><div class="ri-layout"><div class="ri-step">'+
     select('Activity source','draft.source',sourceChoices(draft.source),draft.source)+ruleForm(draft,'draft.',true)+button('saveType',inside?'Save & use':'Save type','primary')+
-    (key?button('deleteType','Delete type'):'')+'</div><section><h3>Saved types</h3>'+types.map(t=>'<p>'+button('editType',t.name,'',t.id)+' '+html(labelSource(t.source))+' · '+html(E.list(t.terms).join(', '))+'</p>').join('')+button('editType','+ New type')+'</section></div>','','types');
+    (key?button('deleteType','Delete type'):'')+'</div><section><h3>Saved types</h3>'+types.map(t=>'<p>'+button('editType',t.name,'',t.id)+' '+html(I.label(t.source))+' · '+html(E.list(t.terms).join(', '))+'</p>').join('')+button('editType','+ New type')+'</section></div>','','types');
 }
-function sourceChoices(s){const a=sources().map(v=>[v.value,v.label]);if(s&&!a.some(p=>p[0]===s))a.unshift([s,labelSource(s)+' · upload needed']);return a}
+function sourceChoices(s){const a=sources().map(v=>[v.value,v.label]);if(s&&!a.some(p=>p[0]===s))a.unshift([s,I.label(s)+' · upload needed']);return a}
 function catalog(){
   const a=[],add=(cat,m,hint='')=>a.push({cat,m,hint});
   for(const source of new Set([q.source,...q.extras,...q.stats.map(s=>s.source)])){
@@ -196,11 +243,11 @@ function suggest(el){
   const groups=new Map();
   choices.forEach(({m,hint,cat},i)=>{
     if(cat==='Columns'&&m.source!==source&&!q.extras.includes(m.source))return;
-    const name=E.fold([m.name,hint,labelSource(m.source),String(m.name).replace(/appointment rate/i,'AR')].join(' '));
+    const name=E.fold([m.name,hint,I.label(m.source),String(m.name).replace(/appointment rate/i,'AR')].join(' '));
     if(!query.every(x=>name.includes(x)))return;
     if(!groups.has(cat))groups.set(cat,[]);
     const g=groups.get(cat);
-    if(g.length<60)g.push('<button data-act="choose" data-i="'+el.dataset.find+':'+i+'">'+html(m.name)+'<small>'+html(labelSource(m.source))+' · '+html(m.numerator?m.numerator+' ÷ '+m.denominator:m.kind||cat)+'</small></button>');
+    if(g.length<60)g.push('<button data-act="choose" data-i="'+el.dataset.find+':'+i+'">'+html(m.name)+'<small>'+html(I.label(m.source))+' · '+html(m.numerator?m.numerator+' ÷ '+m.denominator:m.kind||cat)+'</small></button>');
   });
   box.innerHTML=[...groups].map(([k,g])=>'<strong>'+k+'</strong>'+g.join('')).join('')||'<p>No match. Add a source or build a rate.</p>';
   box.hidden=false;
@@ -211,17 +258,23 @@ function dateColumn(src){
   return names.includes(mapped)?mapped:names.find(h=>/date|week (?:end|start|begin)/i.test(h))||'';
 }
 function datePicker(title,key,src,value){
-  const names=heads(src).sort((a,b)=>Number(/date|week|day/i.test(b))-Number(/date|week|day/i.test(a)));
-  return select(title,key,[['','Choose a date column'],...(value&&!names.includes(value)?[[value,value+' · missing']]:[]),...names],value);
+  const fields=heads(src),start=I.info(src,q)?.bounds.s.c||0;
+  const names=[...fields].sort((a,b)=>Number(/date|week|day/i.test(b))-Number(/date|week|day/i.test(a)));
+  return select(title,key,[['','Choose a date column'],...(value&&!names.includes(value)?[[value,value+' · missing']]:[]),...names.map(name=>[name,name+' ('+I.columnLetter(fields.indexOf(name)+start)+')'])],value);
 }
 function weekLabel(s,c){
-  if(s.dateColumn===c.dateField&&c.calendar.reviewed&&c.calendar.frequency==='week')return c.calendar.label;
+  if(s.dateColumn===c.dateField&&c.calendar?.reviewed&&c.calendar.frequency==='week')return c.calendar.label;
   return /end|through/i.test(s.dateColumn)?'ending':/begin|start/i.test(s.dateColumn)?'beginning':'contains';
 }
 function setupDates(){
   q.activityDate??=dateColumn(q.source);
   for(const s of q.stats){
     s.dateColumn??=dateColumn(s.source);
+    if(I.sheet(s.source)){
+      if(s.dateColumn)s.weekLabel??=weekLabel(s,{});
+      s.offsetDays??=0;
+      continue;
+    }
     if(!isDatedStatsSource(s.source))continue;
     const c=datedStatsConfig(s.source);
     s.weekLabel??=weekLabel(s,c);
@@ -229,7 +282,7 @@ function setupDates(){
   }
 }
 function statDates(s,k,c){
-  const weekly=c&&q.timing!=='day';
+  const weekly=(c||I.sheet(s.source))&&!['day','person'].includes(q.timing);
   const labels=[['contains','Within the reporting week'],['beginning','First day of the week'],['ending','Last day of the week'],['publication','Publication date']];
   return '<div class="ri-dates">'+grid(datePicker('Statistic date column',k+'dateColumn',s.source,s.dateColumn),
     weekly?select('Each date represents',k+'weekLabel',labels,s.weekLabel):'',
@@ -241,62 +294,269 @@ function statDates(s,k,c){
       'Group dates into the same reporting week as the activity.')+'</small></div>';
 }
 function dateMatch(){
-  return '<div class="ri-dates">'+grid(
+  return '<div class="ri-dates ri-match">'+grid(
     datePicker(q.source==='documented_coaching'?'Coaching date column':'Activity date column','activityDate',q.source,q.activityDate),
-    select('Match this activity to','timing',[['week','Same reporting week'],['day','Exact date'],['around','Weeks before and after']],q.timing))+
-    '<small>'+html(q.timing==='around'?'For each person, skip missing weeks and compare the nearest weeks with data on each side.':
+    select('Match this activity to','timing',[['week','Same reporting week'],['day','Exact date'],['around','Weeks before and after'],['person','Same person · all dates']],q.timing),
+    q.timing==='around'?input('Weeks before','before',q.before,'number','min="1" max="104"'):'',
+    q.timing==='around'?input('Weeks after','after',q.after,'number','min="1" max="104"'):'')+
+    '<small>'+html(q.timing==='person'?'Use all matching rows for each person. The statistic can be on a sheet without dates.':q.timing==='around'?'For each person, skip missing weeks and compare the nearest weeks with data on each side.':
       q.timing==='week'?'A Wednesday coaching matches the statistic for the week containing that Wednesday.':
       'Match the activity and the statistic on the same calendar day.')+'</small></div>';
 }
-function statForm(s,i){
-  const k='stats.'+i+'.',a=heads(s.source),c=isDatedStatsSource(s.source)?datedStatsConfig(s.source):null;
-  return '<article><div class="ri-row"><strong>'+html(s.name||'Choose a statistic')+'</strong>'+button('removeStat','Remove','',i)+'</div>'+
-    grid(select('Performance source',k+'source',sourceChoices(s.source),s.source),picker(i))+
-    (s.numerator&&s.denominator?'<p>'+html(s.numerator)+' ÷ '+html([s.denominator].flat().join(' + '))+' × 100</p>':'')+
-    '<details '+(s.custom?'open':'')+'><summary>Divide two columns to get a rate</summary>'+grid(select('Number to divide · achieved',k+'numerator',[['','Choose a column'],...a],s.numerator),select('Divide by · opportunities',k+'denominator',[['','Choose a column'],...a],s.denominator))+
-    input('Rate name',k+'name',s.name)+button('saveMetric','Save as global metric','',i)+'</details>'+
-    statDates(s,k,c)+
-    check('Lower values are better',k+'lower',s.lower)+'</article>';
+// The picker is shared by activity, performance and optional name lists.
+function chooseColumn(title,key,src,value,empty='Choose a column'){
+  const fields=heads(src),start=I.info(src,q)?.bounds.s.c||0;
+  return select(title,key,[['',empty],...(value&&!fields.includes(value)?[[value,value+' · missing']]:[]),
+    ...fields.map((h,i)=>[h,h+'  ('+I.columnLetter(i+start)+')'])],value||'');
 }
+function sheetSource(title,key,src,optional=false){
+  const orig=sourceChoices(src).filter(([s])=>!I.sheet(s)),tab=I.info(src,q),groups=new Map();
+  for(const t of I.books.values()){
+    if(!groups.has(t.file))groups.set(t.file,[]);
+    groups.get(t.file).push([t.id,t.name+' · '+t.file]);
+  }
+  const missing=I.sheet(src)&&!tab;
+  const list=(optional?options([['','Use the people in the activity']],src):'')+
+    (missing?options([[src,I.label(src)+' · attach again']],src):'')+
+    [...groups].map(([file,tabs])=>'<optgroup label="'+html(file)+'">'+options(tabs,src)+'</optgroup>').join('')+
+    '<optgroup label="All-Star data">'+options(orig,src)+'</optgroup>';
+  return '<div class="ri-source"><div class="ri-row"><label>'+html(title)+'<select data-k="'+key+'">'+list+'</select></label>'+
+    '<label class="ri-upload">'+icon('saved')+'Add workbook<input type="file" data-file="'+key+'" multiple accept=".xlsx,.xls,.xlsm,.xlsb,.csv" aria-label="Add workbook for '+html(title)+'"></label></div>'+
+    (tab?.fixed?'<small>Calculated report · '+tab.rows.length+' rows</small>':tab?'<div class="ri-row ri-heading-row"><label>'+(tab.across?'Names on row':'Column headings on row')+'<input type="number" data-header="'+key+'" min="1" max="'+(tab.bounds.e.r+1)+'" value="'+tab.header+'"></label><small>'+tab.headers.length+' columns · '+html(tab.name)+'</small></div><label class="tick"><input type="checkbox" data-across="'+key+'" '+(tab.across?'checked':'')+'>Names run across one row</label>'+(tab.across?'<small>Put names across the top and metric labels down the first column.</small>':''):
+      missing?'<small class="ri-error">'+(src.startsWith('worksheet:Report%20results/')?'Run this rule set in Back Office again to refresh its data.':'Attach the original file here. Your selections are saved.')+'</small>':'')+'</div>';
+}
+function personFields(owner,prefix=''){
+  return grid(select('Identify people by',prefix+'personMode',[['name','Representative name'],['user','Username']],owner.personMode),
+    chooseColumn(owner.personMode==='user'?'Username column':'Representative column',prefix+'personField',owner.source,owner.personField,'Choose a column'),
+    chooseColumn('Coach column',prefix+'coachField',owner.source,owner.coachField,'Optional'));
+}
+function peopleOptions(){
+  const mixed=q.stats.some(s=>s.personMode!==q.personMode);
+  return '<details data-fold="people" '+(q.peopleSource||mixed||q.personFilter?'open':'')+'><summary>Choose people from a sheet or list</summary>'+
+    '<p>Use a roster to limit this study or to connect usernames on one sheet to names on another.</p>'+
+    sheetSource('Which sheet lists the people?','peopleSource',q.peopleSource||'',true)+
+    (q.peopleSource?grid(chooseColumn('Representative names','peopleName',q.peopleSource,q.peopleName,'No name column'),
+      chooseColumn('Usernames','peopleUser',q.peopleSource,q.peopleUser,'No username column'),
+      chooseColumn('Coach','peopleCoach',q.peopleSource,q.peopleCoach,'Optional'))+
+      check('Only include people on this sheet','peopleOnly',q.peopleOnly!==false):'')+
+    button('browsePeople','Choose people from the list')+area('Or enter names or usernames · one per line','personFilter',q.personFilter||'')+'</details>';
+}
+function multiFields(title,key,fields,values=[]){
+  return '<details class="ri-multi" data-fold="'+key+'"><summary>'+html(title)+' <span>'+values.length+' selected</span></summary>'+
+    '<input type="search" data-column-filter placeholder="Search columns" aria-label="Search columns">'+
+    '<div>'+fields.map(f=>'<label class="tick"><input type="checkbox" data-list="'+key+'" value="'+html(f)+'" '+(values.includes(f)?'checked':'')+'>'+html(key==='extras'?I.label(f):f)+'</label>').join('')+'</div></details>';
+}
+async function browsePeople(){
+  const ticket=++version,src=q.peopleSource||q.source;
+  const pause=async()=>{await yieldToBrowser();if(ticket!==version||!$('#ri-form'))throw new DOMException('Cancelled','AbortError')};
+  const field=q.peopleSource?q.peopleUser||q.peopleName:q.personField;
+  if(!field)throw Error('Choose a person column first.');
+  const owner=q.peopleSource?{source:src,personMode:q.peopleUser?'user':'name',coachField:q.peopleCoach}:q;
+  const seen=new Map(),chosen=new Map(E.list(q.personFilter).map(v=>[E.fold(v),v]));
+  setBusy(true);notice('Finding people…');
+  try{
+    if(I.sheet(src))await I.prepare(src,q,pause);
+    const lookup=await I.matching({...q,personFilter:'',stats:[]},pause);
+    let n=0;
+    for(const row of I.rows(src)){
+      if(++n%1500===0)await pause();
+      const person=lookup.identify(owner,row[field],row[owner.coachField]);
+      if(!person.id||person.outside||seen.has(person.id))continue;
+      const value=String(row[field]).trim(),name=person.name||value;
+      const label=[name,E.fold(value)!==E.fold(name)?value:'',row[owner.coachField]||person.coach].filter(Boolean).join(' · ');
+      seen.set(person.id,{value,label,key:E.fold(value),search:E.fold(label)});
+    }
+    await pause();
+    const options=[...seen.values()].sort((a,b)=>a.label.localeCompare(b.label,undefined,{numeric:true}));
+    pop('Choose people','<p>'+html(I.label(src))+' · '+html(field)+'</p><input type="search" id="ri-person-search" placeholder="Find a name, username or coach">'+
+      '<div id="ri-people"></div><div class="ri-row"><small id="ri-picked"></small><button type="button" id="ri-clear">Clear</button><button type="button" class="primary" id="ri-apply">Apply selection</button></div>');
+    const box=$('#ri-people'),search=$('#ri-person-search');
+    let limit=80;
+    const count=()=>$('#ri-picked').textContent=chosen.size?chosen.size+' selected':'All people';
+    function draw(){
+      const words=E.fold(search.value).split(' '),hits=options.filter(o=>words.every(w=>o.search.includes(w)));
+      box.innerHTML=hits.slice(0,limit).map(o=>'<label class="tick"><input type="checkbox" value="'+html(o.value)+'" '+(chosen.has(o.key)?'checked':'')+'>'+html(o.label)+'</label>').join('')+
+        (hits.length>limit?'<button type="button">Show more</button>':!hits.length?'<p>No people found in this view.</p>':'');
+      count();
+    }
+    box.onchange=e=>{const v=e.target.value;e.target.checked?chosen.set(E.fold(v),v):chosen.delete(E.fold(v));count()};
+    box.onclick=e=>{if(e.target.matches('button')){limit+=80;draw()}};
+    search.oninput=()=>{limit=80;draw()};
+    $('#ri-clear').onclick=()=>{chosen.clear();draw()};
+    $('#ri-apply').onclick=()=>{q.personFilter=[...chosen.values()].join('\n');box.closest('dialog').close();edit()};
+    draw();search.focus();notice('');
+  }finally{if(ticket===version)setBusy(false)}
+}
+function preparePeople(){
+  for(const owner of [q,...q.stats])I.infer(owner,heads(owner.source),mapping(owner.source));
+  if(q.peopleSource){
+    const h=heads(q.peopleSource);
+    if(h.length){
+      q.peopleName??=I.find(h,'name');q.peopleUser??=I.find(h,'user');q.peopleCoach??=I.find(h,'coach');
+    }
+  }
+}
+function selectSource(key,value){
+  if(value!==selectedSource(key))delete q.nameDecisions;
+  if(key==='peopleSource'){
+    q.peopleSource=value;delete q.peopleName;delete q.peopleUser;delete q.peopleCoach;q.peopleOnly=true;
+  }else if(key==='source'){
+    q.source=value;delete q.reportSource;delete q.reportPercentages;q.grain='person';delete q.personField;delete q.personMode;delete q.coachField;delete q.activityDate;delete q.recordFields;
+    q.roster='';q.filters=[];q.types=[];q.field='';q.den='';q.columns=[];q.complete=false;q.keys=[q.mode==='trend'?'date':'rep'];
+    delete q.chartSeries;delete q.chartAxis;delete q.design;
+  }else{
+    const index=Number(key.split('.')[1]);
+    q.stats[index]={source:value,name:'',field:'',calculation:'value'};
+    if(q.stats.length===1&&I.sheet(value)&&!dateColumn(value)){
+      q.timing='person';q.controls=false;q.anchor='first';q.offset=0;
+      if(q.chart==='timeline')q.chart='bar';
+    }
+    delete q.design;
+  }
+  cache.clear();
+}
+function selectedSource(key){
+  return key==='source'?q.source:key==='peopleSource'?q.peopleSource:q.stats[Number(key.split('.')[1])].source;
+}
+async function addFiles(input){
+  const files=[...input.files],key=input.dataset.file,prior=selectedSource(key),study=q;
+  if(!files.length)return;
+  const added=[];
+  setBusy(true);
+  try{
+    for(const f of files){
+      notice('Reading '+f.name+'…');await yieldToBrowser();
+      added.push(...await I.attach(f));
+    }
+    if(q!==study||!input.isConnected)return;
+    const restoring=added.includes(prior)||[q.source,q.peopleSource,...q.stats.map(s=>s.source)].some(src=>added.includes(src));
+    if(!restoring)selectSource(key,added[0]);
+    cache.clear();lastKey='';edit();
+    notice(added.length+' worksheets available. Choose a sheet in any source list.');
+  }finally{setBusy(false);input.value=''}
+}
+function rememberDraft(){
+  if(!q?.id)return;
+  try{
+    const previous=read('drafts').filter(d=>d.q.id!==q.id);
+    write('drafts',[{q,at:Date.now()},...previous].slice(0,10));
+    const status=$('#ri-autosaved');if(status)status.textContent='Draft saved on this device';
+  }catch(_){
+    try{sessionStorage.setItem(pref+'draft',JSON.stringify(q))}catch(_){}
+    notice('Storage is full. Keep this study open until you can save it.');
+  }
+}
+function drafts(){
+  const items=read('drafts');
+  const old=sessionStorage.getItem(pref+'draft');
+  if(!items.length&&old)items.push({q:JSON.parse(old)});
+  return items;
+}
+function draftButtons(){
+  const items=drafts();
+  if(!items.length)return '';
+  return '<div class="ri-drafts"><strong>Continue working</strong>'+items.slice(0,1).map(d=>button('resume',d.q.title||I.label(d.q.source),'',d.q.id)).join('')+
+    (items.length>1?'<details><summary>Other drafts ('+(items.length-1)+')</summary>'+items.slice(1).map(d=>button('resume',(d.q.title||I.label(d.q.source))+' · '+savedTime(d.at),'',d.q.id)).join('')+'</details>':'')+'</div>';
+}
+function setBusy(busy){
+  const editor=$('#ri-form');
+  if(editor)editor.disabled=busy;
+  for(const b of host.querySelectorAll('main>header [data-act="save"],main>header [data-act="run"]'))b.disabled=busy;
+  const stop=host.querySelector('[data-act="cancel"]');if(stop)stop.hidden=!busy;
+}
+function explain(message,counts,inspect=false){
+  if(!$('#ri-form'))edit();
+  const box=$('#ri-feedback');
+  box.hidden=false;
+  box.innerHTML='<strong>Your selections are still here</strong><p id="ri-finding">'+html(message)+'</p>'+
+    (counts?'<div class="ri-trace">'+Object.entries(counts).map(([name,n])=>'<span><b>'+n.toLocaleString()+'</b> '+html(name)+'</span>').join('')+'</div>':'')+
+    button('edit','Review selections')+(inspect?button('inspect','View details and exclusions'):'');
+  scroller().scrollTop=0;notice('Review your selections');
+}
+function statForm(s,i){
+  const k='stats.'+i+'.',c=isDatedStatsSource(s.source)?datedStatsConfig(s.source):null;
+  const calc=s.calculation||(s.metricId?'metric':s.numerator?'ratio':'value');
+  const methods=[['value','Use one column'],['ratio','Divide two columns'],...(!c?[['count','Count rows']]:[]),['metric','Choose a saved measure']];
+  const formula=calc==='ratio'?grid(
+    chooseColumn('Number to divide · achieved',k+'numerator',s.source,s.numerator),
+    chooseColumn('Divide by · opportunities',k+'denominator',s.source,s.denominator))+
+    (s.numerator&&s.denominator?'<p class="ri-formula">'+html(s.numerator)+' ÷ '+html([s.denominator].flat().join(' + '))+' × 100</p>':''):
+    calc==='value'?chooseColumn('Numbers to use',k+'field',s.source,s.field):
+    calc==='metric'?'<p>'+html(s.metricId?s.name:'Choose a global metric or model above.')+'</p>':'';
+  return '<article><div class="ri-row"><strong data-stat-label="'+i+'">Statistic '+(i+1)+(s.name?' · '+html(s.name):'')+'</strong>'+button('removeStat','Remove','',i)+'</div>'+
+    sheetSource('Where are the numbers?',k+'source',s.source)+
+    (q.timing==='person'&&s.aggregate!=='latest'?'':statDates(s,k,c))+
+    personFields(s,k)+
+    grid(select('How do you get the value?',k+'calculation',methods,calc),picker(i))+formula+
+    grid(input('Label on the chart',k+'name',s.name),!c&&calc==='value'?select('Multiple rows for one person',k+'aggregate',
+      [['average','Take the average'],['sum','Add the values'],['latest','Use the most recent'],['min','Use the lowest'],['max','Use the highest']],s.aggregate||'average'):'')+
 
-const weights=[['rep','Each representative equally'],['event','Every event'],['coach','Each coach equally'],['median','Median representative change'],['volume','Weight by follow-up opportunities'],['combined','Combine opportunities on each side']];
+    '<div class="ri-row">'+check('Lower values are better',k+'lower',s.lower)+
+    (calc==='ratio'&&!I.sheet(s.source)?button('saveMetric','Save as global metric','',i):'')+'</div></article>';
+}
+const weights=[['rep','Equal weight per representative'],['event','Every event'],['coach','Each coach equally'],['median','Median representative change'],['volume','Weight by follow-up opportunities'],['combined','Combine opportunities on each side']];
+function comparisonOptions(){
+  const active=q.timing==='around',undated=q.timing==='person';
+  return dateMatch()+q.stats.map(statForm).join('')+button('addStat','+ Another statistic')+
+
+    (q.stats.some(s=>!s.weekLabel||s.weekLabel==='contains')&&!undated&&q.timing!=='day'?select('Reporting week starts on','weekday',[[0,'Sunday'],[1,'Monday']],q.weekday||0):'')+
+    (undated?'':check('Compare with people without a match','controls',q.controls)+(q.controls?check('I have complete activity records for these people and dates','complete',q.complete)+'<small>Choose start and end dates. A person without matching activity needs a statistic in the reference period.</small>':''))+
+    '<details data-fold="advanced"><summary>Timing and averaging options</summary>'+
+    (undated?'':select('Which activity counts?','anchor',[['first','First match per person'],['last','Most recent match'],['all','Every matching session'],['weekly','One per period'],['byType','First per matched coaching type']],q.anchor)+
+      (active?input('Minimum valid weeks on each side','min',q.min,'number','min="1" max="104"')+check('Include the event week in follow-up','include',q.include):
+      input('Periods to shift · 0 uses the same period','offset',q.offset,'number','min="-104" max="104"')))+
+    grid(select('Average across people','weight',weights,q.weight),select('Across weeks','within',[['equal','Average valid weeks'],['combined','Combine rate components']],q.within))+'</details>';
+}
+function calculationFields(){
+  return grid(select('What should we calculate?','count',counts,q.count),picker(-1))+
+    (['distinct','average','sum','ratio','formula'].includes(q.count)?grid(
+      chooseColumn(q.count==='ratio'?'Number to divide':'Column to use','field',q.source,q.field),
+      q.count==='formula'?select('Operation','op',['+','-','*','/','% change'],q.op):'',
+      ['ratio','formula'].includes(q.count)?chooseColumn(q.count==='ratio'?'Divide by':'Second column','den',q.source,q.den):''):'')+
+    (q.count==='sessions'?'<small>Duplicate session IDs count once per person.</small>':'')+
+    (q.count==='hits'?'<small>Choose a coaching type or enter phrases below. Each appearance counts.</small>':'')+
+    '<details data-fold="sources"><summary>Search other data sources</summary>'+
+    multiFields('Include columns from','extras',sourceChoices().filter(a=>a[0]!==q.source).map(a=>a[0]),q.extras)+'</details>';
+}
 function edit(){
-  setupDates();choices=[];snapshot=false;
-  const h=heads(q.source),fields=mapping(q.source),types=[...q.types,...read('types').filter(t=>t.source===q.source&&!q.types.some(v=>v.id===t.id))],has=q.stats.length,prior=host.querySelector('.ri-content')?.scrollTop||0;
+  preparePeople();setupDates();choices=[];snapshot=false;
+  if(!q.stats[q.focus])q.focus=0;
+  if(!allowedCharts().some(([key])=>key===q.chart))q.chart='bar';
+  const sideTop=host.querySelector('#ri-form .ri-side')?.scrollTop||0;
+  const types=[...q.types,...read('types').filter(t=>t.source===q.source&&!q.types.some(v=>v.id===t.id))],has=q.stats.length;
+  const prior=$('#ri-form')?scroller().scrollTop:0;
+  const expanded=new Set([...host.querySelectorAll('details[data-fold][open]')].map(el=>el.dataset.fold));
   const filters=q.filters.map((r,i)=>'<article>'+(i?select('Combine with previous','filters.'+i+'.join',[['and','AND'],['or','OR']],r.join):'')+ruleForm(r,'filters.'+i+'.')+button('removeRule','Remove condition','',i)+'</article>').join('');
-  const active=!!has&&q.timing==='around';
-  frame('<div class="ri-layout"><div><h1>'+modes.find(a=>a[0]===q.mode)[1]+'</h1>'+
-    section(1,'What are you tracking?',grid(select('Activity source','source',sourceChoices(q.source),q.source),select('Count or calculate','count',counts,q.count))+
-      (['distinct','average','sum','ratio','formula'].includes(q.count)?grid(select('Column / numerator','field',['',...h],q.field),picker(-1))+
-      (q.count==='formula'?select('Operation','op',['+','-','*','/','% change'],q.op):'')+(['ratio','formula'].includes(q.count)?select('Second column / denominator','den',['',...h],q.den):''):picker(-1))+
-      (q.count==='sessions'?'<p>Use the session ID when available. Otherwise collapse exact copies only.</p>':'')+
-      (q.count==='hits'?'<p>Each appearance counts. Add a phrase condition or type below.</p>':'')+
-      '<details><summary>Source columns & additional sources</summary>'+
-    (isDatedStatsSource(q.source)?'':grid(...['rep','coach','text'].map(k=>select(({rep:'Representative',coach:'Coach',text:'Coaching text'})[k],'map.'+k,['',...h],fields[k]))))+
-      select('Also search columns in','extras',sourceChoices().filter(a=>a[0]!==q.source),q.extras,true)+'<small>Additional sources are available in search. Only selected measures are loaded.</small></details>')+
-    section(2,'Who should we show?',breakdown()+
-    (!has&&q.count==='sessions'?select('Include reps with no matching sessions','roster',[['','Activity source only'],...['weeklyRetail','weeklyReferral'].filter(s=>heads(s).length).map(s=>[s,'Use eligible reps in '+labelSource(s)])],q.roster||'')+
-    (q.roster?check('All coaching records for these dates are available','complete',q.complete)+'<small>Eligibility requires a weekly observation overlapping the activity date range. The coverage summary counts each representative once.</small>':''):'')+'<p>'+(has?'Performance is calculated for each representative first. Add a breakdown to see individuals within a group.':'Each distinct value gets its own result. Weeks run Sunday through Saturday.')+'</p>')+
-    section(3,'What qualifies?',(has?'':datePicker(q.source==='documented_coaching'?'Coaching date column':'Activity date column','activityDate',q.source,q.activityDate))+grid(input('Activities from','start',q.start,'date'),input('Through','end',q.end,'date'))+
-    '<p>Blank dates include the entire activity history. Performance can extend beyond these dates.</p>'+
-    (types.length?'<strong>Any selected coaching type</strong><div class="ri-row">'+types.map(t=>check(t.name,'type.'+t.id,q.types.some(r=>r.id===t.id))).join('')+'</div>':'')+
-    button('newType','+ Coaching type')+filters+button('rule','+ Condition')+(!q.types.length&&!q.filters.length?'<p>Including all records.</p>':''))+
-    section(4,'Compare with another statistic',(has?dateMatch():'')+q.stats.map(statForm).join('')+button('addStat',has?'+ Another statistic':'+ Add comparison')+
-    (has?grid(
-      select('Use','anchor',[['first','First match per rep'],['last','Most recent match'],['all','Every matching session'],['weekly','One per period · frequency'],['byType','First per matched coaching type']],q.anchor))+
-      (active?grid(...['before','after','min'].map((k,i)=>input(['Valid weeks before','Valid weeks after','Minimum per side'][i],k,q[k],'number','min="1" max="104"')))+check('Include the event week in follow-up', 'include',q.include):
-      input('Period offset · −1 previous, 0 same, 1 following','offset',q.offset,'number','min="-104" max="104"'))+
-      (q.stats.some(s=>!isDatedStatsSource(s.source)||s.weekLabel==='contains')&&q.timing!=='day'?select('Reporting week starts on','weekday',[[0,'Sunday'],[1,'Monday']],q.weekday||0):'')+
-      grid(select('Across people','weight',weights,q.weight),select('Across weeks','within',[['equal','Average valid weeks'],['combined','Combine rate components']],q.within))+
-      check('Compare with people without a match','controls',q.controls)+(q.controls?check('I have complete activity records for this population and date range','complete',q.complete)+'<p>Each person without a match gets one reference date drawn in rotation from eligible matches. Requires a performance observation that period.</p>':''):'<p>Optional. Compare an activity with a measure on the same date, in the same week or before and after.</p>'))+
-    '</div><section class="ri-side ri-step"><small>YOUR QUESTION</small>'+input('Research title','title',q.title)+input('Folder','folder',q.folder)+'<p id="ri-summary">'+html(description())+'</p>'+select('Display','display',displayModes,q.display)+(hasPlot()?select('Chart','chart',allowedCharts(),q.chart):'')+button('run','Run research','primary')+button('save','Save question')+
-    (!h.length?'<p>Upload '+html(labelSource(q.source))+' in Update Data.</p>'+button('upload','Open Update Data'):'')+'</section></div>',button('save','Save')+button('run','Run research','primary'));
-  host.querySelector('.ri-content').scrollTop=prior;
+  const coverage=!has&&q.count==='sessions'?select('Include reps with no matching sessions','roster',[['','Activity source only'],...['weeklyRetail','weeklyReferral'].filter(s=>heads(s).length).map(s=>[s,'Use eligible reps in '+I.label(s)])],q.roster||'')+
+    (q.roster?check('All coaching records for these dates are available','complete',q.complete):''):'';
+  frame('<div id="ri-feedback" role="alert" hidden></div><fieldset id="ri-form"><div class="ri-layout"><div>'+
+    '<div class="ri-builder-title"><small>RESEARCH &nbsp; / &nbsp; BUILD A STUDY</small><h1>'+html(modes.find(a=>a[0]===q.mode)?.[1]||'New study')+'</h1></div>'+
+    section(1,'Where does the data come from?',sheetSource('Activity source or worksheet','source',q.source)+
+      '<small>Use All-Star data or add Excel and CSV files. Every worksheet becomes a source for this session.</small>'+
+      (!heads(q.source).length&&!I.sheet(q.source)?button('upload','Open Update Data'):'')+
+      personFields(q)+chooseRows()+peopleOptions()+window.ResearchNameReview.options(q))+
+    section(2,'What should count?',calculationFields()+
+      (!has?datePicker(q.source==='documented_coaching'?'Coaching date column':'Activity date column','activityDate',q.source,q.activityDate):'')+
+      grid(input('From · optional','start',q.start,'date'),input('Through · optional','end',q.end,'date'))+
+      (types.length?'<strong>Match any selected coaching type</strong><div class="ri-row">'+types.map(t=>check(t.name,'type.'+t.id,q.types.some(r=>r.id===t.id))).join('')+'</div>':'')+
+      filters+button('rule','+ Filter rows or phrases')+button('newType','+ Coaching type')+coverage)+
+    section(3,'Compare with another statistic',has?comparisonOptions():'<p>Optional. Connect another worksheet by person, date or reporting week.</p>'+button('addStat','+ Add comparison'))+
+    '</div><section class="ri-side ri-step"><small>YOUR REPORT</small>'+input('Study name','title',q.title)+breakdown()+
+      select('Display','display',displayModes,q.display)+(hasPlot()?select('Chart','chart',allowedCharts(),q.chart)+
+      '<div id="ri-chart-fields">'+chartGuide()+'</div>'+
+      (q.chart==='heat'?'':'<details data-fold="axes"><summary>Change chart fields</summary>'+chartFields()+
+      (q.stats.length>1?select('Y axis · statistic','focus',q.stats.map((s,i)=>[i,s.name||'Statistic '+(i+1)]),q.focus):'<small>Change the value in the calculation or comparison step.</small>')+'</details>'):'')+
+      '<details data-fold="method"><summary>How this is calculated</summary><p id="ri-summary">'+html(description())+'</p></details>'+button('run','Run research','primary')+button('save','Save study')+
+      '<small id="ri-autosaved"></small><details data-fold="folder"><summary>Library folder</summary>'+input('Folder','folder',q.folder)+'</details></section></div></fieldset>',
+    '<button type="button" data-act="cancel" hidden>Cancel</button>'+button('save','Save')+button('run','Run research','primary'));
+  for(const el of host.querySelectorAll('details[data-fold]'))if(expanded.has(el.dataset.fold))el.open=true;
+  scroller().scrollTop=prior;host.querySelector('#ri-form .ri-side').scrollTop=sideTop;
+  rememberDraft();
 }
 function signature(x){
-  const deps=[...new Set([x.source,...x.stats.map(s=>s.source),x.roster].filter(Boolean))];
+  const deps=[...new Set([x.source,...x.stats.map(s=>s.source),x.roster,x.peopleSource].filter(Boolean))];
   return researchHashText(JSON.stringify([scope(),state.versions?.data,state.versions?.aliases,state.versions?.teams,
-    deps.map(s=>[s,state.sourceMeta[s]?.sourceVersion,heads(s),mapping(s),isDatedStatsSource(s)?datedStatsConfig(s):null]),
+    deps.map(s=>[s,I.sheet(s)?I.info(s,x)?.revision:state.sourceMeta[s]?.sourceVersion,I.sheet(s)?I.info(s,x)?.headers:heads(s),I.sheet(s)?null:mapping(s),isDatedStatsSource(s)?datedStatsConfig(s):null]),
     state.orgs?.map(o=>[o.name,o.coachNames]),state.researchGroups?.map(g=>[g.name,g.repNames]),
     x.stats.map(m=>state.metrics.find(v=>v.id===m.metricId)),window.CoachToolsStatsDirectory?.snapshot().revision]));
 }
@@ -314,45 +574,54 @@ function numeric(r,cfg){
   if(!finite(n)||!finite(d))return null;
   return q.op==='+'?n+d:q.op==='-'?n-d:q.op==='*'?n*d:q.op==='/'?(d?n/d:null):d?(n-d)/d*100:null;
 }
-function identityResolver(s,dateField){
-  const resolve=datedStatsIdentityResolver(s==='weeklyReferral'?s:q.stats[0]?.source||s),fields=mapping(s);
+function identityResolver(owner,dateField,people){
   return r=>{
-    const name=r[fields.rep]||r._rep||researchRowRepName(r,s);
-    const entry=resolve(name);
-    return {id:entry.id,rep:entry.name||name,reason:entry.reason,coach:r[fields.coach]||r._team||'',manager:r.Manager||r['Manager Name']||'',t:day(dateField?r[dateField]:r[fields.date]??r._date)};
+    const name=owner.personField?r[owner.personField]:r._rep||'',team=owner.coachField?r[owner.coachField]:'';
+    const entry=people.identify(owner,name,team);
+    return {id:entry.id,rep:entry.name||name,reason:entry.reason,outside:entry.outside,coach:team||entry.coach||'',
+      manager:r.Manager||r['Manager Name']||'',t:day(dateField?r[dateField]:r._date)};
   };
 }
+function allDatesIndex(points){
+  const people=new Map();
+  for(const p of points){
+    if(!people.has(p.id))people.set(p.id,[]);
+    people.get(p.id).push(p);
+  }
+  return {people,size:E.DAY};
+}
 function reportingWeek(t){return t-((new Date(t).getUTCDay()-Number(q.weekday||0)+7)%7)*E.DAY}
-async function performanceIndex(s,pause,stop){
+async function performanceIndex(s,pause,stop,people){
   const src=s.source,weekly=isDatedStatsSource(src),field=s.field;
   const global=s.metricId?state.metrics.find(m=>m.id===s.metricId):null;
   if(s.metricId&&!global)throw Error('This metric is no longer available. Select another.');
   const m=global||s;
-  if(!heads(src).length)throw Error('Upload '+labelSource(src)+' in Update Data.');
+  if(!heads(src).length)throw Error('Upload '+I.label(src)+' in Update Data.');
   if(s.custom&&(!s.numerator||!s.denominator))throw Error('Choose both columns to calculate the rate.');
-  if(!s.name||(!field&&!s.numerator&&!global))throw Error('Choose a statistic or finish your custom rate.');
+  if(!s.name||(!field&&!s.numerator&&!global&&s.calculation!=='count'))throw Error('Choose a statistic or finish your custom rate.');
   const points=[];
   if(weekly){
-    const original=datedStatsConfig(src),direct=q.timing==='day'||s.weekLabel==='contains';
+    const original=datedStatsConfig(src),direct=['day','person'].includes(q.timing)||s.weekLabel==='contains';
     const calendar=direct?{reviewed:false,frequency:'observation'}:{reviewed:true,frequency:'week',label:s.weekLabel,offsetDays:Number(s.offsetDays)};
     const sameCalendar=direct||original.calendar.reviewed&&original.calendar.frequency==='week'&&original.calendar.label===s.weekLabel&&
       (s.weekLabel!=='publication'||Number(original.calendar.offsetDays)===calendar.offsetDays);
-    const progress=()=>notice('Preparing '+labelSource(src)+'…');
+    const progress=()=>notice('Preparing '+I.label(src)+'…');
     let pack;
-    if(original.dateField===s.dateColumn&&sameCalendar){
+    const resolve=value=>people.identify(s,value);
+    if(original.dateField===s.dateColumn&&sameCalendar&&!people.restricted&&s.personMode==='name'&&original.repField===s.personField&&original.coachField===s.coachField){
       pack=await datedStatsResearchCategory(src,direct,stop,progress);
     }else{
       // Use the same deduplication, unit handling and identities on scoped rows.
       const coaches=new Map();
-      pack=await D.categorizeAsync(getRowsRaw(src),{...original,dateField:s.dateColumn,calendar},{
-        headers:heads(src),fileName:state.data[src].fileName,resolveIdentity:datedStatsIdentityResolver(src),
+      pack=await D.categorizeAsync(getRowsRaw(src),{...original,repField:s.personField,coachField:s.coachField,dateField:s.dateColumn,calendar},{
+        headers:heads(src),fileName:state.data[src].fileName,resolveIdentity:resolve,
         resolveCoach:raw=>{if(!coaches.has(raw))coaches.set(raw,datedStatsResolveCoach(raw));return coaches.get(raw)},
         yield:yieldToBrowser,cancelled:stop,progress
       });
     }
     const metric=D.normalizeMetric(m),extras=heads(src).filter(h=>!pack.config.fields[h]);
     const labels=new Map(),cfg=pack.config;
-    const resolve=datedStatsIdentityResolver(src);
+    
     if(extras.length){
       let i=0;
       for(const r of getRowsRaw(src)){
@@ -364,46 +633,74 @@ async function performanceIndex(s,pause,stop){
     for(const o of pack.observations){
       const v=D.measure(o,metric);
       if(m.startDate&&o.period.start<m.startDate||m.endDate&&o.period.end>m.endDate)continue;
-      points.push({id:o.repId,rep:o.rep,t:direct&&q.timing!=='day'?reportingWeek(o.period.startMs):o.period.startMs,coach:o.coach,manager:o.manager,value:v.value,n:v.numerator,d:v.denominator,reason:v.reason,
+      points.push({id:o.repId,rep:o.rep,t:direct&&!['day','person'].includes(q.timing)?reportingWeek(o.period.startMs):o.period.startMs,coach:o.coach,manager:o.manager,value:v.value,n:v.numerator,d:v.denominator,reason:v.reason,
         raw:{...labels.get(o.repId+'|'+o.period.key),...Object.fromEntries(Object.entries(o.values).map(([k,c])=>[k,c.value]))}});
       if(points.length%1500===0)await pause();
     }
   }else{
-    const identity=identityResolver(src,s.dateColumn),parts=new Map();
-    let n=0;for(const r of getRowsRaw(src)){
+    const identity=identityResolver(s,s.dateColumn,people),parts=new Map(),undated=q.timing==='person';
+    let n=0;for(const r of I.rows(src)){
       if(++n%1500===0)await pause();
-      const e=identity(r);if(!e.id||!finite(e.t))continue;
-      if(q.timing!=='day')e.t=reportingWeek(e.t);
+      const e=identity(r);if(e.outside||!e.id||(!undated||s.aggregate==='latest')&&!finite(e.t))continue;
+      const instant=e.t;
+      if(undated)e.t=null;
+      if(!undated&&q.timing!=='day'){
+        e.t=s.weekLabel==='ending'?e.t-6*E.DAY:s.weekLabel==='beginning'?e.t:
+          s.weekLabel==='publication'?e.t+Number(s.offsetDays)*E.DAY:reportingWeek(e.t);
+      }
       const key=e.id+'|'+e.t;
-      if(!parts.has(key))parts.set(key,{...e,raw:r,records:[]});parts.get(key).records.push(r);
+      if(!parts.has(key))parts.set(key,{...e,raw:r,records:[],latest:-Infinity});
+      const part=parts.get(key);
+      if(s.aggregate==='latest'&&instant>=part.latest){part.latest=instant;part.raw=r}
+      part.records.push(r);
     }
     for(const p of parts.values()){
-      const records=p.records;delete p.records;
-      if(global){
+      const records=p.records;delete p.records;delete p.latest;
+      if(s.calculation==='count')p.value=records.length;
+      else if(global){
         const v=evaluateMetric(global,records,src,[]);p.value=finite(v)?v:null;
       }else if(m.numerator&&m.denominator){
         const a=records.map(r=>({n:number(r[m.numerator]),d:number(r[m.denominator])})).filter(x=>finite(x.n)&&x.d>0);
         p.n=a.reduce((v,r)=>v+r.n,0);p.d=a.reduce((v,r)=>v+r.d,0);p.value=E.rate(a);
-      }else p.value=E.mean(records.map(r=>number(r[field])).filter(finite));
+      }else{
+        const values=records.map(r=>number(r[field])).filter(finite);
+        p.value=!values.length?null:s.aggregate==='latest'?number(p.raw[field]):s.aggregate==='sum'?values.reduce((a,b)=>a+b,0):
+          s.aggregate==='min'?values.reduce((a,b)=>Math.min(a,b)):s.aggregate==='max'?values.reduce((a,b)=>Math.max(a,b)):E.mean(values);
+      }
       points.push(p);if(points.length%1000===0)await pause();
     }
   }
-  if(!points.some(p=>finite(p.value)))throw Error('No valid numerical values for '+s.name+'. Check the fields, dates and units.');
+  if(!points.length)throw Error('No usable rows in '+I.label(src)+'. Check the person column, the people list and the statistic date. For a sheet without dates, choose Same person.');
+  if(!points.some(p=>finite(p.value)))throw Error('No numeric values for '+s.name+' in '+I.label(src)+'. Check the selected columns and any zero denominators.');
+  if(q.timing==='person')return allDatesIndex(points);
   return E.index(points,q.timing==='day'?E.DAY:E.WEEK);
 }
 
 async function run(){
   const ticket=++version,view=scope(),stop=()=>ticket!==version||view!==scope()||!modal.classList.contains('open');
   const pause=async()=>{await yieldToBrowser();if(stop())throw new DOMException('Cancelled','AbortError')};
-  setupDates();const token=keyOf(q);
+  if(!$('#ri-form'))edit();
+  preparePeople();setupDates();rememberDraft();let token=keyOf(q);
   if(result&&!snapshot&&lastKey===token)return present();
-  frame('<h1>Calculating your research…</h1><progress></progress>',button('cancel','Cancel'));
+  setBusy(true);$('#ri-feedback').hidden=true;notice('Checking your data…');
+  const counts={};
   try{
     await pause();
     const h=heads(q.source),comp=q.stats.length>0;
+    for(const src of new Set([q.source,...q.stats.map(s=>s.source),q.peopleSource].filter(I.sheet))){
+      notice('Reading '+I.label(src)+'…');await I.prepare(src,q,pause);
+    }
+    for(const owner of [q,...q.stats]){
+      const cols=heads(owner.source);
+      if((owner.personField||comp||q.peopleSource||q.personFilter||q.roster||q.count==='people')&&!cols.includes(owner.personField))
+        throw Error('Choose the '+(owner.personMode==='user'?'username':'representative')+' column in '+I.label(owner.source)+'.');
+      if(owner.coachField&&!cols.includes(owner.coachField))throw Error('Choose the coach column again in '+I.label(owner.source)+'.');
+    }
+    if(q.peopleSource&&[q.peopleName,q.peopleUser,q.peopleCoach].some(f=>f&&!heads(q.peopleSource).includes(f)))throw Error('Review the columns on the people sheet.');
+    const people=await I.matching(q,pause);
     if(comp&&q.anchor==='byType'&&!q.types.length)throw Error('Choose at least one coaching type.');
     if(q.keys.some(k=>!dimensions().some(a=>a[0]===k)))throw Error('A breakdown column is missing. Choose another grouping.');
-    if(!h.length)throw Error('Upload '+labelSource(q.source)+' in Update Data.');
+    if(!h.length)throw Error('Upload '+I.label(q.source)+' in Update Data.');
     if(q.start&&q.end&&q.end<q.start)throw Error('End date must follow the start date.');
     if(q.before<1||q.after<1||q.min<1||q.min>Math.min(q.before,q.after)||[q.before,q.after,q.min,q.offset].some(n=>!Number.isInteger(n)||Math.abs(n)>104))throw Error('Choose whole periods up to 104. The minimum must fit both windows.');
     if(['distinct','average','sum','formula','ratio'].includes(q.count)&&(!h.includes(q.field)||['formula','ratio'].includes(q.count)&&!h.includes(q.den)))throw Error('Choose the columns required for this calculation.');
@@ -412,44 +709,63 @@ async function run(){
     for(const r of [...q.types,...q.filters])if(r.fields.some(f=>!h.includes(f)))throw Error('Review missing search columns for '+(r.name||'your condition'));
     if(q.types.some(t=>t.source!==q.source))throw Error('Please review the selected coaching types for this source.');
     const match=E.compile(q),events=[],exceptions=[],seen=new Set(),conflicts=new Set(),staff=new Map();
-    const idField=researchExactHeader(q.source,['Coaching ID','Session ID','Evaluation ID','Event ID','Record ID','ID']);
-    const staffField=researchExactHeader(q.source,['Employee ID','Associate ID','Representative ID','Agent ID','Rep ID']);
+    const idField=I.exact(h,['Coaching ID','Session ID','Evaluation ID','Event ID','Record ID','ID']);
+    const staffField=I.exact(h,['Employee ID','Associate ID','Representative ID','Agent ID','Rep ID']);
     const config=isDatedStatsSource(q.source)?datedStatsConfig(q.source):null;
-    const identity=identityResolver(q.source,q.activityDate),records=getRowsRaw(q.source),dateNeeded=!!(comp||q.start||q.end||['last','days','weeks'].includes(q.count));
-    if((dateNeeded||q.activityDate)&&!h.includes(q.activityDate))throw Error('Choose the activity date column in '+labelSource(q.source)+'.');
-    for(const s of q.stats)if(!heads(s.source).includes(s.dateColumn))throw Error('Choose the statistic date column in '+labelSource(s.source)+'.');
+    const identity=identityResolver(q,q.activityDate,people),records=I.rows(q.source),dateNeeded=!!(comp&&q.timing!=='person'||q.start||q.end||['last','days','weeks'].includes(q.count));
+    if((dateNeeded||q.activityDate)&&!h.includes(q.activityDate))throw Error('Choose the activity date column in '+I.label(q.source)+'.');
+    for(const s of q.stats)if((q.timing!=='person'||s.aggregate==='latest'||isDatedStatsSource(s.source))&&!heads(s.source).includes(s.dateColumn))throw Error('Choose the statistic date column in '+I.label(s.source)+'.');
     if(!records.length)throw Error('No rows in the selected data view.');
+    if(q.grain==='one'&&(!Number.isInteger(q.oneRow)||q.oneRow<1))throw Error('Select a row number.');
+    await window.ResearchNameReview.apply(q,people,host,view,pause,stop,notice);
+    if(stop())return;
+    token=keyOf(q);rememberDraft();
+    const decisions=q.nameDecisions?.pairs;
+    if(decisions?.length)counts['approved name differences']=decisions.filter(p=>p[1]).length;
     const orgs=new Map(),groups=new Map();
     for(const [a,map,field] of [[state.orgs,orgs,'coachNames'],[state.researchGroups,groups,'repNames']])for(const x of a||[])for(const n of x[field]||[]){
       const k=E.fold(n);if(!map.has(k))map.set(k,[]);map.get(k).push(x.name);
     }
     let i=0,unknown=0,duplicates=0;
+    Object.assign(counts,{'source rows':records.length,'rows for selected people':0,'in date range':0,'matched activity':0});
     for(const r of records){
       if(++i%1500===0){notice('Checking activity '+i.toLocaleString()+' / '+records.length.toLocaleString());await pause()}
+      const rowNumber=r._riRow??i;
+      if(q.grain==='one'&&rowNumber!==Number(q.oneRow))continue;
       const e=identity(r),d=E.date(e.t),staffId=staffField&&r[staffField];
-      if(dateNeeded&&!d){exceptions.push([e.rep,'',labelSource(q.source),'Missing activity date']);unknown++;continue}
+      if(e.outside)continue;
+      if((q.personField||comp||people.restricted)&&!e.id){
+        exceptions.push([e.rep,d,I.label(q.source),e.reason||'Missing identity']);unknown++;continue;
+      }
+      counts['rows for selected people']++;
+      if(dateNeeded&&!d){exceptions.push([e.rep,'',I.label(q.source),'Missing activity date']);unknown++;continue}
       if(q.start&&d<q.start||q.end&&d>q.end)continue;
-      if((comp||q.roster)&&!e.id){exceptions.push([e.rep,d,labelSource(q.source),e.reason||'Missing identity']);unknown++;continue}
+      counts['in date range']++;
       if(staffId&&e.id){if(staff.has(e.id)&&staff.get(e.id)!==staffId)conflicts.add(e.id);staff.set(e.id,staffId)}
-      if(q.count==='sessions'){
+      if(q.count==='sessions'&&q.grain!=='rows'){
         const key=JSON.stringify([e.id,idField&&String(r[idField]??'').trim()||h.map(k=>r[k])]);
         if(seen.has(key)){duplicates++;continue}seen.add(key);
       }
       const matched=match(r);
+      if(matched)counts['matched activity']++;
       if(comp&&!matched)continue;
-      events.push({...e,raw:r,match:matched,org:orgs.get(E.fold(e.coach)),groups:groups.get(E.fold(e.rep)),
+      events.push({...e,rowNumber,raw:r,match:matched,org:orgs.get(E.fold(e.coach)),groups:groups.get(E.fold(e.rep)),
         numeric:numeric(r,config),n:number(r[q.field]),d:number(r[q.den])});
     }
     if(conflicts.size&&comp)throw Error('Multiple staff IDs share a name. Review representative mappings before comparing.');
     if(q.controls&&comp&&unknown)throw Error('Some records lack dates or identities. Correct the mapping or turn off the no-match comparison.');
-    if(!events.length&&exceptions.length)throw Error('No usable rows. Check representative and activity date mappings.');
-    if(!comp&&q.count==='sessions'&&q.roster){
+    if(!counts['rows for selected people'])throw Error(q.grain==='one'?'No usable data on row '+q.oneRow+'. Choose a data row below the headings.':people.ambiguous?'The people sheet links a username or name to different people. Resolve the conflicting entries and run again.':'No people matched. Check the person columns, selected list and current MyOne view.');
+    if(!counts['in date range'])throw Error('No activities fall in the selected dates. Check the date column or clear the From and Through dates.');
+    if(!counts['matched activity']&&comp)throw Error('No activity matched the selected phrases or coaching types. Check which columns you are searching or remove a filter.');
+    if(!comp&&q.count==='sessions'&&q.roster&&q.grain!=='one'){
+      if(q.personMode==='user'&&!(q.peopleUser&&q.peopleName))throw Error('Choose a people sheet linking usernames to names for weekly roster coverage.');
       if(!q.complete||unknown||conflicts.size||!q.start||!q.end)throw Error('Confirm complete activity, dates and unambiguous identities before reporting coverage.');
       const cal=datedStatsConfig(q.roster).calendar;
       if(!cal.reviewed||cal.frequency!=='week')throw Error('Review the reporting calendar of the roster source first.');
       const eligible=new Map(),pack=await datedStatsResearchCategory(q.roster,false,stop,()=>{});
       for(const o of pack.observations)if(!o.conflict&&o.period.end>=q.start&&o.period.start<=q.end){
-        if(!eligible.has(o.repId)||eligible.get(o.repId).period.start<o.period.start)eligible.set(o.repId,o);
+        const entry=people.identify({source:q.roster,personMode:'name'},o.rep,o.coach);
+        if(entry.id&&(!eligible.has(entry.id)||eligible.get(entry.id).period.start<o.period.start))eligible.set(entry.id,o);
       }
       const seenReps=new Set();let end=0;
       for(const e of events)if(eligible.has(e.id)){seenReps.add(e.id);events[end++]=e}
@@ -459,9 +775,9 @@ async function run(){
     const series=[];
     for(const s of q.stats){
       notice('Preparing '+s.name+'…');await pause();
-      const key=JSON.stringify([s,signature(q),q.timing,q.weekday]);
+      const key=JSON.stringify([s,signature(q),q.timing,q.weekday,q.personMode,q.stats[0]?.source,q.peopleSource,q.peopleName,q.peopleUser,q.peopleCoach,q.peopleOnly,q.personFilter,q.sheetRows,q.across,q.maxDifference,q.nameDecisions]);
       if(!cache.has(key)){
-        const data=await performanceIndex(s,pause,stop);await pause();
+        const data=await performanceIndex(s,pause,stop,people);await pause();
         if(cache.size>=4)cache.delete(cache.keys().next().value);cache.set(key,data);
       }
       series.push(cache.get(key));
@@ -471,15 +787,26 @@ async function run(){
     if(stop()||token!==keyOf(q))throw Error('The selection or data changed. Run again.');
     out.excluded=exceptions.concat(out.excluded);
     result={...out,duplicates,scope:view,stamp:signature(q),at:new Date().toISOString()};
-    snapshot=false;lastKey=token;search='';page=0;collapsed.clear();sortBy=-1;present();
-  }catch(e){if(ticket===version){edit();notice(e.message)}}
+    snapshot=false;lastKey=token;search='';page=0;collapsed.clear();sortBy=-1;
+    if(comp&&!out.anchors.some(e=>e.w.some(w=>!w.issue))){
+      const matched=out.anchors.filter(e=>e.w.some(w=>w.issue!=='No matching performance history')).length;
+      counts['matched to statistics']=matched;
+      const reason=!matched?'No matching names or usernames in the statistics. Check both person columns or choose a people sheet.':
+        q.timing==='around'?'Check for valid weeks before and after the activity or lower the minimum weeks.':
+        q.timing==='day'?'No statistic on the exact activity date. For weekly data, try Same reporting week.':
+        'Check the statistic dates, reporting week and selected columns.';
+      lastKey='';return explain('0 representatives with valid data. '+reason,counts,true);
+    }
+    present();
+   }catch(e){if(ticket===version){lastKey='';if(e.name==='AbortError')notice('Returned to your study without changing matches.');else explain(e.message,counts)}}
+  finally{if(ticket===version)setBusy(false)}
 }
 const fmt=(v,u='',delta=false,precision=2)=>finite(v)?(delta&&v>0?'+':'')+v.toLocaleString(undefined,{maximumFractionDigits:precision})+u:'—';
 const unit=(i,change=false)=>q.stats[i]?.kind==='percentage'?(change?' pp':'%'):'';
 const around=()=>q.stats.length&&q.timing==='around';
 function columns(){
   const head=['Group'];
-  if(!q.stats.length)return [...head,Object.fromEntries(counts)[q.count],'Matches','Reps','Coaches','Per rep',...(q.roster&&q.count==='sessions'?['Eligible','Coverage %']:[]),...q.columns];
+  if(!q.stats.length)return [...head,q.reportSource?q.field:Object.fromEntries(counts)[q.count],'Matches','Reps','Coaches','Per rep',...(q.roster&&q.count==='sessions'?['Eligible','Coverage %']:[]),...q.columns];
   head.push('Activity¹');
   q.stats.forEach(s=>{for(const title of (around()?['Before','After','Change','Valid reps','Improved %','Periods used']:['Value','Valid reps']))head.push(s.name+' · '+title)});
   return head;
@@ -498,7 +825,7 @@ function renderCell(v,i){
   const stride=around()?6:2,j=Math.floor((i-2)/stride),k=(i-2)%stride;
   if(typeof v==='string')return html(v);
   const delta=around()&&i>=2&&k===2;
-  const u=q.stats.length&&i>=2?(k===4?'%':k===0||around()&&k<=2?unit(j,delta):''):!q.stats.length&&i===1&&['percent','ratio'].includes(q.count)?'%':'';
+  const u=q.stats.length&&i>=2?(k===4?'%':k===0||around()&&k<=2?unit(j,delta):''):!q.stats.length&&i===1&&(['percent','ratio'].includes(q.count)||q.reportPercentages?.includes(q.field))?'%':'';
   return '<span class="'+(delta&&v?((q.stats[j].lower?-1:1)*v>0?'positive':'negative'):'')+'">'+fmt(v,q.hidePct&&u==='%'?'':u,delta,Number(q.precision??2))+'</span>';
 }
 function coachMatrix(){
@@ -519,26 +846,74 @@ function disposeStudyView(){
   studyView.dispose?.();session.views.delete(studyView);delete session.onPreferences;studyView=null;
 }
 function chartConfig(){
-  const names=Object.fromEntries(dimensions()),stat=q.stats[q.focus],timeline=q.chart==='timeline';
+  const names=Object.fromEntries(dimensions()),stat=q.stats[q.focus]||q.stats[0],timeline=q.chart==='timeline';
   const correlation=!!stat&&['scatter','bubble'].includes(q.chart);
   const trend=['line','multi-line','area','combo'].includes(q.chart);
   const defaultAxis=trend&&q.activityDate?q.keys.find(calendarAxis)||'week':q.keys[0];
   const axis=timeline?'relative':correlation?'frequency':Object.hasOwn(names,q.chartAxis)?q.chartAxis:defaultAxis;
-  const fallback=timeline||correlation?'overall':q.keys.find(k=>k!==axis&&k!=='overall')||'overall';
+  // A coach or team breakdown should immediately produce separate lines.
+  // Keep individual reps together by default on large rosters.
+  const grouped=q.keys.find(k=>['coach','manager','org','group','type','assigned'].includes(k));
+  const fallback=timeline?grouped||'overall':correlation?'overall':q.keys.find(k=>k!==axis&&k!=='overall')||'overall';
   const split=Object.hasOwn(names,q.chartSeries)?q.chartSeries:fallback;
   const series=split===axis?'overall':split;
-  const name=stat?.name||Object.fromEntries(counts)[q.count];
+  const name=stat?.name||(q.reportSource?q.field:Object.fromEntries(counts)[q.count]+(q.field?' · '+q.field+(q.count==='ratio'&&q.den?' ÷ '+q.den:''):''));
   const measure=stat&&around()&&!timeline?name+' change'+(stat.kind==='percentage'?' (pp)':''):name;
   const key=JSON.stringify([axis,series,q.focus,q.chart==='pie',q.chart==='histogram']);
   return {axis,series,key,measure,stat,correlation,timeline,names};
 }
+// The builder and the viewer derive their field labels from the same projection.
+function chartFields(){
+  const {axis,series,timeline,correlation,names}=chartConfig();
+  if(q.chart==='heat')return '';
+  const numeric=['scatter','bubble'].includes(q.chart);
+  return (timeline||correlation?'':select(numeric||q.chart==='histogram'?'Group points by':q.chart==='pie'?'Slices by':'X axis · categories','chartAxis',[['','Automatic · '+names[axis]],...dimensions()],q.chartAxis||''))+
+    select('One series per','chartSeries',[['','Automatic · '+(series==='overall'?'All together':names[series])],['overall','All together'],...dimensions().filter(([k])=>k!=='overall'&&k!==axis)],q.chartSeries===axis?'overall':q.chartSeries||'');
+}
+function chartGuide(view){
+  const {axis,series,timeline,correlation,names,measure,stat,key}=chartConfig();
+  const custom=q.design?.key===key?q.design.definition:null;
+  const def=view?.current?.def||custom;
+  const type=def?.type||q.chart;
+  const labels=view?.session?.result.columns.map(c=>c.label)||[];
+  const numeric=['scatter','bubble'].includes(type);
+  let x=timeline?'Weeks from coaching':correlation?'Matching activities':numeric?'Matching rows':names[axis];
+  if(timeline&&q.source!=='documented_coaching')x='Weeks from activity';
+  let y=stat&&!stat.name?'Choose a statistic':measure;
+  let color=series==='overall'?'All together':names[series];
+  if(timeline&&q.controls)color=series==='overall'?'Matched vs. no match':color+' and match status';
+  if(custom){
+    if(def.x?.startsWith('value:'))x=labels[Number(def.x.slice(6))]||def.xLabel||'Custom measure';
+    else if(def.x==='xValue')x=correlation?'Matching activities':timeline?'Week offset':'Matching rows';
+    else if(def.x==='date')x='Date';
+    else if(!timeline)x=names[axis];
+    y=def.y?.map(i=>labels[i]).filter(Boolean).join(' + ')||def.yLabel||y;
+    if(def.secondary===false)color='All together';
+  }
+  let fields=[['X axis',x],['Y axis',y],['Series',color]];
+  if(type==='pie')fields=[['Slices',x],['Size',y],['Split by',color]];
+  else if(type==='histogram')fields=[['X · bins',y],['Y axis','Number of values'],['Series',color]];
+  else if(type==='heat')fields=[['Columns','Coaching type'],['Rows','Coach'],['Color',y]];
+  else if(type==='heatmap')fields=[['Columns',x],['Rows',color],['Color',y]];
+  else if(type==='bubble')fields.push(['Bubble size',labels[def?.bubble]|| (correlation?'Matching activities':'Matching rows')]);
+  else if(type==='box')fields[1]=['Y · spread',y];
+  else if(def?.horizontal&&type.includes('bar'))fields=[['X axis',y],['Y axis',x],['Series',color]];
+  const visible=view?.current?.visible||[];
+  let example='';
+  if(!['pie','heat','heatmap','box'].includes(type)){
+    const line=visible.find(s=>s.points.some(p=>finite(p.value))),point=line?.points.find(p=>finite(p.value));
+    if(point){
+      const val=point.value.toLocaleString(undefined,{maximumFractionDigits:2})+(def.format==='percent'&&type!=='histogram'?'%':'');
+      example='<small><b>Example point</b> '+html(line.name)+' · '+html(point.label)+' → <strong>'+html(val)+'</strong></small>';
+    }
+  }
+  return '<div class="ri-chart-map" aria-label="Chart fields" aria-live="polite">'+fields.map(([k,v])=>'<div><b>'+html(k)+'</b><span>'+html(v||'Choose a field')+'</span></div>').join('')+example+'</div>';
+}
 function plotShell(){
-  if(q.chart==='heat')return '<section class="ri-step ri-plot">'+coachMatrix()+'</section>';
-  const {axis,series,correlation,timeline,names}=chartConfig();
-  return '<section class="ri-step ri-plot"><div class="ri-row ri-axes">'+
-    (timeline||correlation?'':select('Horizontal axis','chartAxis',[['','Automatic · '+names[axis]],...dimensions()],q.chartAxis||''))+
-    select('One series per','chartSeries',[['','Automatic · '+(series==='overall'?'All together':names[series])],['overall','All together'],...dimensions().filter(([k])=>k!=='overall'&&k!==axis)],q.chartSeries===axis?'overall':q.chartSeries||'')+
+  if(q.chart==='heat')return '<section class="ri-step ri-plot">'+chartGuide()+coachMatrix()+'</section>';
+  return '<section class="ri-step ri-plot"><div class="ri-row ri-axes">'+chartFields()+
     button('expandChart','Expand chart')+button('designChart','Chart designer')+button('resetChart','Reset chart')+'</div>'+
+    '<div id="ri-chart-fields">'+chartGuide()+'</div>'+
     '<p class="ri-series-hint">'+(q.design?.key===chartConfig().key?'<strong>Custom '+html(q.design.definition.type)+' chart</strong> · ':'')+'Search the series list, select individual lines or choose Only to isolate one. The table keeps every group.</p>'+
     '<div id="ri-viewer"></div></section>';
 }
@@ -629,8 +1004,8 @@ function studyProjection(c,all){
     if(q.chart==='box')caption+=' · Distribution across '+(stat&&q.weight==='event'?'events':'representatives');
   }
   const type=timeline?'line':q.chart==='rank'?'bar':q.chart;
-  const percent=stat?stat.kind==='percentage'&&(!paired||timeline):['percent','ratio'].includes(q.count);
-  const title=q.title||stat?.name||labelSource(q.source);
+  const percent=stat?stat.kind==='percentage'&&(!paired||timeline):['percent','ratio'].includes(q.count)||q.reportPercentages?.includes(q.field);
+  const title=q.title||stat?.name||I.label(q.source);
   const id='study:'+q.id+':'+result.at+':'+researchHashText(JSON.stringify([c.key,q.weight,type,result.scope]));
   const item={id,title,studyChart:true,studyScope:result.scope,studyCaption:caption,groupField:xLabel,outputType:type,sort:'source',showPercent:percent};
   const projection={data,columns:columns.map(label=>({label})),hasSecondary:!!data.some(r=>r.secondary),renderedAt:result.at};
@@ -649,15 +1024,30 @@ function paintStudy(all){
   }
   const session=A.viewerSession(item,projection);
   const design=q.design?.key===c.key?q.design.definition:null;
+  // Fit all lines together so hiding a series keeps the original scale.
+  let axisMin=null;
+  if(c.timeline&&!design){
+    let lo=Infinity,hi=-Infinity;
+    for(const row of projection.data){
+      const v=row.values[0];if(!finite(v))continue;
+      lo=Math.min(lo,v);hi=Math.max(hi,v);
+    }
+    if(lo>0&&hi>lo){
+      const pad=(hi-lo)*.15,step=10**Math.floor(Math.log10(pad));
+      if(step>0)axisMin=Math.max(0,Math.floor((lo-pad)/step)*step);
+    }
+  }
   session.definition=design?A.normalize({...design,researchId:item.id},item,projection):
-    {...session.definition,type:type==='bar'&&projection.hasSecondary?'grouped-bar':type,xLabel,
+    {...session.definition,axisMin,type:type==='bar'&&projection.hasSecondary?'grouped-bar':type,xLabel,
       yLabel:type==='histogram'?'Count':yLabel,x:['scatter','bubble'].includes(type)?'xValue':'label',decimals:2};
   if(q.chartViews?.[c.key])session.preferences=A.viewerPreferences(q.chartViews[c.key]);
   session.onPreferences=prefs=>{
     q.chartViews??={};
     q.chartViews[c.key]={...prefs,selectedPoint:null};
+    queueMicrotask(()=>{if(studyView?.session===session&&$('#ri-chart-fields'))$('#ri-chart-fields').innerHTML=chartGuide(studyView)});
   };
   studyView=A.mountViewer(target,session,true);
+  if($('#ri-chart-fields'))$('#ri-chart-fields').innerHTML=chartGuide(studyView);
 }
 function designStudy(){
   if(!studyView)return notice('Choose a chart with data first.');
@@ -731,7 +1121,7 @@ function present(){
   const all=resultTable(['overall'])[0],control=q.controls&&q.stats.length?resultTable(['overall'],true)[0]:null;
   rows=resultTable(q.keys);
 
-  if(!all){frame('<h2>No qualifying activity</h2><p>Review your dates, source columns and phrase conditions.</p>',button('edit','Edit question'));return}
+  if(!all)return explain('No rows matched. Check the selected dates, people and filters.');
   const s=all.stats[q.focus],c=control?.stats[q.focus],d=around(),m=q.stats[q.focus];
   const total=s?result.events.length:all.counts.records;
   const summary=s?(m.name+' · '+s.n+' representatives with valid data. '+(d?s.improved+' improved, '+s.declined+' declined and '+(s.n-s.improved-s.declined)+' were unchanged. '+s.partial+' partial comparisons. ':'')+
@@ -741,15 +1131,15 @@ function present(){
     [['Result',fmt(all.value)],['Matching rows',total],['Representatives',all.counts.n],['Coaches',all.counts.coaches],['Per rep',fmt(all.counts.per)],...(q.roster&&q.count==='sessions'?[['Coached',fmt(all.counts.coverage,'%')]]:[])];
   const chartTypes=allowedCharts();
   if(!chartTypes.some(a=>a[0]===q.chart))q.chart='bar';
-  frame('<h1>'+html(q.title||m?.name||labelSource(q.source))+'</h1><p>'+html(description())+'</p>'+
+  frame('<h1>'+html(q.title||m?.name||I.label(q.source))+'</h1><p>'+html(description())+'</p>'+
    '<div class="ri-metrics">'+cards.map(([k,v])=>'<button data-act="detail" data-i="all"><small>'+k+'</small><strong>'+v+'</strong></button>').join('')+'</div>'+
    '<p id="ri-finding">'+html(summary)+'</p>'+button('copy','Copy finding')+button('exclusions','Exclusions ('+result.excluded.length+')')+
    (c?button('detail','Inspect comparison group','','control'):'')+
-   '<section class="ri-step">'+breakdown()+'<div class="ri-row">'+select('View','display',displayModes,q.display)+(hasPlot()?select('Chart','chart',chartTypes,q.chart):'')+(q.stats.length>1?select('Featured statistic','focus',q.stats.map((t,j)=>[j,t.name]),q.focus):'')+(s?select('Average by','weight',weights.filter(([k])=>!['volume','combined'].includes(k)||q.stats.every(a=>a.denominator)),q.weight):select('Extra columns','columns',heads(q.source),q.columns,true))+'</div></section>'+
+   '<section class="ri-step">'+(q.reportSource?select('Chart a report column','reportField',(q.reportColumns||heads(q.source)).filter(k=>!['Representative','Coach','Winner'].includes(k)),q.field):'')+breakdown()+'<div class="ri-row">'+select('View','display',displayModes,q.display)+(hasPlot()?select('Chart','chart',chartTypes,q.chart):'')+(q.stats.length>1?select('Featured statistic','focus',q.stats.map((t,j)=>[j,t.name]),q.focus):'')+(s?select('Average by','weight',weights.filter(([k])=>!['volume','combined'].includes(k)||q.stats.every(a=>a.denominator)),q.weight):select('Extra columns','columns',heads(q.source),q.columns,true))+'</div></section>'+
     (hasPlot()?plotShell():'')+
     resultList()+
    '<small>'+html(new Date(result.at).toLocaleString())+' · '+result.duplicates+' duplicate sessions skipped. '+(s?'¹ Matching activity per selected reference. Overlapping groups can share representatives. Overall is calculated separately.':'')+'</small>',
-   button('edit','Edit')+button('save','Save study')+button('run','Refresh')+button('export','Export','primary'));
+   (q.reportSource?'':button('scoreStudy','Use in Back Office'))+button('save','Save study')+button('run','Refresh')+button('export','Export','primary'),'results');
   host.dataset.page='results';paintStudy(all);if(snapshot)notice('Saved snapshot · '+new Date(result.at).toLocaleString());
   drawTable();
 }
@@ -757,11 +1147,14 @@ function drawTable(){
   const el=$('#ri-data');if(!el)return;
   if(q.display==='records')return drawRecords(el);
   const head=columns(),ranked=q.display==='ranked';
+  const simple=q.stats.length===1&&!!q.stats[0].name,metric=simple?q.stats[0].name:'';
+  if(simple)for(let i=2;i<head.length;i++)head[i]=head[i].slice(metric.length+3);
+  if(q.keys.length===1)head[0]=Object.fromEntries(dimensions())[q.keys[0]]||'Group';
   el.classList.toggle('ri-wrap',!!q.wrap);el.classList.toggle('ri-compact',!!q.compact);
   filtered=(ranked?rankedGroups():rows.map((r,i)=>({i,r,v:cells(r)}))).filter(({r,v})=>E.fold(v[0]).includes(E.fold(search))&&(ranked||search||!r.path.some((_,j)=>collapsed.has(JSON.stringify(r.path.slice(0,j))))));
   if(sortBy>=0)filtered.sort((a,b)=>(finite(a.v[sortBy])&&finite(b.v[sortBy])?a.v[sortBy]-b.v[sortBy]:String(a.v[sortBy]??'').localeCompare(String(b.v[sortBy]??''),undefined,{numeric:true}))*(ascending?1:-1));
   page=Math.max(0,Math.min(page,Math.ceil(filtered.length/60)-1));
-  el.innerHTML='<div class="ri-scroll"><table><thead><tr>'+(ranked?'<th>Rank</th>':'')+head.map((h,i)=>'<th>'+button('sort',h,'',i)+'</th>').join('')+'</tr></thead><tbody>'+
+  el.innerHTML='<div class="ri-scroll"><table>'+(simple?'<caption>'+html(metric)+'</caption>':'')+'<thead><tr>'+(ranked?'<th>Rank</th>':'')+head.map((h,i)=>'<th>'+button('sort',h,'',i)+'</th>').join('')+'</tr></thead><tbody>'+
     filtered.slice(page*60,page*60+60).map(({r,i,v,rank})=>'<tr data-act="detail" data-i="'+i+'">'+(ranked?'<td>'+rank+'</td>':'')+v.map((x,j)=>'<td>'+(j?renderCell(x,j):(r.depth<q.keys.length-1?button('collapse',collapsed.has(JSON.stringify(r.path))?'+':'−','',i):'')+button('detail',x,'',i))+'</td>').join('')+'</tr>').join('')+
     '</tbody>'+(q.totals?'<tfoot><tr>'+(ranked?'<td></td>':'')+cells(resultTable(['overall'])[0]).map((x,i)=>'<td>'+renderCell(x,i)+'</td>').join('')+'</tr></tfoot>':'')+'</table></div>'+pagination(filtered.length);
 }
@@ -801,7 +1194,7 @@ function archive(key,value){
 }
 async function save(){
   const a=read('items'),old=a.find(s=>s.id===q.id),study=clone(q);
-  study.title=study.title.trim()||q.stats[0]?.name||labelSource(q.source)+' · '+Object.fromEntries(counts)[q.count];
+  study.title=study.title.trim()||q.stats[0]?.name||I.label(q.source)+' · '+Object.fromEntries(counts)[q.count];
   const item={id:q.id,q:study,star:old?.star,updated:Date.now(),runs:old?.runs||[]};
   if(snapshot&&host.dataset.page==='results'&&result?.scope===scope()){
     const run=item.runs.find(r=>r.key===snapshot);
@@ -818,8 +1211,8 @@ function savedTime(value){
 }
 function savedEntries(){
   const favorites=new Set(read('advancedStars'));
-  const studies=read('items').map(item=>({item,kind:'study',id:item.id,title:item.q.title,folder:item.q.folder||'General',source:labelSource(item.q.source),star:item.star,updated:item.updated}));
-  const advanced=(state.researchItems||[]).map(item=>({item,kind:'advanced',id:item.id,title:item.title||'Untitled research',folder:item.questionKind||item.outputType||'Analysis',source:labelSource(item.source),star:favorites.has(item.id),updated:Date.parse(item.renderedResult?.renderedAt)||0}));
+  const studies=read('items').map(item=>({item,kind:'study',id:item.id,title:item.q.title,folder:item.q.folder||'General',source:I.label(item.q.source),star:item.star,updated:item.updated}));
+  const advanced=(state.researchItems||[]).map(item=>({item,kind:'advanced',id:item.id,title:item.title||'Untitled research',folder:item.questionKind||item.outputType||'Analysis',source:I.label(item.source),star:favorites.has(item.id),updated:Date.parse(item.renderedResult?.renderedAt)||0}));
   return [...studies,...advanced];
 }
 function studyCard(entry){
@@ -928,7 +1321,7 @@ async function getRun(k){
 }
 function sheets(notes){
   const events=result.events.filter(e=>e.match),items=[...result.anchors,...result.controls];
-  return {'Summary':[[q.title||labelSource(q.source)],[$('#ri-finding').textContent],[description()],[result.at]],
+  return {'Summary':[[q.title||I.label(q.source)],[$('#ri-finding').textContent],[description()],[result.at]],
     'Results':tableData(),...(q.controls?{'Comparison':[columns(),...E.table(result,q,['rep'],true).map(cells)]}:{}),
     'Periods':[['Rep','Activity date','Group','Measure','Window','Period start','Value','Numerator','Denominator','Reason'],...items.flatMap(e=>e.w.flatMap((w,i)=>periodRows(w).map(a=>[e.rep,E.date(e.t),e.control?'No match':'Match',q.stats[i].name,...a])))],
     'Calculations':[['Rep','Coach','Date','Measure','Before','After','Change','Notes'],...items.flatMap(e=>e.w.map((w,i)=>[e.rep,e.coach,E.date(e.t),q.stats[i].name,w.b,w.y,w.change,w.issue||[w.partial?'Partial':'',w.gaps?w.gaps+' gaps':'',e.overlap?'Overlapping windows':''].filter(Boolean).join(' · ')]))],
@@ -942,7 +1335,7 @@ function exportMenu(){
 async function exportStudy(a){
   const notes=$('#ri-notes').checked;host.querySelector('dialog').close();
   if(result.scope!==scope())throw Error('The view changed. Reopen Research.');
-  const name=q.title||q.stats[q.focus]?.name||labelSource(q.source);
+  const name=q.title||q.stats[q.focus]?.name||I.label(q.source);
   notice('Preparing export…');await yieldToBrowser();
   if(a==='xlsx')return ResearchFiles.xlsx(name,sheets(notes));
   const plot=host.querySelector('.ri-plot'),cards=host.querySelector('.ri-metrics');
@@ -951,26 +1344,86 @@ async function exportStudy(a){
   return ResearchFiles.report(a,name,description()+' '+$('#ri-finding').textContent,visual,['cards','plot'].includes(a)||q.display==='cards'&&a!=='tableImage'?[]:tableData(),scope);
 }
 function change(el){
+  if(el.dataset.file!==undefined)return addFiles(el);
+  if(el.dataset.across){
+    const key=el.dataset.across,src=selectedSource(key);
+    q.across??={};q.across[src]=el.checked;
+    selectSource(key,src);return edit();
+  }
+  if(el.dataset.header){
+    const key=el.dataset.header,src=selectedSource(key),n=Number(el.value);
+    if(!Number.isInteger(n)||n<1||n>Number(el.max))return notice('Choose an existing row of column headings.');
+    q.sheetRows??={};q.sheetRows[src]=n;
+    for(const owner of [q,...q.stats].filter(x=>x.source===src)){
+      delete owner.personMode;delete owner.personField;delete owner.coachField;delete owner.dateColumn;delete owner.weekLabel;
+      if(owner===q)delete q.activityDate;
+    }
+    if(q.peopleSource===src){delete q.peopleName;delete q.peopleUser;delete q.peopleCoach}
+    cache.clear();return edit();
+  }
+  if(el.dataset.list){
+    const path=el.dataset.list.split('.'),last=path.pop();
+    const obj=path.reduce((r,n)=>r[n],path[0]==='draft'?{draft}:q);
+    obj[last]=[...el.closest('details').querySelectorAll('[data-list]:checked')].map(c=>c.value);
+    el.closest('details').querySelector('summary span').textContent=obj[last].length+' selected';
+    choices=[];
+    if(path[0]!=='draft'){rememberDraft();$('#ri-summary').textContent=description()}
+    return;
+  }
   const key=el.dataset.k;if(!key)return;
   const value=el.multiple?[...el.selectedOptions].map(o=>o.value):el.type==='checkbox'?el.checked:el.type==='number'?Number(el.value):el.value;
   const path=key.split('.'),[kind,idx,field]=path;
+  if(kind==='reportField'){
+    q.field=value;
+    for(const e of result.events)e.numeric=number(e.raw[value]);
+    tableCache.delete(result);delete q.design;lastKey='';sortBy=-1;present();return;
+  }
   if(kind==='pick'){value?selected.add(idx):selected.delete(idx);return}
   if(kind==='type'){q.types=q.types.filter(t=>t.id!==idx);if(value)q.types.push(read('types').find(t=>t.id===idx));return edit()}
-  if(kind==='map'){saveResearchSourceMapping(q.source,{...researchSourceMappings()[q.source],[idx]:value});cache.clear();return edit()}
+  if(kind==='source'||kind==='peopleSource'||kind==='stats'&&field==='source'){
+    selectSource(key,value);return edit();
+  }
   const k=path.pop(),obj=path.reduce((r,n)=>r[n],{...q,draft});
   if(path.length)obj[k]=value;else q[k]=value;
   if(kind==='draft'){
-    if(idx==='source'){draft.fields=textFields(value);const target=host.querySelector('[data-k="draft.fields"]');target.innerHTML=options(heads(value),draft.fields)}
+    if(idx==='source'){draft.fields=textFields(value);return typeScreen(draft.id,returnToEditor,draft)}
     return;
   }
   choices=[];
+  if(kind==='grain'){
+    if(value==='one')q.oneRow=(I.info(q.source,q)?.header||0)+1;
+    q.keys=[value==='rows'?'entry':'rep'];
+    q.anchor=value==='rows'?'all':'first';
+  }
   if(kind==='roster')q.complete=false;
-  if(kind==='timing'){q.offset=0;if(value!=='around'&&q.chart==='timeline')q.chart='bar'}
+  if(['personMode','personField','peopleSource','peopleName','peopleUser','maxDifference'].includes(k))delete q.nameDecisions;
+  if(kind==='timing'){
+    q.offset=0;if(value!=='around'&&q.chart==='timeline')q.chart='bar';
+    if(value==='around')q.chart='timeline';
+    if(value==='person'){q.controls=false;q.anchor='first'}
+  }
+  const owner=kind==='stats'?q.stats[idx]:q;
+  if(k==='personMode'){
+    const h=heads(owner.source);
+    owner.personField=I.find(h,value)||'';
+  }
+  if(kind==='stats'&&field==='name'){
+    const title=host.querySelector('[data-stat-label="'+idx+'"]');
+    if(title)title.textContent='Statistic '+(Number(idx)+1)+(value?' · '+value:'');
+    if($('#ri-chart-fields'))$('#ri-chart-fields').innerHTML=chartGuide();
+  }
+  if(kind==='stats'&&field==='calculation'){
+    Object.assign(owner,{name:value==='count'?'Matching rows':'',field:'',kind:value==='ratio'?'percentage':'number',custom:value==='ratio'});
+    for(const prop of ['statistic','metricId','numerator','denominator','aggregate'])delete owner[prop];
+  }
+  if(kind==='stats'&&field==='field'){
+    owner.name=value;owner.kind=isDatedStatsSource(owner.source)?datedStatsConfig(owner.source).fields[value]?.kind||'number':'number';
+  }
   if(kind==='display'){page=0;search='';sortBy=-1}
   if(field==='dateColumn'&&kind==='stats')delete q.stats[idx].weekLabel;
-  if(kind==='source'){delete q.activityDate;delete q.recordFields;q.roster='';q.filters=[];q.types=[];q.field='';q.columns=[];q.complete=false;q.keys=['rep']}
+
   if(['start','end'].includes(key))q.complete=false;
-  if(kind==='stats'&&field==='source')q.stats[idx]={source:value,name:'',field:''};
+
   if(['numerator','denominator'].includes(field)){
     const s=q.stats[idx];s.custom=true;delete s.metricId;delete s.statistic;s.field='';s.kind='percentage';if(!s.name&&s.numerator&&s.denominator)s.name=s.numerator+' rate';
   }
@@ -982,14 +1435,18 @@ function change(el){
     present();scroller().scrollTop=top;return;
   }
   if(el.matches('select:not([multiple])')||kind==='controls')edit();
-  else $('#ri-summary').textContent=description();
+  else {$('#ri-summary').textContent=description();rememberDraft()}
 }
 async function action(a,i){
   const items=read('items'),item=items.find(x=>x.id===i);
   switch(a){
-    case 'resume':q=JSON.parse(sessionStorage.getItem(pref+'draft'));result=null;return edit();
+    case 'browsePeople':return browsePeople();
+    case 'resetNames':delete q.nameDecisions;lastKey='';cache.clear();return edit();
+    case 'resume':q=clone(drafts().find(d=>d.q.id===i).q);result=null;lastKey='';return edit();
     case 'start':return start(i);
     case 'home':return home();
+    case 'office':return openOffice();
+    case 'scoreStudy':return scoreStudy();
     case 'classic':return classic();
     case 'saved':return enterLibrary();
     case 'back':return back();
@@ -1024,7 +1481,7 @@ async function action(a,i){
       const ids=state.researchItems.filter(t=>!t.renderedResult?.inputKey||t.renderedResult.inputKey!==researchSnapshotKey(t)).map(t=>t.id);
       return ids.length?runAdvanced(ids):notice('All saved advanced results are current.');
     }
-    case 'cancel':version++;return edit();
+    case 'cancel':version++;setBusy(false);notice('Calculation stopped. Your selections are saved.');return;
     case 'expandChart':return studyView?window.AllStarCharts.openViewer(studyView.session.key,studyView.session):notice('Choose a chart with data first.');
     case 'designChart':return designStudy();
     case 'resetChart':{
@@ -1033,6 +1490,7 @@ async function action(a,i){
       q.chartViews={[chartConfig().key]:{}};
       present();scroller().scrollTop=top;return;
     }
+    case 'inspect':return present();
     case 'edit':return edit();
 
 
@@ -1063,16 +1521,17 @@ async function action(a,i){
     case 'choose':{
       const [at,j]=i.split(':').map(Number),m=clone(choices[j].m);
       if(at>=0&&m.source===q.stats[at].source){
-        const {dateColumn,weekLabel,offsetDays}=q.stats[at];Object.assign(m,{dateColumn,weekLabel,offsetDays});
+        const {dateColumn,weekLabel,offsetDays,personMode,personField,coachField}=q.stats[at];Object.assign(m,{dateColumn,weekLabel,offsetDays,personMode,personField,coachField});
       }
       if(m.model){
         const c=state.models.find(v=>v.id===m.model)?.criteria?.find(v=>v.id===m.criterion);
         const linked=c?.datedStatsMetricId&&state.metrics.find(v=>v.id===c.datedStatsMetricId);
-        if(linked&&at>=0){
-          q.stats[at]={...linked,metricId:linked.id,name:m.name+' · underlying '+linked.name};return edit();
+        if(linked){
+          Object.assign(m,linked,{metricId:linked.id,name:m.name+' · underlying '+linked.name});
+          delete m.model;
         }
       }
-      if(m.model||m.metricId&&at<0){
+      if(m.model||m.metricId&&at<0&&!heads(m.source).length){
         sessionStorage.setItem(pref+'draft',JSON.stringify(q));
         const field=m.model?'model('+JSON.stringify(m.model)+','+JSON.stringify(m.criterion)+')':'@'+m.metricId;
         classic();if(isDatedStatsSource(m.source)&&m.metricId){openDatedStatsResearchEditor(null,m.source,{title:m.name,datedStats:{metricId:m.metricId,mode:'fixed'}});return markWeekly()}
@@ -1082,7 +1541,12 @@ async function action(a,i){
       if(at<0&&m.source===q.source&&!m.metricId&&!Array.isArray(m.denominator)){
         q.field=m.field||m.numerator;q.den=m.denominator||'';if(m.denominator)q.count='ratio';
         else if(!['sum','average','ratio','formula','distinct'].includes(q.count))q.count='distinct';
-      }else if(at<0){q.stats.push(m);q.chart='timeline'}else q.stats[at]=m;
+      }else if(at<0){
+        if(!q.stats.length&&(!dateColumn(q.source)||!dateColumn(m.source))){q.timing='person';q.controls=false;q.anchor='first';q.offset=0}
+        if(!q.field&&['sum','average','ratio','formula','distinct'].includes(q.count))q.count='records';
+        q.stats.push(m);q.chart=q.timing==='around'?'timeline':'bar';
+        edit();host.querySelector('[data-stat-label="'+(q.stats.length-1)+'"]')?.scrollIntoView({block:'center'});return;
+      }else q.stats[at]=m;
       return edit();
     }
     case 'saveMetric':{
@@ -1130,12 +1594,18 @@ host.addEventListener('click',guard(async e=>{
 host.addEventListener('change',guard(e=>{
   const key=e.target.dataset.advancedCheck;
   if(key!==undefined){if(e.target.checked)advancedSelection.add(key);else advancedSelection.delete(key)}
+  else if(pageName()!=='saved')return change(e.target);
   else change(e.target);
   if(pageName()==='saved')updateSelection();
 }));
 host.addEventListener('input',guard(e=>{
   const el=e.target;
   if(el.dataset.find!==undefined)return suggest(el);
+  if(el.hasAttribute('data-column-filter')){
+    for(const label of el.closest('details').querySelectorAll('.tick'))label.hidden=!E.fold(label.textContent).includes(E.fold(el.value));
+    return;
+  }
+  if(el.dataset.header||el.dataset.file)return;
   if(el.id==='ri-search'){search=el.value;page=0;return drawTable()}
   if(el.id==='ri-library'){libraryQuery=el.value;libraryLimit=24;return refreshShelf()}
   if(el.matches('textarea,input:not([type=checkbox]):not([type=date])'))change(el);
@@ -1150,13 +1620,19 @@ host.addEventListener('keydown',e=>{
   if(e.key==='Enter'&&i<0){e.preventDefault();buttons[0]?.click()}
 });
 function invalidate(){
+  host.querySelector('#ri-name-review')?.close();
+  office=null;
+  for(const [id,tab] of I.books)if(tab.fixed)I.books.delete(id);
   version++;cache.clear();result=null;lastKey='';selected.clear();rows=[];filtered=[];
-  if(!host.hidden&&modal.classList.contains('open')){home();notice('Data view changed. Reopen or rerun your study.')}
+  if(!host.hidden&&modal.classList.contains('open')){
+    if(q&&['new','results'].includes(pageName())){history.length=0;edit();notice('Data view changed. Your selections are saved. Run again to refresh.')}
+    else {home();notice('Data view changed. Reopen or rerun your study.')}
+  }
 }
 window.addEventListener('coachtools:scope-updated',invalidate);
 window.addEventListener('coachtools:data-updated',invalidate);
 new MutationObserver(()=>{
-  if(!modal.classList.contains('open')&&!host.hidden){version++;disposeStudyView();resetNavigation();host.hidden=true;modal.classList.remove('studio');host.replaceChildren()}
+  if(!modal.classList.contains('open')&&!host.hidden){version++;host.querySelector('#ri-name-review')?.close();disposeStudyView();resetNavigation();host.hidden=true;modal.classList.remove('studio');host.replaceChildren()}
 }).observe(modal,{attributes:true,attributeFilter:['class']});
 for(const target of [modal,$('#researchEditorModal')])new MutationObserver(records=>{
   if(target.classList.contains('open')&&records.some(r=>!r.oldValue?.split(/\s+/).includes('open')))maximize(target);

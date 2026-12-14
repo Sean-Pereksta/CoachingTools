@@ -9,11 +9,21 @@ function weeklyDirectoryRevision(){
   if(directory!==weeklyStatsDirectory){weeklyStatsDirectory=directory;weeklyStatsDirectoryRevision=directory?.snapshot().revision||0;}
   return weeklyStatsDirectoryRevision;
 }
-window.addEventListener?.('coachtools-stats-directory-change',()=>{
+// The directory's IndexedDB read can complete while the portable file is
+// still loading its remaining scripts. Coalesce early updates until they exist.
+let weeklyRefreshPending=false;
+function refreshWeeklyDirectory(){
+  if(window.document?.readyState==='loading'){
+    if(!weeklyRefreshPending) window.addEventListener('DOMContentLoaded',refreshWeeklyDirectory,{once:true});
+    weeklyRefreshPending=true;
+    return;
+  }
+  weeklyRefreshPending=false;
   weeklyStatsDirectory=undefined;weeklyIdentityContexts.clear();bumpVersion('mappings');invalidateRosterIndex('Stats directory changed');
   markDataIndexDirty('Stats directory changed',{sources:allSourceKeys()});
   renderCategorizedSummary();
-});
+}
+window.addEventListener?.('coachtools-stats-directory-change',refreshWeeklyDirectory);
 function weeklyIdentityContext(source){
   const data=state.data[source]||{}, directory=window.CoachToolsStatsDirectory;
   const signature=[state.sourceMeta[source]?.sourceVersion||0,state.versions?.roster||0,state.versions?.aliases||0,state.versions?.teams||0,state.versions?.mappings||0,weeklyDirectoryRevision(),data.config?.repField||'',data.config?.coachField||'',data.config?.dateField||''].join('|');

@@ -595,7 +595,7 @@
 
   const api = {
     VERSION, createConfig, createTeam, createStat, normalizeConfig, validateConfig,
-    normalizeName, normalizeDate, parsePhrases, prepareRun, buildReport
+    normalizeName, normalizeDate, parsePhrases, prepareRun, buildReport, findChoices
   };
   root.RetailBackOfficeCore = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

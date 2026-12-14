@@ -266,9 +266,9 @@
     dialog.showModal();
   }
 
-  function mount(container, { config, workbooks = [], stored = {}, onChange, onLoadStored, onSave } = {}) {
+  function mount(container, { config, workbooks = [], stored = {}, onChange, onLoadStored, onSave, sources = root.RetailBackOfficeSources } = {}) {
     const core = root.RetailBackOfficeCore;
-    const sources = root.RetailBackOfficeSources;
+
     const usableBooks = workbooks.filter(book => book.sheets.length);
     const storedSamples = { ...stored };
     const storedStatus = new Map();

@@ -8,7 +8,7 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
   p.on('pageerror',e=>errors.push(e.message));p.setDefaultTimeout(12000);
   await p.goto(require('node:url').pathToFileURL(path.resolve(__dirname,'..',process.env.STUDIO_PORTABLE?'dist/All-Star-Portable.html':'allstar.html')).href);
   await p.waitForFunction(()=>state.startup.completed);
-  await p.evaluate(()=>{
+  const loadWeeklyData=()=>p.evaluate(()=>{
   const headers=['Representative','Coach','Coaching Date','Coaching Description','Region','Session ID'];
   const events=[['John Doe','Coach A','2026-11-11','Appointment Rate appointment rate','West','a'],['John Doe','Coach A','2026-11-15','other','West','b'],['Jane Smith','Coach B','2026-11-12','Appointment Rate','East','c']];
   state.data.documented_coaching={headers,rows:events.map(row=>Object.fromEntries(headers.map((h,i)=>[h,row[i]])))};
@@ -17,15 +17,45 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
   const config=AllStarDatedStats.defaultConfig('weeklyRetail',h,rows);config.calendar={reviewed:true,frequency:'week',label:'beginning'};
   state.data.weeklyRetail={headers:h,rows,config};
   });
+  await loadWeeklyData();
   const click=(a,i='')=>p.locator('#ri [data-act="'+a+'"]'+(i?'[data-i="'+i+'"]':'')).first().click(),field=k=>p.locator('#ri [data-k="'+k+'"]');
   await p.locator('[data-as-section="Research"]').first().click();
   assert(await p.locator('#researchModal').evaluate(el=>el.classList.contains('rwWorkspaceFullscreen')));
-  await click('start','impact');await click('newType');await field('draft.name').fill('AR');await field('draft.terms').fill('Appointment Rate');await click('saveType');
+   // Run a real saved Back Office scoring rule over All-Star data.
+ await p.evaluate(()=>{
+   const source={kind:'stored',dataset:'research-source:documented_coaching',fields:{name:'Representative'}};
+   const report={id:'team-run',name:'Team report',version:1,teams:[{id:'service',name:'Service',source,statIds:['contacts']}],
+     stats:[{id:'contacts',name:'Sessions',calculation:'count',source}]};
+   RetailBackOfficeRuleLibrary.createLibrary().save(report);
+ });
+ await click('office');
+ await p.locator('#rbo-open-build').click();
+ assert.equal(await p.locator('#rbo-name').inputValue(),'Team report');
+ assert.equal(await p.locator('.rbo-editor-step').count(),3);
+ await p.locator('.rbo-editor-step').nth(1).click();
+ await p.locator('.rbo-editor-step').nth(2).click();
+ await p.locator('#rbo-name').fill('Service report');await p.locator('#rbo-save').click();
+ await p.locator('#rbo-nav-run').click();
+ await p.locator('#rbo-run').click();
+ await p.locator('#rbo-chart-results').waitFor({state:'visible'});
+ assert.match(await p.locator('#rbo-rankings').innerText(),/John Doe/);
+ const [excel]=await Promise.all([p.waitForEvent('download'),p.locator('#rbo-export-results').click()]);
+ assert.match(excel.suggestedFilename(),/xlsx/i);
+ await p.locator('#rbo-chart-results').click();await p.locator('#ri-data').waitFor();
+ await field('reportField').selectOption('Sessions');await field('chart').selectOption('pie');
+ assert.match(await p.locator('#ri-data').innerText(),/John Doe\s+2/);
+ await click('back');
+ assert(await p.locator('#rbo-rankings').isVisible());
+ await click('back');
+ await click('start','impact');await click('newType');await field('draft.name').fill('AR');await field('draft.terms').fill('Appointment Rate');await click('saveType');
   await p.locator('[data-find="0"]').fill('Cash');await p.locator('#ri .ri-options button').filter({hasText:'Cash / Consumer Appointment Rate'}).first().click();
+  assert.match(await p.locator('#ri-chart-fields').innerText(),/Weeks from coaching[\s\S]*Cash/);
   await field('start').fill('2026-11-01');await field('end').fill('2026-11-30');await field('controls').check();await field('complete').check();
   await click('run');
   assert.match(await p.locator('#ri-finding').innerText(),/1 eligible/);
   await field('keys.0').selectOption('coach');
+  assert.match(await p.locator('#ri-chart-fields').innerText(),/Coach on activity[\s\S]*Example point/);
+  assert.match(await p.locator('#ri [data-k=chartSeries] option:checked').innerText(),/Coach on activity/);
   assert.match(await p.locator('#ri-data').innerText(),/\+3\.2 pp/);
   await click('save');await p.waitForFunction(()=>document.querySelector('#ri [role=status]').textContent.startsWith('Saved'));
   await click('detail','0');assert.match(await p.locator('#ri dialog').innerText(),/2 gaps/);await click('dismiss');
@@ -85,8 +115,8 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
  await click('home');await click('start','impact');
  await field('title').fill('Weekly coaching');
  await field('timing').selectOption('week');
- const rate=p.locator('#ri details').filter({hasText:'Divide two columns'}).first();
- await rate.locator('summary').click();
+ await field('stats.0.calculation').selectOption('ratio');
+
  await field('stats.0.numerator').selectOption('Consumer Appointments');
  await field('stats.0.denominator').selectOption('Consumer Opportunities');
  await field('stats.0.dateColumn').selectOption('Week Ending');
@@ -177,6 +207,145 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
  assert.equal(await count(),'1 of 32');
  assert.equal(await viewer.locator('[data-chart-path]').count(),1);
  await viewer.locator('[data-v-show]').click();assert.equal(await count(),'32 of 32');
+  // Workbook selection, username crosswalk and recovery after a zero-match run.
+ await click('home');await click('start','coach');
+ const upload=async (key,rows)=>{
+   const base64=await p.evaluate(sheets=>{
+     const wb=XLSX.utils.book_new();
+     for(const [name,aoa] of Object.entries(sheets))XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet(aoa),name);
+     return XLSX.write(wb,{type:'base64',bookType:'xlsx'});
+   },rows);
+   await p.locator('#ri [data-file="'+key+'"]').setInputFiles({name:'Study.xlsx',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer:Buffer.from(base64,'base64')});
+   await p.waitForFunction(()=>document.querySelector('#ri [role=status]').textContent.includes('worksheets available'));
+ };
+ const book={
+   Coaching:[['November'],['User Name','Coach','Coaching Date','Notes'],['s.one','Team A','2026-11-11','Offer coverage'],['S.Two','Team B','2026-11-12','Offer coverage']],
+   People:[['Login','Full Name'],['S.ONE','Sam One'],['s.two','Sue Two']],
+   Stats:[['Representative','Week Ending','Accepted','Opportunities'],['Sam One','2026-11-07',3,10],['Sam One','2026-11-14',4,10],['Sam One','2026-11-21',6,10],['Sue Two','2026-11-14',2,10]],
+   Other:[['User Name','Amount'],['s.ONE',8],['S.ONE',12],['s.two',15]]
+ };
+ const tab=name=>'worksheet:Study.xlsx/'+name;
+ await upload('source',book);
+ assert.equal(await field('source').inputValue(),tab('Coaching'));
+ assert.equal(await p.locator('[data-header=source]').inputValue(),'2');
+ assert.equal(await field('personMode').inputValue(),'user');
+ await field('title').fill('Workbook follow-up');
+ await p.locator('[data-fold=people] summary').click();
+ await field('peopleSource').selectOption(tab('People'));
+ assert.equal(await field('peopleUser').inputValue(),'Login');
+ await click('browsePeople');
+ await p.locator('#ri-person-search').fill('sam');
+ assert.equal(await p.locator('#ri-people label').count(),1);
+ await p.locator('#ri-people input').check();await p.locator('#ri-apply').click();
+ assert.equal((await field('personFilter').inputValue()).toLowerCase(),'s.one');
+ await click('addStat');await field('stats.0.source').selectOption(tab('Stats'));
+ await field('stats.0.calculation').selectOption('ratio');
+ await field('stats.0.numerator').selectOption('Accepted');await field('stats.0.denominator').selectOption('Opportunities');
+ await field('timing').selectOption('week');
+ await click('rule');await field('filters.0.terms').fill('missing phrase');
+ await click('run');
+ await p.locator('#ri-feedback').waitFor({state:'visible'});
+ assert.match(await p.locator('#ri-feedback').innerText(),/phrases/);
+ assert.equal(await field('stats.0.denominator').inputValue(),'Opportunities');
+ assert.equal(await field('filters.0.terms').inputValue(),'missing phrase');
+ await p.locator('[data-close="researchModal"]').first().click();
+ await p.locator('#researchModal').waitFor({state:'hidden'});
+ await p.locator('[data-as-section="Research"]').first().click();
+ await click('resume');
+ assert.equal(await field('title').inputValue(),'Workbook follow-up');
+ assert.equal(await field('filters.0.terms').inputValue(),'missing phrase');
+ await field('filters.0.terms').fill('coverage');
+ await click('run');await p.locator('#ri-data').waitFor();
+ assert.match(await p.locator('#ri-data').innerText(),/Sam One.*40%/s);
+ assert.doesNotMatch(await p.locator('#ri-data').innerText(),/Sue Two/);
+ await click('edit');await field('timing').selectOption('around');
+ await click('run');assert.match(await p.locator('#ri-data').innerText(),/\+30 pp/);
+ await click('edit');await field('stats.0.source').selectOption(tab('Other'));
+ await field('timing').selectOption('person');
+ await field('stats.0.field').selectOption('Amount');await field('stats.0.aggregate').selectOption('sum');
+ await click('run');assert.match(await p.locator('#ri-data').innerText(),/Sam One.*20/s);
+ await click('edit');await field('peopleSource').selectOption('');await field('personFilter').fill('');
+ await click('run');assert.match(await p.locator('#ri-data').innerText(),/s\.two.*15/is);
+ await click('edit');await p.locator('[data-fold=people] summary').click();await field('peopleSource').selectOption(tab('People'));
+ await field('personFilter').fill('s.one');
+ await upload('source',{...book,People:[...book.People,['s.one','Somebody Else']]});
+ await click('run');await p.locator('#ri-feedback').waitFor({state:'visible'});
+ assert.match(await p.locator('#ri-feedback').innerText(),/different people/);
+ await upload('source',book);await click('run');await p.locator('#ri-data').waitFor();
+ assert.match(await p.locator('#ri-data').innerText(),/Sam One.*20/s);
+ await click('save');await p.waitForFunction(()=>document.querySelector('#ri [role=status]').textContent.startsWith('Saved'));
+ await p.reload();await p.waitForFunction(()=>state.startup.completed);
+ await p.locator('[data-as-section="Research"]').first().click();await click('resume');
+ assert.equal(await field('source').inputValue(),tab('Coaching'));
+ await click('run');await p.locator('#ri-feedback').waitFor({state:'visible'});
+ assert.match(await p.locator('#ri-feedback').innerText(),/Attach/);
+ await upload('source',book);
+ assert.equal(await field('stats.0.field').inputValue(),'Amount');
+ await click('run');assert.match(await p.locator('#ri-data').innerText(),/Sam One.*20/s);
+  await click('scoreStudy');
+ await p.locator('#rbo-save').click();
+ assert.match(await p.locator('#rbo-library-status').innerText(),/Ready to run/);
+ await p.locator('#rbo-nav-run').click();await p.locator('#rbo-run').click();
+ await p.locator('#rbo-chart-results').waitFor({state:'visible'});
+ assert.match(await p.locator('#rbo-rankings').innerText(),/Sam One.*20/s);
+ await click('back');await click('edit');
+ await field('source').selectOption(tab('Other'));await click('removeStat');await field('peopleSource').selectOption('');await field('personFilter').fill('');
+ await field('count').selectOption('sum');await field('field').selectOption('Amount');
+ await field('grain').selectOption('rows');await click('run');
+ assert.match(await p.locator('#ri-data').innerText(),/row 2\s+8.*row 3\s+12/s);
+ await click('edit');await field('grain').selectOption('one');await field('oneRow').fill('3');await click('run');
+ assert.match(await p.locator('#ri-data').innerText(),/s\.one\s+12/i);
+ await click('edit');await field('grain').selectOption('person');
+ await upload('source',{Sideways:[['Stat','Reed Park','Ari Lake'],['Visits',8,5],['Orders',3,1]]});
+ await field('source').selectOption(tab('Sideways'));
+ await p.locator('[data-across=source]').check();
+ await field('count').selectOption('sum');await field('field').selectOption('Visits');await click('run');
+ assert.match(await p.locator('#ri-data').innerText(),/Reed Park\s+8.*Ari Lake\s+5/s);
+  // The same approvals must be used by the categorized weekly stats path.
+  await loadWeeklyData();
+  await p.evaluate(()=>{
+    state.data.documented_coaching.rows=[{Representative:'John Doe',Coach:'Coach A','Coaching Date':'2026-11-11','Session ID':'a'}];
+    for(const r of state.data.weeklyRetail.rows)if(r.Name==='John Doe')r.Name='John Doee';
+  });
+  await click('home');await click('start','impact');
+  await p.locator('[data-find="0"]').fill('Cash');
+  await p.locator('#ri .ri-options button').filter({hasText:'Cash / Consumer Appointment Rate'}).first().click();
+  await field('timing').selectOption('week');await field('stats.0.dateColumn').selectOption('Date');
+  await click('run');
+  await p.locator('#ri-match-bulk').click();await p.locator('#ri-match-apply').click();
+  await p.locator('#ri-data').waitFor();
+  assert.match(await p.locator('#ri-data').innerText(),/John Doe.*48%/s);
+  // Match once per spelling. Review ties individually and retain approvals on rerun.
+  await click('home');await click('start','count');
+  await upload('source',{
+    Activity:[['Representative','Coach'],['Morgan Blake','North'],['Casey Green','East'],['Jon Hill','West'],['Jan Hill','West']],
+    Values:[['Name','Sales'],['Morgan Blkae',5],['Morgan Blkae',8],['Casey Greene',21],['Jen Hill',19]]
+  });
+  await field('source').selectOption(tab('Activity'));
+  await click('addStat');await field('stats.0.source').selectOption(tab('Values'));
+  await field('stats.0.field').selectOption('Sales');await field('stats.0.aggregate').selectOption('sum');
+  await click('run');
+  const review=p.locator('#ri-name-review');
+  await review.waitFor();
+  assert.equal(await review.locator('section').count(),3);
+  await p.locator('#ri-match-cancel').click();
+  await p.locator('#ri-form:not([disabled])').waitFor();
+  assert.equal(await field('stats.0.field').inputValue(),'Sales');
+  await click('run');await review.waitFor();
+  await p.locator('#ri-match-bulk').click();
+  assert.equal(await p.locator('#ri-match-apply').isDisabled(),true);
+  const tie=review.locator('section').filter({hasText:'Jen Hill'});
+  await tie.locator('input').fill('Jan Hill');await tie.locator('[data-approve]').click();
+  await p.locator('#ri-match-apply').click();
+  await p.locator('#ri-data').waitFor();
+  for(const [rep,amount] of [['Morgan Blake',13],['Casey Green',21],['Jan Hill',19]]){
+    assert.match(await p.locator('#ri-data tr').filter({hasText:rep}).first().innerText(),new RegExp(String(amount)));
+  }
+  await click('run');await p.locator('#ri-data').waitFor();
+  await click('edit');await p.locator('[data-fold=matching] summary').click();
+  await click('resetNames');await click('run');await review.waitFor();
+  await p.locator('#ri-match-skip').click();await p.locator('#ri-match-apply').click();
+  await p.locator('#ri-feedback').waitFor({state:'visible'});
  await click('classic');await p.locator('[data-close="researchModal"]').first().click();
   await p.locator('#researchModal').waitFor({state:'hidden'});
   assert.deepEqual(errors,[]);console.log('Research studio browser checks passed.');

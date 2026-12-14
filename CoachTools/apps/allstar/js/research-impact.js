@@ -80,7 +80,14 @@ function index(points,size){
 }
 function rate(a){const d=sum(a.map(p=>p.d));return d>0&&a.every(p=>finite(p.n)&&p.d>0)?100*sum(a.map(p=>p.n))/d:null}
 function windowFor(idx,e,q){
-  const a=idx.people.get(e.id)||[],t=floor(e.t,idx.first,idx.size);
+  const a=idx.people.get(e.id)||[];
+  if(q.timing==='person'){
+    const after=a.filter(p=>finite(p.value)),skipped=a.filter(p=>!finite(p.value));
+    const y=q.within==='combined'?rate(after):mean(after.map(p=>p.value));
+    return {before:[],after,at:after[0]||null,skipped,b:null,y,issue:finite(y)?'':a.length?'No valid values':'No matching performance history',
+      gaps:0,partial:false,change:null};
+  }
+  const t=floor(e.t,idx.first,idx.size);
   const i=lower(a,t),at=a[i]?.t===t?a[i]:null;
   const before=[],after=[],skipped=[];
   const paired=q.timing==='around';
@@ -125,7 +132,8 @@ async function analyze(q,events,series,pause=async()=>{}){
   const matched=events.filter(e=>e.match),excluded=[],anchors=[],controls=[];
   if(!series.length)return {events,anchors,controls,excluded};
   const primary=series[0];
-  if(series.some(s=>!finite(s.first)))throw Error('No dated observations for the selected statistic.');
+  if(q.timing!=='person'&&series.some(s=>!finite(s.first)))throw Error('No dated observations for the selected statistic.');
+  if(q.controls&&q.timing==='person')throw Error('Choose a date or week to compare with people without a match.');
   if(q.controls&&(!q.complete||!q.start||!q.end))throw Error('Choose exact activity dates and confirm complete activity records before treating anyone as uncoached.');
   const byId=new Map(),reference=[];
   for(const e of matched)bucket(byId,e.id).push(e);
@@ -139,9 +147,10 @@ async function analyze(q,events,series,pause=async()=>{}){
   for(const rows of byId.values()){
     rows.sort((a,b)=>a.t-b.t);
     let previous;
-    for(const e of selectAnchors(rows,q.anchor,primary)){
+    for(const e of selectAnchors(rows,q.grain==='rows'?'all':q.timing==='person'?'first':q.anchor,primary)){
       const a=add(e);
       a.frequency??=rows.length;
+      if(q.timing==='person'){if(anchors.length%500===0)await pause();continue}
       const end=a.w[0].after.at(-1)?.t;
       a.other=finite(end)?Math.max(0,lower(rows,end+primary.size)-lower(rows,e.t)-1):0;
       if(previous&&previous.w[0].after.at(-1)?.t>=a.w[0].before[0]?.t)previous.overlap=a.overlap=true;
@@ -210,6 +219,7 @@ function dimensions(e,k){
   const field=k.slice(2);
   switch(k){
     case 'rep':return [e.rep];
+    case 'entry':return [(e.rep||'Record')+' · row '+(e.rowNumber??'—')];
     case 'coach':return [e.coach];
     case 'manager':return [e.manager||e.w?.[0].at?.manager];
     case 'assigned':return [e.w?.[0].at?.coach];
