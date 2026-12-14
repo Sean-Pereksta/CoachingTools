@@ -1,0 +1,60 @@
+'use strict';
+const assert=require('node:assert/strict'),test=require('node:test'),E=require('../js/research-impact.js');
+const t=Date.UTC(2026,10,8),week=E.WEEK;
+const base={filters:[],types:[],stats:[{name:'AR'}],before:3,after:3,min:1,timing:'around',anchor:'first',weight:'rep',count:'sessions'};
+const event=(id,n=0)=>({id,rep:id,coach:'A',t:t+3*E.DAY+n*week,raw:{Region:'OH'},match:{hits:[],types:['AR']}});
+const point=(id,i,value)=>({id,rep:id,t:t+i*week,value,n:value,d:100,coach:'A',raw:{Market:'East'}});
+test('literal any, all, exclusion, word boundaries and case across selected columns',()=>{
+  const rule={fields:['type','notes'],terms:'Cash AR\n$5.00',op:'all',exclude:'team meeting',whole:true,name:'Closing'};
+  const f=E.compile({...base,types:[rule]});
+  assert.equal(f({notes:'CASH AR $5.00 team meeting'}),null);
+  assert.equal(f({notes:'Cash ARs $5.00'}),null);
+  assert.equal(f({type:'Cash AR',notes:'$5.00 and $5.00'}).occurrences,3);
+  assert.equal(E.matcher({...rule,sensitive:true})({notes:'cash ar $5.00'}),null);
+  const both=E.compile({...base,types:[rule,{...rule,name:'Pricing',op:'any'}]});
+  assert.deepEqual(both({notes:'Cash AR $5.00'}).types,['Closing','Pricing']);
+  assert.equal(both({notes:'$5.00'}).types.length,1);
+});
+test('independent valid periods, skip the event period and preserve a true zero',async()=>{
+  const a=E.index([-4,-3,-1,0,1,3,4].map((n,i)=>point('John',n,[40,42,44,99,45,45,45.6][i])),week);
+  const b=E.index([point('John',-1,0),point('John',1,3)],week);
+  const q={...base,stats:[...base.stats,{name:'Wipers'}]};
+  const r=await E.analyze(q,[event('John')],[a,b]);
+  const [x,y]=r.anchors[0].w;
+  assert.equal(x.b,42);assert.equal(x.gaps,2);assert(Math.abs(x.change-3.2)<1e-8);assert.equal(x.at.value,99);
+  assert.equal(y.partial,true);assert.equal(y.b,0);assert.equal(y.change,3);
+  assert.equal(E.table(r,q,['s:Market'])[0].name,'East');
+  const strict=await E.analyze({...q,min:3},[event('John')],[a,b]);
+  assert.equal(strict.anchors[0].w[1].change,null);
+});
+test('event frequency, equal representative means and reusable nested groups',async()=>{
+  const points=['x','y'].flatMap((id,i)=>[-1,0,1,2,3].map(j=>point(id,j,j>0?10+i*20:0)));
+  const q={...base,before:1,after:1,anchor:'all'};
+  const r=await E.analyze(q,[event('x'),event('x'),event('y')],[E.index(points,week)]);
+  assert.equal(E.table(r,q,['overall'])[0].value,20);
+  assert.equal(E.table(r,q,['f:Region','coach','rep']).length,4);
+  assert.equal(E.table(r,q,['coach'])[0].stats[0].n,2);
+  assert.equal(E.table(r,q,['type'])[0].name,'AR');
+  assert(Math.abs(E.table(r,{...q,weight:'event'},['overall'])[0].value-50/3)<1e-8);
+});
+test('unexposed comparison needs confirmed coverage, and no missing week substitution',async()=>{
+  const q={...base,controls:true,start:'2026-11-01',end:'2026-11-30',timing:'week',offset:0};
+  const points=['x','y'].flatMap(id=>[-1,0,2].map(n=>point(id,n,10+n)));
+  const idx=E.index(points,week);
+  await assert.rejects(E.analyze(q,[event('x')],[idx]),/complete/);
+  const r=await E.analyze({...q,complete:true},[event('x')],[idx]);
+  assert.equal(r.controls.length,1);assert.equal(r.controls[0].rep,'y');assert.equal(r.controls[0].w[0].y,10);
+  const absent=await E.analyze({...q,controls:false,offset:1},[event('x')],[idx]);
+  assert.equal(absent.anchors[0].w[0].y,null);
+});
+test('daily and weekly conflict handling, coverage and ratio math',async()=>{
+  const q={...base,timing:'day',offset:0};
+  const p=point('A',0,15);p.t+=3*E.DAY;
+  assert.equal((await E.analyze(q,[event('A')],[E.index([p],E.DAY)])).anchors[0].w[0].y,15);
+  assert.equal((await E.analyze(q,[event('A')],[E.index([p,{...p}],E.DAY)])).anchors[0].w[0].y,null);
+  assert.equal(E.rate([{n:1,d:1},{n:1,d:9}]),20);
+  assert.equal(E.rate([{n:0,d:0}]),null);
+  const r={events:[event('A'),event('A'),{...event('B'),match:null}]};
+  assert.equal(E.table(r,{...q,stats:[]},['coach'])[0].counts.coverage,50);
+  assert.equal(E.correlation([[1,2],[2,4],[3,6]]),1);
+});

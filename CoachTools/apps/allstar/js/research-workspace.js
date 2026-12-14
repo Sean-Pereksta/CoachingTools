@@ -312,6 +312,7 @@
     canvas.querySelectorAll('[data-research-card]').forEach(card=>{
       const actions=card.querySelector('.researchActions');if(!actions)return;
       card.tabIndex=0;addResearchDragHandle(card);
+      root.ResearchFiles?.attach(card,state.researchItems.find(item=>item.id===card.dataset.researchCard));
       if(!card.querySelector('[data-rw-fullscreen-item]')){
         const more=document.createElement('details');more.className='rwCardMore';more.innerHTML='<summary aria-label="More Research actions" title="More actions">⋯</summary><div class="rwCardMoreMenu"></div>';
         const menu=more.querySelector('div');[...actions.children].forEach(button=>menu.appendChild(button));
@@ -528,6 +529,7 @@ currentResearchItemFromEditor=function(){const item=previousCurrentItem();const 
         host.appendChild(evidence);
       }
     }
+    root.ResearchFiles?.attach(host,definition,result);
     bindResearchCanvasActions(host);
   }
   function showResultTable(host,result){
@@ -642,8 +644,9 @@ currentResearchItemFromEditor=function(){const item=previousCurrentItem();const 
     host.onclick=event=>{const d=event.target.closest('button')?.dataset;if(d?.libOpen)view(d.libOpen);if(d?.libRun)run([d.libRun]);if(d?.libEdit)openResearchItemEditor(d.libEdit);};
     refresh();
   }
-  root.AllStarResearchLibrary={enabled:()=>active,refresh,run,invalidateMissing,showTable:showResultTable,exportCsv:exportSnapshotCsv,newQuestion:async()=>{await openResearchWorkspace();openResearchQuestion();}};
+  root.AllStarResearchLibrary={enabled:()=>active,refresh,run,invalidateMissing,showTable:showResultTable,exportCsv:exportSnapshotCsv,newQuestion:async()=>{if(root.AllStarStudio)return root.AllStarStudio.home();await openResearchWorkspace();openResearchQuestion();}};
   function openResearchQuestion(){
+    if(root.AllStarStudio)return root.AllStarStudio.home();
     const dialog=document.createElement('dialog');dialog.className='rwQuestionDialog';
     const intents=['Compare groups','Show a trend','Before and after','Find a relationship','Show a distribution','Find records or people'];
     const options=entries=>entries.map(([value,label])=>`<option value="${esc(String(value))}">${esc(label)}</option>`).join('');

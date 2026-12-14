@@ -355,7 +355,17 @@
       request.onblocked = () => reject(new Error('CoachTools data upgrade is blocked by another open tab. Close other CoachTools tabs and retry.'));
     });
   }
-  function emitLocal(name, detail) { try { root.dispatchEvent(new CustomEvent(name, { detail })); } catch (_) {} }
+  let lastScopeDelivery;
+  function emitLocal(name, detail) {
+    // One selection travels via localStorage, frame messages and BroadcastChannel.
+    if (name === SCOPE_EVENT_NAME && detail?.updatedAt) {
+      const { relayed, ...payload } = detail;
+      const key = JSON.stringify(payload);
+      if (key === lastScopeDelivery) return;
+      if (relayed && getScope()?.updatedAt && getScope().updatedAt !== detail.updatedAt) return;
+      lastScopeDelivery = key;
+    }
+    try { root.dispatchEvent(new CustomEvent(name, { detail })); } catch (_) {} }
   function sendToParent(message) { try { if (root.parent && root.parent !== root) root.parent.postMessage(message, '*'); } catch (_) {} }
   function notifyDataUpdated(source, details) {
     const type = source === 'all' ? 'all' : canonicalType(source) || source || 'all';

@@ -86,7 +86,7 @@ function wire(){
   if(els.pdfSaveOptionsBtn) els.pdfSaveOptionsBtn.onclick=()=>{ const o=readPdfOptionsFromModal(); if(!pdfHasAnyContent(o)) return alert('Select at least one winner or breakdown option.'); savePdfOptions(o); closeModal('pdfOptionsModal'); };
   if(els.pdfSaveExportBtn) els.pdfSaveExportBtn.onclick=()=>{ const o=readPdfOptionsFromModal(); if(!pdfHasAnyContent(o)) return alert('Select at least one winner or breakdown option.'); savePdfOptions(o); closeModal('pdfOptionsModal'); exportPDF(); };
   els.clearOutputBtn.onclick=()=>{els.workArea.innerHTML='<div class="empty"></div>';};
-  if(els.researchBtn) els.researchBtn.onchange=async()=>{ const v=els.researchBtn.value; els.researchBtn.value=''; if(v==='listTester') openListTester(); if(v==='open') await openResearchWorkspace(); if(v==='clear') clearResearchItemsWithConfirm(); };
+  if(els.researchBtn) els.researchBtn.onchange=async()=>{ const v=els.researchBtn.value; els.researchBtn.value=''; if(v==='listTester') openListTester(); if(v==='open') await (window.AllStarStudio?AllStarStudio.home():openResearchWorkspace()); if(v==='clear') clearResearchItemsWithConfirm(); };
   if(els.listTesterBtn) els.listTesterBtn.onclick=openListTester;
   if(els.runListTesterBtn) els.runListTesterBtn.onclick=runListTester;
   if(els.clearListTesterBtn) els.clearListTesterBtn.onclick=clearListTester;

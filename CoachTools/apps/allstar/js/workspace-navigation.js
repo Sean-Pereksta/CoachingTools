@@ -345,7 +345,7 @@
             else if(app.models?.length) call('openEditModel',app.models[0].id);
             else { call('openEditModel',null); break; }
             call('runModelColumnCheck'); break;
-          case 'research': await call('openResearchWorkspace'); break;
+          case 'research': if(root.AllStarStudio)root.AllStarStudio.home();else await call('openResearchWorkspace'); break;
           case 'research-new':
             if(root.AllStarResearchLibrary?.newQuestion)root.AllStarResearchLibrary.newQuestion();else call('openResearchItemEditor',null);
             break;

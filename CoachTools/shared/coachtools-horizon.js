@@ -9,13 +9,18 @@
   function currentScope() { return root.CoachToolsStorage?.getScope?.() || {mode:'all',label:'All people'}; }
   function scopeName(scope) { return scope.mode === 'all' ? 'All people' : scope.label || scope.coaches?.[0] || scope.representatives?.[0] || scope.team || scope.department || 'Selected data view'; }
   function modeName(mode) { return ({coach:'Coach',representative:'Representative',team:'Team',department:'Department',coordinator:'Coordinator'})[mode] || 'Data view'; }
+  let directory, optionCount;
   function scopeOptions() {
+    const count=$('globalScopeSelect')?.options.length;
+    if(directory && optionCount===count)return directory.slice();
+    optionCount=count;
     const options=[...($('globalScopeSelect')?.options || [])].filter(option => option.value !== 'all:' && !option.value.startsWith('coaches:')).map(option => {
       const mode = option.value.split(':')[0];
       const saved=/^Saved /i.test(option.textContent);
       return {value:option.value,mode,saved,personId:option.dataset.personId || (mode==='coach' && !saved?option.value.slice(6):''),label:option.textContent.replace(/^(?:Saved )?(?:Coach|Representative|Team|Department|Coordinator):\s*/i,'')};
     });
-    return options.filter(option=>!(option.saved && option.mode==='coach' && options.some(candidate=>!candidate.saved && candidate.mode==='coach' && candidate.label.toLowerCase()===option.label.toLowerCase())));
+    directory=options.filter(option=>!(option.saved && option.mode==='coach' && options.some(candidate=>!candidate.saved && candidate.mode==='coach' && candidate.label.toLowerCase()===option.label.toLowerCase())));
+    return directory.slice();
   }
   function resetCoachSelection() {
     const scope=currentScope(), ids=new Set(scope.coachPersonIds || []);
@@ -42,10 +47,15 @@
     $('scopeCoachBulkActions').hidden=type!=='coach' && type!=='all';
     $('scopeSelectAllCoaches').disabled=!available.some(option=>option.mode==='coach');
     for(const option of available)if(selectedCoaches.has(option.value))selectedCoaches.set(option.value,option);
-    for(const option of selectedCoaches.values())if(!available.some(candidate=>candidate.value===option.value))available.push(option);
+    const known=new Set(available.map(option=>option.value));
+    for(const option of selectedCoaches.values())if(!known.has(option.value))available.push(option);
     const options = available.filter(option => (type === 'all' || option.mode === type) && (!query || option.label.toLowerCase().includes(query)));
     const selected = $('globalScopeSelect').value;
-    $('scopeResults').replaceChildren(...options.map(option => {
+    const results=$('scopeResults');
+    let next=0;
+    function appendPage(){
+      const page=options.slice(next,next+100);next+=page.length;
+      results.append(...page.map(option => {
       const item=document.createElement('div');item.setAttribute('role','listitem');
       const coach=option.mode==='coach',checked=coach?selectedCoaches.has(option.value):selected===option.value;
       const button=document.createElement(coach?'label':'button');if(!coach)button.type='button';button.className='scope-result'+(checked?' selected':'');
@@ -64,25 +74,32 @@
       }
       item.append(button);return item;
     }));
+      if(next<options.length){
+        const more=document.createElement('button');more.type='button';more.textContent='Show more ('+(options.length-next)+' remaining)';
+        more.onclick=()=>{more.remove();appendPage();};results.append(more);
+      }
+    }
+    results.replaceChildren();appendPage();
     $('scopeResultCount').textContent=options.length ? options.length+' matching data view'+(options.length===1?'':'s') : scopeOptions().length ? 'No matches. Try a different name or type.' : 'No coach directory is available yet. Load weekly team data in Data Manager to add coaches and representatives.';
     $('scopeAllPeople').classList.toggle('selected',currentScope().mode==='all');updateCoachSelection();
   }
   function closePicker() { if($('scopePicker').open)$('scopePicker').close();else $('scopePicker').removeAttribute('open');opener?.focus(); }
   function chooseScope(value) {
     const select=$('globalScopeSelect');
-    if (![...select.options].some(option=>option.value===value)) return;
-    select.value=value;select.dispatchEvent(new Event('change',{bubbles:true}));closePicker();updateScope();
+    if (value!=='all:' && !scopeOptions().some(option=>option.value===value)) return;
+    closePicker();select.value=value;select.dispatchEvent(new Event('change',{bubbles:true}));
   }
   function applyCoachScope() {
     const coaches=[...selectedCoaches.values()];
     if(!coaches.length)return;
-    if(coaches.length===1 && [...$('globalScopeSelect').options].some(option=>option.value===coaches[0].value))return chooseScope(coaches[0].value);
+    if(coaches.length===1 && scopeOptions().some(option=>option.value===coaches[0].value))return chooseScope(coaches[0].value);
+    closePicker();
     root.CoachToolsStorage?.setScope?.({
       mode:coaches.length===1?'coach':'team',label:coaches.length===1?coaches[0].label:coaches.length+' selected coaches',
       coaches:coaches.map(option=>option.label),coachPersonIds:coaches.map(option=>option.personId).filter(Boolean),
       personId:'',team:'',department:'',coordinator:'',representatives:[]
     });
-    closePicker();updateScope();
+    updateScope();
   }
   function openPicker(event) {
     opener=event?.currentTarget || $('scopeTrigger');$('scopeSearch').value='';
@@ -92,7 +109,10 @@
     if(typeof $('scopePicker').showModal==='function'){if(!$('scopePicker').open)$('scopePicker').showModal();}else $('scopePicker').setAttribute('open','');
     $('scopeSearch').focus();
   }
-  async function updateScope() {
+  async function updateScope(event) {
+    const stamp=JSON.stringify(currentScope());
+    if(currentScope().updatedAt && updateScope.last===stamp && event?.type!=='coachtools:identity-updated')return;
+    updateScope.last=stamp;
     const generation=++scopeGeneration,scope=currentScope(),name=scopeName(scope),specific=scope.mode!=='all';
     $('activeScopeName').textContent=name;$('workspaceScopeName').textContent=name;$('clearScope').hidden=!specific;
     document.querySelector('.scope-card').classList.toggle('scoped',specific);
@@ -146,8 +166,8 @@
     $('scopeUnselectAllCoaches').addEventListener('click',()=>{coachSelectionChanged=true;selectedCoaches.clear();renderScopeResults();});
     $('scopeAllPeople').addEventListener('click',()=>chooseScope('all:'));$('clearScope').addEventListener('click',()=>chooseScope('all:'));
     $('applyCoachScope').addEventListener('click',applyCoachScope);
-    $('globalScopeSelect').addEventListener('change',()=>{updateScope();renderScopeResults();});
-    new MutationObserver(()=>{updateScope();renderScopeResults();}).observe($('globalScopeSelect'),{childList:true,subtree:true});
+    $('globalScopeSelect').addEventListener('change',()=>{updateScope();});
+    new MutationObserver(()=>{directory=null;if(pickerOpen())renderScopeResults();}).observe($('globalScopeSelect'),{childList:true,subtree:true});
     root.addEventListener('coachtools:scope-updated',updateScope);root.addEventListener('coachtools:identity-updated',updateScope);
     $('editFavorites').addEventListener('click',editFavorites);$('closeFavoritesPicker').addEventListener('click',closeFavorites);
     $('favoritesPicker').addEventListener('click',event=>{if(event.target===$('favoritesPicker'))closeFavorites();});

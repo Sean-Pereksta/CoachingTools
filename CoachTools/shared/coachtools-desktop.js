@@ -371,7 +371,8 @@
     if (state.dataPrefetchController) state.dataPrefetchController.abort();
     for (const windowState of openWindows.values()) {
       if (windowState.dataPrefetchController) windowState.dataPrefetchController.abort();
-      if (!windowState.deferred) windowState.dataPrefetchController = prefetchAppData(windowState.app);
+      windowState.scopePrefetchPending = !windowState.deferred && (windowState.minimized || !!state.activeAppId && state.activeAppId !== windowState.app.id);
+      if (!windowState.deferred && !windowState.scopePrefetchPending) windowState.dataPrefetchController = prefetchAppData(windowState.app);
     }
     const pending = state.dataPrefetchPromise || Promise.resolve();
     pending.then(startBackgroundDataPrefetch).catch(() => {});
@@ -835,6 +836,10 @@
     promoteWindowState(windowState);
     state.activeAppId = appId;
     windowState.minimized = false;
+    if (windowState.scopePrefetchPending) {
+      windowState.scopePrefetchPending = false;
+      windowState.dataPrefetchController = prefetchAppData(windowState.app);
+    }
     windowState.lastActivated = Date.now();
     for (const [id, candidate] of openWindows) {
       if (candidate.pane) candidate.pane.hidden = id !== appId;
@@ -1872,9 +1877,16 @@
       root.setTimeout(startBackgroundDataPrefetch, 250);
       for (const windowState of openWindows.values()) try { windowState.iframe.contentWindow.postMessage({ type: 'coachtools:data-updated', detail: event.detail || {} }, '*'); } catch (_) {}
     });
+    let scopeRefreshTimer;
     root.addEventListener('coachtools:scope-updated', event => {
-      renderDataStatus();
-      restartScopedDataPrefetch();
+      // Invalidate immediately. Give rapid selections time to settle before speculative reads.
+      state.dataPrefetchController?.abort();
+      for (const win of openWindows.values()) win.dataPrefetchController?.abort();
+      root.clearTimeout(scopeRefreshTimer);
+      scopeRefreshTimer = root.setTimeout(() => {
+        renderDataStatus();
+        restartScopedDataPrefetch();
+      }, 160);
       for (const windowState of openWindows.values()) try { windowState.iframe.contentWindow.postMessage({ type: 'coachtools:scope-updated', detail: event.detail || {} }, '*'); } catch (_) {}
     });
     root.addEventListener('coachtools:identity-updated', () => { refreshGlobalScope(); renderDataStatus(); });
