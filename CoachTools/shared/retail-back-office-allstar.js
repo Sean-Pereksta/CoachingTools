@@ -80,27 +80,68 @@
     }
   }
 
-  function fillRuleSets(select, placeholder, selectedId, annotateDrafts = false) {
+  function fillRuleSets(id, placeholder, selectedId, entries) {
+    const select = $(id);
+    const items = $(id + '-items');
+    const restoreFocus = items.contains(document.activeElement);
     const option = element('option', placeholder);
     option.value = '';
     option.disabled = true;
     select.replaceChildren(option);
-    for (const report of state.library) {
-      const suffix = annotateDrafts && core.validateConfig(report).length ? ' (needs setup)' : '';
+    items.replaceChildren();
+    $(id + '-count').textContent = entries.length + ' saved';
+    if (!entries.length) {
+      items.append(element('span', 'Saved rule sets will appear here on this device.', 'rbo-muted'));
+    }
+    for (const { report, draft, teams, rules } of entries) {
+      const suffix = id === 'run-library' && draft ? ' (needs setup)' : '';
       const entry = element('option', report.name + suffix);
       entry.value = report.id;
       select.append(entry);
+
+      const card = $('library-item').content.firstElementChild.cloneNode(true);
+      card.setAttribute('aria-pressed', String(report.id === selectedId));
+      card.querySelector('strong').textContent = report.name;
+      card.querySelector('.rbo-team-count').textContent = teams + (teams === 1 ? ' team' : ' teams');
+      card.querySelector('.rbo-rule-count').textContent = rules + (rules === 1 ? ' assigned rule' : ' assigned rules');
+      const badge = card.querySelector('.rbo-badge');
+      badge.textContent = draft ? 'Draft' : 'Ready';
+      badge.classList.add(draft ? 'rbo-needed' : 'rbo-ready');
+      card.addEventListener('click', () => {
+        if (select.disabled || select.value === report.id) return;
+        select.value = report.id;
+        select.dispatchEvent(new document.defaultView.Event('change', { bubbles: true }));
+      });
+      items.append(card);
     }
     select.value = selectedId;
+    const current = items.querySelector('[aria-pressed="true"]');
+    if (restoreFocus) (current || select).focus();
   }
 
   function showLibrary() {
     const saved = state.library.some(report => report.id === state.config.id);
     if (!state.library.some(report => report.id === state.runId)) state.runId = '';
-    fillRuleSets($('library'), state.library.length ? 'New rule set' : 'No saved rule sets', saved ? state.config.id : '');
-    fillRuleSets($('run-library'), state.library.length ? 'Choose a saved rule set' : 'No saved rule sets', state.runId, true);
+    const entries = state.library.map(report => ({
+      report, draft: !!core.validateConfig(report).length,
+      teams: report.teams.length, rules: activeStats(report).length
+    }));
+    fillRuleSets('library', entries.length ? 'New rule set' : 'No saved rule sets', saved ? state.config.id : '', entries);
+    fillRuleSets('run-library', entries.length ? 'Choose a saved rule set' : 'No saved rule sets', state.runId, entries);
     $('name').value = state.config.name;
     refreshView();
+    revealSelectedCard();
+  }
+
+  function revealSelectedCard() {
+    if (state.view === 'home') return;
+    const items = $(state.view === 'build' ? 'library-items' : 'run-library-items');
+    const card = items.querySelector('[aria-pressed="true"]');
+    if (!card) return;
+    // Keep dropdown selections visible without scrolling the editor or report.
+    if (card.offsetTop < items.scrollTop || card.offsetTop + card.offsetHeight > items.scrollTop + items.clientHeight) {
+      items.scrollTop = card.offsetTop - 5;
+    }
   }
 
   function saveLibrary() {
@@ -306,6 +347,7 @@
     if (state.view !== view) status('files', '');
     state.view = view;
     refreshView();
+    revealSelectedCard();
     renderFiles();
     $(view === 'run' ? 'run-picker-heading' : view + '-heading').focus();
   }
@@ -368,6 +410,7 @@
       'open-home', 'nav-build', 'nav-run', 'edit-selected']) {
       $(id).disabled = busy;
     }
+    $('library-items').inert = $('run-library-items').inert = busy;
     $('editor').inert = busy;
     $('run').setAttribute('aria-busy', String(busy));
     refreshView();

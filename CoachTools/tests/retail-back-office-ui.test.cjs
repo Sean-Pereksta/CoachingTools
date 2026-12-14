@@ -263,3 +263,28 @@ test('keeps drafts in the rule library and guides rule assignment before running
   assert.deepEqual(report.teams[0].statIds, ['cash']);
   assert.equal(report.stats.length, 3);
 });
+
+test('saved cards follow each picker and preserve draft safeguards', () => {
+  const report = fixture();
+  const draft = { ...report, name: 'Weekend', id: 'weekend', teams: [] };
+  const app = browser(report, [report, draft]);
+  const cards = id => app.get(id + '-items').querySelectorAll('button');
+  app.event('open-build', 'click');
+  assert.equal(app.get('library-count').textContent, '2 saved');
+  assert.match(cards('library')[0].textContent, /1 team\s*2 assigned rules\s*Ready/);
+  assert.equal(cards('library')[0].getAttribute('aria-pressed'), 'true');
+  assert.match(cards('library')[1].textContent, /Draft/);
+  cards('library')[1].click();
+  assert.equal(app.get('library').value, draft.id);
+  assert.equal(app.get('name').value, draft.name);
+  assert.equal(cards('library')[1].getAttribute('aria-pressed'), 'true');
+  app.event('nav-run', 'click');
+  assert.equal(cards('run-library')[0].getAttribute('aria-pressed'), 'true');
+  cards('run-library')[1].click();
+  assert.equal(app.get('run-library').value, draft.id);
+  assert.equal(app.get('run').disabled, true);
+  app.get('run-library').value = report.id;
+  app.event('run-library', 'change');
+  assert.equal(cards('run-library')[0].getAttribute('aria-pressed'), 'true');
+  assert.equal(cards('library')[1].getAttribute('aria-pressed'), 'true');
+});

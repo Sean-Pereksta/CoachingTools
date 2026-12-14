@@ -26,26 +26,62 @@
 <script src="../shared/retail-back-office-allstar.js" defer></script>
 </head>
 <body>
+<svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" aria-hidden="true" style="position:absolute">
+  <symbol id="rbo-i-library" viewBox="0 0 24 24"><path d="M3 4h4v16H3zM10 4h3v16h-3zM15 5l4-1 3 15-4 1zM3 8h4m3 8h3"/></symbol>
+  <symbol id="rbo-i-build" viewBox="0 0 24 24"><path d="M3 6h8m4 0h6M3 18h3m4 0h11M3 12h12m4 0h2M15 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0M10 18a2 2 0 1 1-4 0 2 2 0 1 1 4 0M19 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0"/></symbol>
+  <symbol id="rbo-i-run" viewBox="0 0 24 24"><path d="M21.5 12a9.5 9.5 0 1 1-19 0 9.5 9.5 0 1 1 19 0M10 8l6 4-6 4z"/></symbol>
+  <symbol id="rbo-i-home" viewBox="0 0 24 24"><path d="M3 10l9-7 9 7m-16-1v11h5v-6h4v6h5V9"/></symbol>
+  <symbol id="rbo-i-save" viewBox="0 0 24 24"><path d="M5 3h11l5 5v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2ZM8 3v6h7V3M7 21v-7h10v7"/></symbol>
+  <symbol id="rbo-i-plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+  <symbol id="rbo-i-edit" viewBox="0 0 24 24"><path d="M4 16 16 4a2.83 2.83 0 0 1 4 4L8 20l-5 1zM14 6l4 4"/></symbol>
+  <symbol id="rbo-i-copy" viewBox="0 0 24 24"><path d="M10 9h9a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2ZM15 5V3H3v12h1"/></symbol>
+  <symbol id="rbo-i-import" viewBox="0 0 24 24"><path d="M4 15v5h16v-5M12 3v12m-5-5 5 5 5-5"/></symbol>
+  <symbol id="rbo-i-export" viewBox="0 0 24 24"><path d="M4 15v5h16v-5M12 15V3M7 8l5-5 5 5"/></symbol>
+  <symbol id="rbo-i-trash" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/></symbol>
+  <symbol id="rbo-i-file" viewBox="0 0 24 24"><path d="M4 3h11l5 5v13H4zM14 3v6h6M8 13h8m-8 4h8m-4-4v4"/></symbol>
+  <symbol id="rbo-i-shield" viewBox="0 0 24 24"><path d="M12 2 4 5v6q0 7 8 11 8-4 8-11V5zM8.5 12l2.5 2.5 5-5"/></symbol>
+  <symbol id="rbo-i-team" viewBox="0 0 24 24"><path d="M13 8a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0M2 20v-1a5 5 0 0 1 5-5h5a5 5 0 0 1 5 5v1m0-15a3.5 3.5 0 0 1 0 6.5m1.5 3a5 5 0 0 1 3.5 5"/></symbol>
+  <symbol id="rbo-i-rules" viewBox="0 0 24 24"><path d="M3 6l1.5 1.5L7 4.5m3 2h11M3 12l1.5 1.5L7 10.5m3 2h11M3 18l1.5 1.5L7 16.5m3 2h11"/></symbol>
+  <symbol id="rbo-i-cup" viewBox="0 0 24 24"><path d="M6 3h12v6a6 6 0 0 1-12 0zM6 5H2q0 7 5 7m11-7h4q0 7-5 7m-5 3v5m-5 1h10"/></symbol>
+  <symbol id="rbo-i-check" viewBox="0 0 24 24"><path d="M4 12l5 5L20 6"/></symbol>
+  <symbol id="rbo-i-arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
+</svg>
+<template id="rbo-library-item">
+  <button type="button" class="rbo-saved">
+    <strong></strong>
+    <span class="rbo-selected"><svg class="rbo-icon" aria-hidden="true"><use href="#rbo-i-check"/></svg></span>
+    <span class="rbo-meta">
+      <span><svg class="rbo-icon" aria-hidden="true"><use href="#rbo-i-team"/></svg><span class="rbo-team-count"></span></span>
+      <span><svg class="rbo-icon" aria-hidden="true"><use href="#rbo-i-rules"/></svg><span class="rbo-rule-count"></span></span>
+      <span class="rbo-badge"></span>
+    </span>
+  </button>
+</template>
 <header class="rbo-top">
   <a class="rbo-brand" href="../index.html" aria-label="CoachTools home">
     <img src="../icons/horizon/retail-back-office-allstar.png" alt="" width="38" height="38">
     <span><strong>CoachTools</strong><small>All Star Tools</small></span>
   </a>
-  <span class="rbo-local">Workbooks processed on this device</span>
+  <span class="rbo-local"><svg class="rbo-icon" aria-hidden="true"><use href="#rbo-i-shield"/></svg>Workbooks processed on this device</span>
 </header>
 <main class="rbo-main">
   <section id="rbo-home" aria-labelledby="rbo-home-heading">
     <div class="rbo-intro">
+      <div class="rbo-kicker"><svg class="rbo-icon" aria-hidden="true"><use href="#rbo-i-cup"/></svg>All Star Tools</div>
       <h1 id="rbo-home-heading" tabindex="-1">Retail Back Office All Star Report</h1>
       <p>Set up how each team is scored, then reuse those rules to rank your teams each reporting period.</p>
       <div id="rbo-home-status" class="rbo-note" role="status"></div>
     </div>
     <div class="rbo-home-actions">
       <button type="button" class="rbo-choice rbo-choice-build" id="rbo-open-build">
+        <span class="rbo-choice-icon"><svg class="rbo-icon" aria-hidden="true"><use href="#rbo-i-build"/></svg></span>
+        <svg class="rbo-icon" aria-hidden="true"><use href="#rbo-i-arrow"/></svg>
         <span class="rbo-choice-title">Build Rules</span>
         <span class="rbo-choice-description">Set up team rosters, choose what to score, and save a rule set on this device.</span>
       </button>
       <button type="button" class="rbo-choice rbo-choice-run" id="rbo-open-run">
+        <span class="rbo-choice-icon"><svg class="rbo-icon" aria-hidden="true"><use href="#rbo-i-run"/></svg></span>
+        <svg class="rbo-icon" aria-hidden="true"><use href="#rbo-i-arrow"/></svg>
         <span class="rbo-choice-title">Run Rules</span>
         <span class="rbo-choice-description">Choose a saved rule set, add this period’s data, and see the rankings.</span>
       </button>
@@ -53,34 +89,38 @@
   </section>
 
   <nav class="rbo-workspace-nav" id="rbo-workspace-nav" aria-label="Retail Back Office report" hidden>
-    <button type="button" id="rbo-open-home">Main menu</button>
-    <button type="button" id="rbo-nav-build">Build Rules</button>
-    <button type="button" id="rbo-nav-run">Run Rules</button>
+    <button type="button" id="rbo-open-home"><svg class="rbo-icon" aria-hidden="true"><use href="#rbo-i-home"/></svg>Main menu</button>
+    <button type="button" id="rbo-nav-build"><svg class="rbo-icon" aria-hidden="true"><use href="#rbo-i-build"/></svg>Build Rules</button>
+    <button type="button" id="rbo-nav-run"><svg class="rbo-icon" aria-hidden="true"><use href="#rbo-i-run"/></svg>Run Rules</button>
   </nav>
 
   <section class="rbo-card" id="rbo-build-panel" aria-labelledby="rbo-build-heading" hidden>
     <div class="rbo-heading">
       <div>
         <h1 id="rbo-build-heading" tabindex="-1">Build Rules</h1>
-        <p class="rbo-muted">Start a new rule set or open one from this device’s library.</p>
+        <p class="rbo-muted">Create a rule set or open a saved one to edit.</p>
       </div>
       <div class="rbo-actions">
-        <button type="button" id="rbo-new">New rule set</button>
-        <button type="button" id="rbo-save" class="rbo-primary">Save rule set</button>
+        <button type="button" id="rbo-new"><svg class="rbo-icon" aria-hidden="true"><use href="#rbo-i-plus"/></svg>New rule set</button>
+        <button type="button" id="rbo-save" class="rbo-primary"><svg class="rbo-icon" aria-hidden="true"><use href="#rbo-i-save"/></svg>Save rule set</button>
       </div>
     </div>
-    <div class="rbo-grid rbo-library-grid">
-      <label class="rbo-field">Saved rule sets<select id="rbo-library"></select></label>
-      <label class="rbo-field">Rule set name<input id="rbo-name" type="text" placeholder="Monthly Back Office All Stars" maxlength="120"></label>
+    <div class="rbo-collection">
+      <div class="rbo-collection-head">
+        <label for="rbo-library"><svg class="rbo-icon" aria-hidden="true"><use href="#rbo-i-library"/></svg>Rule library <span id="rbo-library-count"></span></label>
+        <select id="rbo-library" aria-label="Saved rule sets"></select>
+      </div>
+      <div id="rbo-library-items" class="rbo-items" role="group" aria-label="Open a rule set to edit"></div>
     </div>
+    <label class="rbo-field rbo-name-field">Rule set name<input id="rbo-name" type="text" placeholder="Monthly Back Office All Stars" maxlength="120"></label>
     <details class="rbo-library-options">
       <summary>Rule set options</summary>
       <div class="rbo-actions">
-        <button type="button" id="rbo-duplicate">Make a copy</button>
-        <button type="button" id="rbo-import-button">Import rule set</button>
+        <button type="button" id="rbo-duplicate"><svg class="rbo-icon" aria-hidden="true"><use href="#rbo-i-copy"/></svg>Make a copy</button>
+        <button type="button" id="rbo-import-button"><svg class="rbo-icon" aria-hidden="true"><use href="#rbo-i-import"/></svg>Import rule set</button>
         <input type="file" id="rbo-import" accept=".json,application/json" hidden>
-        <button type="button" id="rbo-export-config">Export rule set</button>
-        <button type="button" id="rbo-delete" class="rbo-destructive">Delete saved rule set</button>
+        <button type="button" id="rbo-export-config"><svg class="rbo-icon" aria-hidden="true"><use href="#rbo-i-export"/></svg>Export rule set</button>
+        <button type="button" id="rbo-delete" class="rbo-destructive"><svg class="rbo-icon" aria-hidden="true"><use href="#rbo-i-trash"/></svg>Delete saved rule set</button>
       </div>
     </details>
     <div id="rbo-library-status" class="rbo-muted rbo-note" role="status" tabindex="-1"></div>
@@ -91,12 +131,16 @@
     <div class="rbo-heading">
       <div>
         <h1 id="rbo-run-picker-heading" tabindex="-1">Run Rules</h1>
-        <p class="rbo-muted">Choose a saved rule set for this reporting period.</p>
+        <p class="rbo-muted">Choose the rules for this reporting period.</p>
       </div>
-      <button type="button" id="rbo-edit-selected">Edit selected rule set</button>
+      <button type="button" id="rbo-edit-selected"><svg class="rbo-icon" aria-hidden="true"><use href="#rbo-i-edit"/></svg>Edit selected rule set</button>
     </div>
-    <div class="rbo-grid rbo-library-grid">
-      <label class="rbo-field">Rule set to run<select id="rbo-run-library" aria-describedby="rbo-run-selection-status"></select></label>
+    <div class="rbo-collection">
+      <div class="rbo-collection-head">
+        <label for="rbo-run-library"><svg class="rbo-icon" aria-hidden="true"><use href="#rbo-i-library"/></svg>Rule library <span id="rbo-run-library-count"></span></label>
+        <select id="rbo-run-library" aria-label="Rule set to run" aria-describedby="rbo-run-selection-status"></select>
+      </div>
+      <div id="rbo-run-library-items" class="rbo-items" role="group" aria-label="Choose a rule set to run"></div>
     </div>
     <div id="rbo-run-selection-status" class="rbo-muted rbo-note" role="status"></div>
   </section>
@@ -107,7 +151,7 @@
         <h2 id="rbo-files-heading">Workbooks for this run</h2>
         <p id="rbo-files-description" class="rbo-muted"></p>
       </div>
-      <button type="button" id="rbo-add-files">Add workbooks</button>
+      <button type="button" id="rbo-add-files"><svg class="rbo-icon" aria-hidden="true"><use href="#rbo-i-file"/></svg>Add workbooks</button>
       <input type="file" id="rbo-files" accept=".xlsx,.xls,.xlsm,.xlsb,.csv" multiple hidden>
     </div>
     <ul class="rbo-file-list" id="rbo-file-list" aria-label="Uploaded workbooks"></ul>
@@ -125,7 +169,7 @@
         <h2 id="rbo-run-heading">Run report</h2>
         <p class="rbo-muted">Rank and penalty points add to the total. Bonuses lower it. The lowest score wins.</p>
       </div>
-      <button type="button" id="rbo-run" class="rbo-primary">Run report</button>
+      <button type="button" id="rbo-run" class="rbo-primary"><svg class="rbo-icon" aria-hidden="true"><use href="#rbo-i-run"/></svg>Run report</button>
     </div>
     <div id="rbo-run-dates" class="rbo-grid rbo-date-grid" hidden>
       <label class="rbo-field">Run start date<input id="rbo-start" type="date"></label>
@@ -144,7 +188,7 @@
       <div class="rbo-actions">
         <button type="button" id="rbo-approve-all">Approve all suggestions</button>
         <button type="button" id="rbo-skip-remaining">Skip unresolved</button>
-        <button type="button" id="rbo-finish" class="rbo-primary">Finish report</button>
+        <button type="button" id="rbo-finish" class="rbo-primary"><svg class="rbo-icon" aria-hidden="true"><use href="#rbo-i-check"/></svg>Finish report</button>
       </div>
     </div>
     <p class="rbo-note rbo-muted">Choose a roster name for each unmatched record, or skip it. You can change any choice before finishing.</p>
@@ -165,10 +209,10 @@
   <section class="rbo-card" id="rbo-results" aria-labelledby="rbo-results-heading" hidden>
     <div class="rbo-heading">
       <div>
-        <h2 id="rbo-results-heading" tabindex="-1">Team winners</h2>
+        <h2 id="rbo-results-heading" tabindex="-1"><svg class="rbo-icon" aria-hidden="true"><use href="#rbo-i-cup"/></svg>Team winners</h2>
         <p class="rbo-muted" id="rbo-result-summary"></p>
       </div>
-      <button type="button" id="rbo-export-results" class="rbo-primary">Export Excel</button>
+      <button type="button" id="rbo-export-results" class="rbo-primary"><svg class="rbo-icon" aria-hidden="true"><use href="#rbo-i-export"/></svg>Export Excel</button>
     </div>
     <div id="rbo-winners" class="rbo-winners"></div>
     <details id="rbo-diagnostics" class="rbo-panel" hidden>
