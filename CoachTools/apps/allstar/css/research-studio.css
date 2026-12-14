@@ -251,3 +251,27 @@
 
 #ri-data caption{text-align:left;color:#193d62;font-size:15px;font-weight:700;padding:8px 0}
 #ri #ri-name-review button:disabled:not([data-approve]){opacity:.48}
+
+/* Phrase comparisons stay in the study builder and its existing result grid. */
+#ri .ri-phrase-list{border:1px solid #d8e5f2;background:#f5f9fe;border-radius:14px;padding:14px;margin:12px 0}
+#ri .ri-phrase-list>strong{color:#143e67;font-size:16px}
+#ri .ri-phrase-list>p{margin:5px 0;color:#49657d}
+#ri .ri-phrase-list>.ri-row{margin:12px 0}
+#ri-form details.ri-phrase{border:1px solid #d6e2ef;background:#fff;border-radius:11px;padding:0 12px;margin:8px 0}
+#ri-form details.ri-phrase[open]{border-color:#7caddc;padding-bottom:12px;box-shadow:0 2px 8px #164c8310}
+#ri-form details.ri-phrase>summary{display:flex;gap:10px;padding:10px 0;align-items:center;color:#113d65;font-size:14px}
+#ri .ri-phrase>summary b{background:#e1efff;color:#225b93;border-radius:8px;padding:4px 8px;font-size:12px}
+#ri .ri-phrase>summary span{flex:1;overflow-wrap:anywhere}
+#ri .ri-phrase>summary small{color:#1764ac}
+#ri .ri-phrase[open]>summary small span:first-child,#ri .ri-phrase:not([open])>summary small span:last-child{display:none}
+#ri .ri-phrase .ri-row{gap:6px}
+#ri .ri-phrase [data-act=phraseRemove]{color:#a02d49;margin-left:auto}
+#ri .ri-phrase-settings{margin:8px 0}
+#ri .ri-phrase-table .ri-phrase-head{min-width:108px;max-width:235px;vertical-align:bottom}
+#ri .ri-phrase-head [data-act=togglePhrase]{color:#104b80;font-weight:700;white-space:normal;overflow-wrap:anywhere;text-align:right}
+#ri .ri-phrase-table small{display:block;color:#49647d;font-size:11px;font-weight:500;margin-top:3px}
+#ri .ri-phrase-table .ri-change{font-variant-numeric:tabular-nums}
+#ri .ri-phrase-table .ri-side-value{background:#edf6fc;color:#284d72}
+#ri .ri-phrase-table .ri-phrase-group{text-align:left;position:sticky;left:0;background:#f5f9fe}
+#ri .ri-phrase-table thead th:first-child,#ri .ri-phrase-table tfoot td:first-child{z-index:2}
+#ri .ri-phrase-table [data-act=togglePhrase]:hover{text-decoration:underline}

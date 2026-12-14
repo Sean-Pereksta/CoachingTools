@@ -109,3 +109,35 @@ test('team scope extends to comparison people, independent of zero change',async
   assert.equal(E.table(view,q,['overall'])[0].value,0);
   assert.equal(result.anchors.length,2);
 });
+
+test('phrase comparisons score distinct first matches, retain zero and keep separate evidence',async()=>{
+  const q={...base,count:'phrases',phraseFields:['notes'],before:1,after:1,anchor:'byType',keys:['rep'],
+    phrases:[{terms:'Book'}, {terms:'ask\nclarify',name:'Discovery'}, {terms:'Never seen'}]};
+  const match=E.compile(q);
+  const events=['Book','Book and ask','clarify'].map((notes,i)=>({...event('A',i),match:match({notes})}));
+  events.push({...event('B',0),match:match({notes:'Book and ask'})});
+  const stats=E.index(['A','B'].flatMap(id=>[-1,0,1,2].map((k,i)=>point(id,k,id==='A'?[10,20,15,20][i]:30))),week);
+  const result=await E.analyze(q,events,[stats]);
+  assert.equal(result.anchors.length,4);
+  assert.deepEqual(result.anchors.map(a=>a.match.hits),[['Book'],['ask'],['Book'],['ask']]);
+  const [first]=E.table(result,q,['rep']);
+  const scored=E.phraseScores(first.part,q,0);
+  assert.deepEqual(scored.map(s=>[s.b,s.y,s.value,s.sessions]),[[10,15,5,2],[20,20,0,2],[null,null,null,0]]);
+  assert.deepEqual(E.phraseScores(result.anchors,q,0).map(s=>[s.sessions,s.n,s.value]),[[3,2,2.5],[3,2,0],[0,0,null]]);
+  const filtered=E.filterGroups(result,q,r=>r.name==='B');
+  assert.deepEqual(E.phraseScores(filtered.anchors,q,0).map(s=>s.sessions),[1,1,0]);
+  assert.throws(()=>E.compile({...q,phrases:[{terms:'test'},{terms:'Book',name:'TEST'}]}),/different title/);
+  assert.throws(()=>E.compile({...q,phrases:[{terms:''}]}),/Enter a phrase/);
+});
+test('phrase totals count the filtered sessions, while the selected rate method combines opportunities',async()=>{
+  const q={...base,count:'phrases',phraseFields:['notes'],phrases:[{terms:'book'}],weight:'combined',before:1,after:1};
+  const match=E.compile(q);
+  const events=['One','Two'].map(id=>({...event(id),match:match({notes:'book'})}));
+  const points=['One','Two'].flatMap((id,i)=>[-1,1].map(k=>{
+    const d=i?80:20,n=k<0?d/2:i?40:15;
+    return {...point(id,k,100*n/d),n,d};
+  }));
+  const result=await E.analyze(q,events,[E.index(points,week)]);
+  const [score]=E.phraseScores(result.anchors,q,0);
+  assert.deepEqual([score.b,score.y,score.value,score.sessions,score.n],[50,55,5,2,2]);
+});

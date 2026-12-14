@@ -412,6 +412,97 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
       }
     }
   }
+ // Score by phrase keeps the existing row dimension, including coached teams.
+ await click('home');await click('start','impact');
+ await field('title').fill('Phrase change study');
+ await field('count').selectOption('phrases');
+ assert.equal(await field('keys.0').inputValue(),'rep');
+ await field('phrases.0.terms').fill('Booking skills');
+ await click('phraseAdd');
+ await field('phrases.1.terms').fill('Needs discovery\nAsking questions');
+ await field('phrases.1.name').fill('Discovery');
+ assert.equal(await p.locator('.ri-phrase').count(),2);
+ await p.locator('.ri-phrase summary').first().click();
+ assert.equal(await field('phrases.0.terms').inputValue(),'Booking skills');
+ await p.locator('[data-fold="phrase-sets"] summary').click();
+ await p.locator('#ri-set-name').fill('Call skills');await click('phraseSave');
+ await p.locator('[data-find="0"]').fill('Cash');
+ await p.locator('#ri .ri-options button').filter({hasText:'Cash / Consumer Appointment Rate'}).first().click();
+ await field('before').fill('1');await field('after').fill('1');
+ await field('totals').check();await click('run');await p.locator('#ri-data table').waitFor();
+ const header=()=>p.locator('#ri-data thead').innerText(),footer=()=>p.locator('#ri-data tfoot').innerText();
+ const personRow=p.locator('#ri-data tbody tr').filter({hasText:'Representative 1'});
+ assert.equal(await p.locator('#ri-data tbody tr').count(),6);
+ assert.match(await header(),/Booking skills.*Discovery/s);assert.doesNotMatch(await header(),/Before|After/);
+ assert.match(await personRow.innerText(),/\+2 pp.*\+1 pp/s);
+ assert.match(await footer(),/21 sessions.*21 sessions/s);
+ await p.locator('#ri-data thead [data-act="togglePhrase"]').first().click();
+ assert.equal(await p.locator('#ri-data thead th').count(),5);
+ assert.match(await personRow.innerText(),/\+2 pp.*36%.*38%.*\+1 pp/s);
+ await p.locator('#ri-search').fill('Representative 1');
+ assert.match(await footer(),/1 session · 1 valid rep.*6 sessions · 1 valid rep/s);
+ await p.locator('#ri-search').fill('');
+ await click('valueFilters');
+ await p.locator('[data-limit-field]').selectOption({label:'Booking skills · Change'});
+ await p.locator('[data-limit-op]').selectOption('gte');await p.locator('[data-limit-from]').fill('6');
+ await p.locator('#ri-apply').click();
+ assert.equal(await p.locator('#ri-data tbody tr').count(),2);
+ assert.match(await footer(),/\+6.5 pp.*10 sessions · 2 valid reps.*\+1.5 pp.*4 sessions · 2 valid reps/s);
+ await click('export');
+ const [phraseDownload]=await Promise.all([p.waitForEvent('download'),click('xlsx')]);
+ const scoreSheet=await p.evaluate(b=>XLSX.utils.sheet_to_json(XLSX.read(b,{type:'base64'}).Sheets.Results,{header:1}),fs.readFileSync(await phraseDownload.path()).toString('base64'));
+ assert.equal(scoreSheet[0][1],'Booking skills · Change');
+ assert.equal(scoreSheet[0][6],'Discovery · Change');
+ assert.deepEqual([scoreSheet.at(-1)[4],scoreSheet.at(-1)[9]],[10,4]);
+ await click('clearValues');await field('keys.0').selectOption('coach');
+ assert.equal(await p.locator('#ri-data tbody tr').count(),2);
+ await field('display').selectOption('ranked');
+ assert.match(await header(),/Rank.*Coach.*Booking skills.*Discovery/s);
+ await p.locator('#ri-search').fill('North');
+ assert.match(await footer(),/6 sessions · 3 valid reps.*15 sessions · 3 valid reps/s);
+ await p.locator('#ri-search').fill('');
+ await field('keys.0').selectOption('type');
+ assert.match(await p.locator('#ri-data').innerText(),/Discovery/);
+ await field('keys.0').selectOption('rep');
+ await click('save');await p.waitForFunction(()=>document.querySelector('#ri [role=status]').textContent.startsWith('Saved'));
+ await click('saved');await p.locator('#ri-library').fill('Phrase change study');await click('past');
+ assert.match(await footer(),/21 sessions.*21 sessions/s);
+ await click('edit');assert.equal(await field('phrases.1.name').inputValue(),'Discovery');
+ await click('home');await click('start','count');await field('source').selectOption('documented_coaching');
+ await field('keys.0').selectOption('coach');await field('count').selectOption('phrases');
+ assert.equal(await field('keys.0').inputValue(),'coach');
+ await p.locator('[data-fold="phrase-sets"] summary').click();await click('phraseLoad');
+ assert.equal(await field('phrases.1.name').inputValue(),'Discovery');
+ await click('phrasePaste');await p.locator('#ri-phrase-paste').fill('New topic\nNew follow-up');
+ await p.locator('#ri-apply').click();assert.equal(await p.locator('.ri-phrase').count(),4);
+ await field('count').selectOption('sessions');assert.equal(await field('keys.0').inputValue(),'coach');
+ assert.equal(await field('stats.0.source').count(),0);
+ // Totals include filtered matches beyond the first page and count a shared session in each matching phrase.
+ await p.evaluate(()=>{
+   const headers=['Representative','Coaching Date','Description','Session ID'];
+   const events=[],stats=[],h=['Name','Date','Consumer Appointments','Consumer Opportunities'];
+   for(let i=0;i<65;i++){
+     const name='Member '+String(i+1).padStart(2,'0');
+     events.push({Representative:name,'Coaching Date':'2026-11-11',Description:'Booking skills and discovery','Session ID':'case-'+i});
+     for(const [date,value] of [['2026-11-01',20],['2026-11-15',22]])
+       stats.push({Name:name,Date:date,'Consumer Appointments':value,'Consumer Opportunities':100});
+   }
+   const config=AllStarDatedStats.defaultConfig('weeklyRetail',h,stats);config.calendar={reviewed:true,frequency:'week',label:'beginning'};
+   state.data.documented_coaching={headers,rows:events};
+   state.data.weeklyRetail={headers:h,rows:stats,config};bumpVersion('data');
+ });
+ await click('home');await click('start','impact');await field('count').selectOption('phrases');
+ await field('phrases.0.terms').fill('Booking');await click('phraseAdd');await field('phrases.1.terms').fill('discovery');
+ await p.locator('[data-find="0"]').fill('Cash');
+ await p.locator('#ri .ri-options button').filter({hasText:'Cash / Consumer Appointment Rate'}).first().click();
+ await field('display').selectOption('table');await click('run');await p.locator('#ri-data table').waitFor();
+ assert.equal(await p.locator('#ri-data tfoot').count(),0);
+ await field('totals').check();
+ assert.match(await footer(),/65 sessions · 65 valid reps.*65 sessions · 65 valid reps/s);
+ await click('next');assert.equal(await p.locator('#ri-data tbody tr').count(),5);
+ assert.match(await footer(),/65 sessions · 65 valid reps/);
+ await p.locator('#ri-search').fill('Member 6');
+ assert.match(await footer(),/6 sessions · 6 valid reps/);
  // Replacing a workbook can remove any or all coach mappings.
  await click('home');await click('start','coach');
  const withTeams={

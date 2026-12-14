@@ -37,6 +37,7 @@ function numericTest(n,op,lo,hi){
     default:return false;
   }
 }
+const readText=(row,fields)=>fields.map(k=>String(row[k]??'').trim());
 function matcher(rule){
   const phrases=list(rule.terms), tests=phrases.map(p=>wordTest(p,rule)),except=list(rule.exclude).map(p=>wordTest(p,rule));
   const op=rule.op||'any',v=rule.terms?.trim()||'';
@@ -45,8 +46,8 @@ function matcher(rule){
   const normal=x=>rule.sensitive?String(x??'').trim():fold(x);
   const [lo,hi]=phrases.map(numericValue);
   if(['eq','ne','gt','lt','gte','lte','between'].includes(op)&&(!finite(lo)||op==='between'&&(!finite(hi)||lo>hi)))throw Error('Enter numeric bounds, one per line, lowest first.');
-  return row=>{
-    const values=rule.fields.map(k=>String(row[k]??'').trim());
+  return (row,shared)=>{
+    const values=Array.isArray(shared)?shared:readText(row,rule.fields);
     if(except.some(re=>values.some(s=>s.search(re)>=0)))return null;
     if(['any','all','none'].includes(op)){
       const hits=new Map();
@@ -68,19 +69,46 @@ function matcher(rule){
     })?new Map():null;
   };
 }
+function phraseTitle(item){
+  return String(item.name||'').trim()||list(item.terms)[0]||'';
+}
+function phraseRules(q){
+  if(q.count!=='phrases')return q.types;
+  return (q.phrases||[]).map(item=>({...item,name:phraseTitle(item),
+    op:item.op==='all'?'all':'any',fields:item.fields?.length?item.fields:q.phraseFields||[]}));
+}
 function compile(q){
-  const prep=r=>({...r,test:matcher(r)}),rules=q.filters.map(prep),types=q.types.map(prep);
+  const scoring=q.count==='phrases',items=phraseRules(q);
+  if(scoring){
+    if(!items.length)throw Error('Add a phrase to compare in step 2.');
+    const labels=new Set();
+    for(const [i,item] of items.entries()){
+      if(!list(item.terms).length)throw Error('Enter a phrase for comparison '+(i+1)+' or remove it.');
+      if(!item.fields.length)throw Error('Choose a column to search for “'+item.name+'” in step 2.');
+      if(labels.has(fold(item.name)))throw Error('Two comparisons are named “'+item.name+'”. Give one a different title.');
+      labels.add(fold(item.name));
+    }
+  }
+  const prep=r=>({...r,test:matcher(r)}),rules=q.filters.map(prep),types=items.map(prep);
   return row=>{
-    const labels=[],hits=new Map();let ok;
+    const labels=[],hits=new Map(),matches=scoring?[]:null;let ok;
     function merge(hit){if(hit)for(const [k,n] of hit)hits.set(k,Math.max(n,hits.get(k)||0))}
     for(const r of rules){
       const hit=r.test(row);merge(hit);
       ok=ok===undefined?!!hit:r.join==='or'?ok||!!hit:ok&&!!hit;
     }
     if(ok===false)return null;
-    for(const r of types){const hit=r.test(row);if(hit){labels.push(r.name);merge(hit)}}
+    // A long comparison list usually searches the same columns. Read each
+    // source cell once per row and still allow per-item field overrides.
+    const shared=scoring&&q.phraseFields?.length?readText(row,q.phraseFields):null;
+    for(const r of types){
+      const hit=r.test(row,r.fields===q.phraseFields?shared:null);
+      if(!hit)continue;
+      labels.push(r.name);merge(hit);
+      if(scoring)matches.push({name:r.name,hits:[...hit.keys()],occurrences:sum([...hit.values()])});
+    }
     if(types.length&&!labels.length)return null;
-    return {types:labels,hits:[...hits.keys()],occurrences:sum([...hits.values()])};
+    return {types:labels,hits:[...hits.keys()],occurrences:sum([...hits.values()]),...(scoring?{matches}:{})};
   };
 }
 function lower(a,t){let l=0,h=a.length;while(l<h){const m=(l+h)>>1;if(a[m].t<t)l=m+1;else h=m}return l}
@@ -133,11 +161,16 @@ function windowFor(idx,e,q){
   return {before,after,at,skipped,start:t,b,y,issue,gaps:Math.max(0,gaps),partial:paired&&(before.length<q.before||after.length<q.after),change:issue||!paired?null:y-b};
 }
 function selectAnchors(events,mode,idx){
-  if(mode==='byType'){
+  if(mode==='byType'||mode==='phraseRows'){
     const first=new Map();
-    for(const e of events)for(const type of e.match.types){
-      if(!first.has(type))first.set(type,{...e,match:{...e.match,types:[type]},frequency:0});
-      first.get(type).frequency++;
+    for(const e of events)for(const [i,type] of e.match.types.entries()){
+      const key=mode==='phraseRows'?first.size:type;
+      if(!first.has(key)){
+        const hit=e.match.matches?.[i];
+        const match=hit?{types:[type],hits:hit.hits,occurrences:hit.occurrences}:{...e.match,types:[type]};
+        first.set(key,{...e,match,frequency:0});
+      }
+      first.get(key).frequency++;
     }
     return [...first.values()];
   }
@@ -163,14 +196,16 @@ async function analyze(q,events,series,pause=async()=>{},controlMember=null){
   function add(e,control=false){
     const w=series.map(idx=>windowFor(idx,e,q));
     const a={...e,control,w};
-    for(const [i,v] of w.entries())if(v.issue)excluded.push([e.rep,date(e.t),q.stats[i].name,v.issue]);
+    for(const [i,v] of w.entries())if(v.issue)excluded.push([e.rep,date(e.t),q.stats[i].name,v.issue,...(q.count==='phrases'?[e.match?.types?.[0]||'']:[])]);
     (control?controls:anchors).push(a);
     return a;
   }
   for(const rows of byId.values()){
     rows.sort((a,b)=>a.t-b.t);
     let previous;
-    for(const e of selectAnchors(rows,q.grain==='rows'?'all':q.timing==='person'&&q.anchor!=='byType'?'first':q.anchor,primary)){
+    const mode=q.count==='phrases'?(q.grain==='rows'?'phraseRows':'byType'):
+      q.grain==='rows'?'all':q.timing==='person'&&q.anchor!=='byType'?'first':q.anchor;
+    for(const e of selectAnchors(rows,mode,primary)){
       const a=add(e);
       a.frequency??=rows.length;
       if(q.timing==='person'){if(anchors.length%500===0)await pause();continue}
@@ -355,12 +390,29 @@ function filterGroups(result,q,accept){
   return {...result,anchors:kept,controls:result.controls.length?selectParts(true):[],
     events:result.events.filter(e=>ids.has(e.id)&&(!allRows||includedRows.has(e.rowNumber)))};
 }
+// Each input is an already scoped anchor. Summarize each phrase independently
+// with the study's averaging method, even when a single session matches several.
+function phraseScores(part,q,index){
+  const groups=new Map();
+  for(const e of part){
+    const name=e.match?.types?.[0];
+    if(name)bucket(groups,name).push(e);
+  }
+  return q.phrases.map(item=>{
+    const rows=groups.get(phraseTitle(item));
+    if(!rows)return {value:null,b:null,y:null,sessions:0,n:0};
+    return {...summarize(rows,index,q),sessions:sum(rows.map(e=>e.frequency??1))};
+  });
+}
 function table(result,q,keys,controls=false){
   const rows=q.stats.length?(controls?result.controls:result.anchors):result.events;
   const out=[];
+  const order=q.count==='phrases'&&keys.includes('type')?new Map(q.phrases.map((p,i)=>[phraseTitle(p),i])):null;
   function walk(data,level,path){
     if(!keys[level])return;
-    for(const {name,rows:part} of split(data,keys[level])){
+    const parts=split(data,keys[level]);
+    if(order&&keys[level]==='type')parts.sort((a,b)=>order.get(a.name)-order.get(b.name));
+    for(const {name,rows:part} of parts){
       const branch=[...path,name],stats=q.stats.map((_,i)=>summarize(part,i,q)),counts=count(part,q);
       out.push({name,part,depth:level,path:branch,counts,stats,value:stats.length?stats[0].value:counts.value});
       walk(part,level+1,branch);
@@ -369,6 +421,6 @@ function table(result,q,keys,controls=false){
   walk(rows,0,[]);
   return out;
 }
-const api={DAY,WEEK,fold,date,list,matcher,compile,index,analyze,visibleResults,filterGroups,numericValue,numericTest,table,mean,rate,correlation,summarize,split,count};
+const api={DAY,WEEK,fold,date,list,matcher,phraseTitle,phraseRules,phraseScores,compile,index,analyze,visibleResults,filterGroups,numericValue,numericTest,table,mean,rate,correlation,summarize,split,count};
 if(typeof module==='object')module.exports=api;else root.ResearchImpact=api;
 })(globalThis);
