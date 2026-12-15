@@ -362,6 +362,32 @@ window.COACHTOOLS_MANIFEST = {
       "enabled": true
     },
     {
+      "id": "stat-shell",
+      "name": "Stat Shell",
+      "description": "Combine Scorecard KPI and Wipers exports to compare team ranks and goals.",
+      "file": "apps/stat-shell.html",
+      "icon": "icons/horizon/kpi-impact.png",
+      "initials": "SS",
+      "category": "Performance",
+      "keywords": [
+        "analytics",
+        "scorecard",
+        "wipers",
+        "KPI",
+        "goals",
+        "ranks",
+        "retail",
+        "referral"
+      ],
+      "data": [],
+      "favorite": false,
+      "featured": false,
+      "preload": false,
+      "order": 56,
+      "version": "1.0",
+      "enabled": true
+    },
+    {
       "id": "qa-scores",
       "name": "QA Scores",
       "description": "Review QA performance, reviewer alignment, and Call Quality coaching.",

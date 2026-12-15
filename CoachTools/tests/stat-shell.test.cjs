@@ -1,0 +1,144 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const XLSX = require('../vendor/xlsx.full.min.js');
+const { parseWorkbook, join, ranks, metrics, defaultViews } = require('../shared/stat-shell-core.js');
+
+// Exercise the same XLSX encoding, sparse cells and number formats as a file drop.
+function parse(rows) {
+  const book = XLSX.utils.book_new();
+  const sheet = XLSX.utils.aoa_to_sheet([[], ['Reporting period'], [], ...rows]);
+  XLSX.utils.book_append_sheet(book, sheet, 'Sheet 1');
+  const bytes = XLSX.write(book, { type: 'buffer', bookType: 'xlsx' });
+  return parseWorkbook(XLSX, XLSX.read(bytes, { type: 'buffer' }));
+}
+
+const accepted = 'Wipers Accepted VAPs';
+const offered = 'Wipers Offered VAPs';
+const rate = 'Wipers Acceptance Rate';
+const kpiHeaders = [
+  'Appt Rate', 'Commercial Appointment Rate', 'Commercial Appointments',
+  'Commercial Opportunities', 'Consumer Appointment Rate', 'Consumer Appointments',
+  'Consumer Opportunities', 'ITAC ACCEPTED', 'ITAC OFFERED', 'ITAC Rate',
+  'Insurance Appointment Rate', 'Insurance Appointments', 'Insurance Opportunities',
+  'Email Accepted', 'Email Opportunities', 'Email Rate',
+  'SMS Accepted', 'SMS Opportunities', 'SMS Rate'
+];
+const pct = n => ({ t: 'n', v: n, z: '0.0%' });
+const rep = (name, value) => [null, null, null, name, 'Fiscal MTD', value];
+
+function kpi(extra = []) {
+  return parse([
+    [null, null, null, null, null, ...kpiHeaders],
+    [null, 'Grand Total', 'Total', 'Total', 'Total', '62%'],
+    [null, 'North', 'Total', 'Total', 'Total', '70%'],
+    [null, null, 'Red', 'Total', 'Total', '65%'],
+    [...rep('Alex', pct(0.625)), '50.5%', '1,010', '2,000'],
+    rep('Robin', '0%'),
+    ...extra,
+    [null, 'South', 'Total', 'Total', 'Total', '54%'],
+    [null, null, 'Blue', 'Total', 'Total', '54%'],
+    rep('Alex', '54%')
+  ]);
+}
+
+function wipers(extra = []) {
+  return parse([
+    [null, 'COACH_FULL_NAME', 'EMPLOYEE_FULL_NAME', accepted, offered, rate],
+    [null, 'Grand Total', 'Total', 10, 40, '25%'],
+    [null, 'Blue', 'Total', 6, 20, '30%'],
+    [null, null, 'Alex', 6, 20, pct(0.3)],
+    [null, 'Red', 'Total', 4, 20, '20%'],
+    [null, null, 'Robin', 0, 10, '0%'],
+    [null, null, 'Alex', 4, 10, '40%'],
+    ...extra
+  ]);
+}
+
+test('distinguishes rollups from reps, carries hierarchy and preserves blanks and zeros', () => {
+  const a = kpi(), b = wipers();
+  assert.equal(a.kind, 'kpi');
+  assert.equal(b.kind, 'wipers');
+  assert.deepEqual(a.managers.map(r => r.name), ['North', 'South']);
+  assert.deepEqual(a.coaches.map(r => r.name), ['Red', 'Blue']);
+  assert.deepEqual(a.reps.map(r => [r.manager, r.coach, r.name]), [
+    ['North', 'Red', 'Alex'], ['North', 'Red', 'Robin'], ['South', 'Blue', 'Alex']
+  ]);
+  assert.equal(b.coaches.length, 2);
+  assert.equal(b.reps.length, 3);
+  const stats = a.reps[0].stats;
+  assert.equal(stats['Appt Rate'], 62.5);
+  assert.equal(stats['Commercial Appointment Rate'], 50.5);
+  assert.equal(stats['Commercial Appointments'], 1010);
+  assert.equal(stats['Commercial Opportunities'], 2000);
+  assert.ok(stats['ITAC Rate'] == null);
+  assert.equal(a.reps[1].stats['Appt Rate'], 0);
+});
+
+test('joins by coach and rep despite reversed order and keeps coach totals distinct', () => {
+  const result = join(kpi(), wipers());
+  assert.equal(result.reps.length, 3);
+  assert.equal(result.coaches.length, 2);
+  const red = result.coaches.find(r => r.name === 'Red');
+  assert.equal(red.stats[rate], 20);
+  assert.equal(red.stats[offered], 20);
+  const alex = result.reps.find(r => r.coach === 'Red' && r.name === 'Alex');
+  assert.equal(alex.stats['Appt Rate'], 62.5);
+  assert.equal(alex.stats[rate], 40);
+  assert.equal(result.reps.find(r => r.coach === 'Blue').stats[rate], 30);
+  assert.equal(result.reps.find(r => r.name === 'Robin').stats[accepted], 0);
+});
+
+test('keeps every KPI row but never guesses among duplicate or missing Wipers matches', () => {
+  const a = kpi([rep('Robin', '13%'), rep('Casey', '33%')]);
+  const b = wipers([[null, null, 'Alex', 7, 10, '70%']]);
+  const { reps } = join(a, b);
+  assert.equal(reps.length, 5);
+  for (const row of reps.filter(r => r.coach === 'Red')) {
+    assert.ok(row.stats[accepted] == null);
+    assert.ok(row.stats[rate] == null);
+  }
+  assert.equal(reps.find(r => r.coach === 'Blue').stats[accepted], 6);
+});
+
+test('ranks ties equally, skips missing scores and supports lower-is-better', () => {
+  const rows = [18, null, 0, 18, 7].map(value => ({ stats: { [accepted]: value } }));
+  const high = ranks(rows, accepted), low = ranks(rows, accepted, true);
+  assert.deepEqual(rows.map(r => high.get(r) ?? null), [1, null, 4, 1, 3]);
+  assert.deepEqual(rows.map(r => low.get(r) ?? null), [3, null, 1, 3, 2]);
+});
+
+test('rejects a workbook without scorecard headers', () => {
+  assert.throws(() => parse([['Name', 'Score'], ['Alex', 82]]));
+});
+
+test('keeps Retail and Referral selections and goals independent', () => {
+  const { Retail, Referral } = defaultViews();
+  const selected = prefs => metrics.filter(m => prefs[m.header].visible).map(m => m.number);
+  assert.deepEqual(metrics.map(m => m.header), [...kpiHeaders, accepted, offered, rate]);
+  assert.deepEqual(selected(Retail), [1,2,3,4,5,6,7,11,12,13,14,15,16,17,18,19,20,21,22]);
+  assert.deepEqual(selected(Referral), [8,9,10,14,15,16,17,18,19,20,21,22]);
+  for (const view of [Retail, Referral]) {
+    assert.equal(view[rate].goal, 23);
+    assert.equal(view['Email Rate'].goal, 85);
+    assert.equal(view['SMS Rate'].goal, 75);
+  }
+  assert.equal(Retail['Consumer Appointment Rate'].goal, 47);
+  assert.equal(Retail['Insurance Appointment Rate'].goal, 92);
+  assert.equal(Retail['Commercial Appointment Rate'].goal, 85);
+  assert.equal(Retail['Appt Rate'].goal, null);
+  assert.equal(Referral['ITAC Rate'].goal, null);
+  Retail[rate].goal = 30;
+  assert.equal(Referral[rate].goal, 23);
+});
+
+test('matches normalized names, keeps unmapped rows for review and rejects mixed periods', () => {
+  const a = kpi([rep('  Lee  Chen ', '10%')]);
+  const b = wipers([[null,null,'lee CHEN',5,8,'62.5%'],[null,null,'Unknown',1,4,'25%']]);
+  const result = join(a, b);
+  assert.equal(result.reps.find(r => r.name === 'Lee Chen').stats[rate], 62.5);
+  assert.equal(result.matched, 4);
+  assert.ok(result.issues.some(i => i.source === 'wipers' && i.name === 'Unknown'));
+  assert.throws(() => kpi([[null,null,null,'Sam','Last week',0.55]]), /period/i);
+});

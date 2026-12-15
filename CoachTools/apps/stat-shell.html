@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Stat Shell</title>
+  <meta name="coachtools-id" content="stat-shell">
+  <meta name="coachtools-name" content="Stat Shell">
+  <meta name="coachtools-description" content="Combine Scorecard KPI and Wipers exports to compare team ranks and goals.">
+  <meta name="coachtools-category" content="Performance">
+  <meta name="coachtools-icon" content="icons/horizon/kpi-impact.png">
+  <meta name="coachtools-initials" content="SS">
+  <meta name="coachtools-keywords" content="analytics, scorecard, wipers, KPI, goals, ranks, retail, referral">
+  <meta name="coachtools-order" content="56">
+  <meta name="coachtools-version" content="1.0">
+  <link rel="stylesheet" href="../shared/stat-shell.css">
+  <script defer src="../shared/coachtools-shell.js"></script>
+  <script defer src="../vendor/xlsx.full.min.js"></script>
+  <script defer src="../shared/stat-shell-core.js"></script>
+  <script defer src="../vendor/jspdf.umd.min.js"></script>
+  <script defer src="../vendor/jszip.min.js"></script>
+  <script defer src="../shared/stat-shell-export.js"></script>
+  <script defer src="../shared/stat-shell.js"></script>
+</head>
+<body>
+  <header class="mast">
+    <div class="brand">
+      <img src="../icons/horizon/kpi-impact.png" alt="" width="44" height="44">
+      <div><div class="eyebrow">Coach Analytics Tools</div><h1>Stat Shell</h1></div>
+    </div>
+    <div class="switch" role="group" aria-label="Stat view">
+      <button data-mode="Retail" aria-pressed="true">Retail</button>
+      <button data-mode="Referral" aria-pressed="false">Referral</button>
+    </div>
+    <div class="actions">
+      <button id="theme"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="9" r="1.5"/><path d="m4 18 5-5 3 3 4-5 5 6"/></svg>Background</button>
+      <button id="configure"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h4m4 0h10M3 17h10m4 0h4"/><circle cx="9" cy="7" r="2"/><circle cx="15" cy="17" r="2"/></svg>Stats &amp; goals</button>
+      <button id="restart" hidden>New files</button>
+      <button id="export" class="primary" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v13m-5-5 5 5 5-5M4 16v3q0 2 2 2h12q2 0 2-2v-3"/></svg>Export</button>
+    </div>
+  </header>
+  <main>
+    <section id="intake" aria-labelledby="intro">
+      <div class="intro">
+        <div class="eyebrow">Team scorecards</div>
+        <h2 id="intro">Bring both exports together</h2>
+        <p>Use the same reporting period for both files. Then choose your name to see your team’s stats and ranks.</p>
+      </div>
+      <div id="drop">
+        <div class="upload-icon">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V3m-5 5 5-5 5 5M4 14v5q0 2 2 2h12q2 0 2-2v-5"/></svg>
+        </div>
+        <h3 id="prompt">Drop both Excel files here</h3>
+        <p>Upload together or one at a time, in either order.</p>
+        <button class="primary" id="browse">Choose files</button>
+        <input id="files" type="file" multiple accept=".xlsx,.xls" hidden>
+      </div>
+      <div id="sources">
+        <section><span class="badge">01</span><div><h3>Scorecard KPI</h3><p id="kpiStatus">Manager / Coach / Rep</p></div></section>
+        <section><span class="badge">02</span><div><h3>Scorecard Wipers</h3><p id="wipersStatus">Coach / Rep</p></div></section>
+      </div>
+      <p id="message" role="status"></p>
+      <p class="privacy">Files stay on this device. Only your stat and goal preferences are saved.</p>
+    </section>
+    <section id="results" hidden aria-label="Stat Shell results">
+      <div class="banner">
+        <div class="eyebrow" id="roleTitle"></div>
+        <button id="who" title="Choose your name"><span id="identity">Choose your name</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 9 7 7 7-7"/></svg></button>
+        <div class="context"><span id="period"></span><span id="team"></span></div>
+        <button id="review"></button>
+      </div>
+      <div class="board">
+        <div class="controls">
+          <select id="level" aria-label="Compare by"></select>
+          <div class="switch" role="group" aria-label="Stat group"><button id="rates">Rates</button><button id="counts">Counts</button></div>
+          <h2 id="scope" class="sr"></h2><p id="caption"></p>
+          <input type="search" id="find" placeholder="Find a name" aria-label="Filter names without changing ranks">
+          <div class="pager">
+            <button id="prev" aria-label="Previous stats">‹</button>
+            <select id="jump" aria-label="Jump to a stat"></select>
+            <button id="next" aria-label="Next stats">›</button>
+          </div>
+        </div>
+        <div id="viewport" tabindex="0" aria-label="Ranked table">
+          <table id="grid" aria-labelledby="scope" aria-describedby="caption"></table>
+        </div>
+        <footer>
+          <span id="range"></span><span class="met">✓ Met goal</span><span class="miss">↓ Below goal</span>
+          <span>— No data</span><span id="rankNote"># Rank within this group</span>
+        </footer>
+      </div>
+    </section>
+  </main>
+  <dialog id="themes" aria-labelledby="themeTitle">
+    <div class="heading"><h2 id="themeTitle">Choose a background</h2><button data-close aria-label="Close">×</button></div>
+    <div id="artwork"></div>
+  </dialog>
+  <dialog id="formats" aria-labelledby="formatTitle">
+    <div class="heading"><h2 id="formatTitle">Export results</h2><button data-close aria-label="Close">×</button></div>
+    <p id="exportNote"></p>
+    <button class="format" data-format="png"><b>PNG image</b><span>Current columns · All matching rows</span></button>
+    <button class="format" data-format="pdf"><b>PDF report</b><span>All selected stats · All matching rows</span></button>
+    <button class="format" data-format="print"><b>Print current columns</b><span>Use background graphics in print settings</span></button>
+    <p id="exportStatus" role="status"></p>
+  </dialog>
+  <dialog id="people" aria-labelledby="peopleTitle">
+    <div class="heading"><h2 id="peopleTitle">Choose your name</h2><button data-close aria-label="Close">×</button></div>
+    <div class="person-search">
+      <input id="personName" type="search" autofocus placeholder="Search by name, coach or manager" aria-label="Search people">
+      <select id="role" aria-label="Filter people by role"><option value="">All roles</option><option>Manager</option><option>Coach</option><option>Rep</option></select>
+    </div>
+    <div id="personList" class="scroll"></div>
+    <div class="bottom"><p id="count"></p><button class="primary" id="everyone">View everyone</button></div>
+  </dialog>
+  <dialog id="options" aria-labelledby="optionsTitle">
+    <form id="settings">
+      <div class="heading"><h2 id="optionsTitle">Stats &amp; goals</h2><button type="button" data-close aria-label="Close">×</button></div>
+      <p>Check the stats you want in each view. For a goal of 85%, enter 85. Leave a goal blank to rank without color.</p>
+      <div class="scroll">
+        <table class="settings-table">
+          <thead><tr><th>Export header</th><th>Retail</th><th>Retail goal</th><th>Referral</th><th>Referral goal</th></tr></thead>
+          <tbody id="preferences"></tbody>
+        </table>
+      </div>
+      <p id="settingsError" role="alert"></p>
+      <div class="bottom"><button type="button" id="reset">Restore defaults</button><button type="submit" class="primary">Save views</button></div>
+    </form>
+  </dialog>
+  <dialog id="info" aria-labelledby="infoTitle">
+    <div class="heading"><h2 id="infoTitle"></h2><button data-close aria-label="Close">×</button></div>
+    <p id="infoText"></p>
+    <div class="scroll"><table id="infoGrid"></table></div>
+  </dialog>
+  <div id="notice" role="status" hidden></div>
+</body>
+</html>
+
