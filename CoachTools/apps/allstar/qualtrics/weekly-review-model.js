@@ -38,6 +38,28 @@
     return {...settings, ...teamRules, ...settings.behaviors?.[id], ...teamRules.behaviors?.[id]};
   }
   const strings = xs => Array.isArray(xs) ? [...new Set(xs.map(value).filter(Boolean))] : [];
+  const isPercentage = unit => ['%', 'percent', 'percentage'].includes(value(unit).toLowerCase());
+  // Validate each saved rule before merging duplicate behavior observations. A
+  // disqualified alias must never borrow a sibling's measured sample or score.
+  function eligibleEvidence(obs, entry) {
+    if (!obs.measured || entry.gap || entry.measured === false) return false;
+    const own = !obs.ruleId || value(entry.ruleId) === value(obs.ruleId) ? obs : {};
+    const sample = number(Object.hasOwn(entry,'denominator') ? entry.denominator : own.denominator);
+    const min = Math.max(1, number(entry.minSample ?? obs.minSample) ?? 1);
+    if (sample == null || sample < min) return false;
+    const numerator = number(entry.numerator ?? own.numerator);
+    if (numerator != null && numerator < 0) return false;
+    if (isPercentage(entry.unit || obs.unit)) {
+      if (numerator != null && numerator > sample) return false;
+      if (numerator == null && number(entry.result ?? own.result) == null) return false;
+    }
+    return true;
+  }
+  function eligiblePull(raw, entry) {
+    if (!raw || entry?.pulled !== true) return false;
+    const obs = normalize(raw,{});
+    return !!obs && eligibleEvidence(obs,entry);
+  }
   function savedRuleEvidence(obs) {
     let input = obs.ruleEvidence;
     if (!Array.isArray(input) || !input.length) {
@@ -53,9 +75,13 @@
       if (!id) continue;
       // A restored canonical observation contains one behavior score and several
       // independent rule scores. Never borrow the primary rule's score for an alias.
-      const own = id === value(obs.ruleId) || !obs.ruleId && input.length === 1 ? obs : {};
+      const own = id === value(obs.ruleId) || !obs.ruleId ? obs : {};
+      const valid = eligibleEvidence(obs,entry);
       result.push({...entry, ruleId:id, ruleName:value(entry.ruleName || own.ruleName || own.ruleTitle) || id,
-        ruleVersion:value(entry.ruleVersion ?? own.ruleVersion), pulled:typeof entry.pulled === 'boolean' ? entry.pulled : null,
+        ruleVersion:value(entry.ruleVersion ?? own.ruleVersion), pulled:valid && typeof entry.pulled === 'boolean' ? entry.pulled : null,
+        goal:number(entry.goal ?? own.goal), direction:value(entry.direction ?? own.direction),
+        sampleLabel:value(entry.sampleLabel ?? own.sampleLabel), minSample:number(entry.minSample ?? own.minSample),
+        coachingTrend:valid ? entry.coachingTrend ?? own.coachingTrend : null,
         requirements:strings(entry.requirements), criteria:strings(entry.criteria),
         detailsAvailable:entry.detailsAvailable ?? (Array.isArray(entry.requirements) && Array.isArray(entry.criteria)),
         source:value(entry.source ?? own.source), sourceEvidence:strings(entry.sourceEvidence ?? own.evidence),
@@ -72,7 +98,7 @@
       const prior = byRule.get(row.ruleId);
       // Reruns repeat evidence for the same saved rule. Within a selected
       // revision a positive source match suffices to include that person once.
-      if (!prior || row.pulled === true && prior.pulled !== true ||
+      if (!prior || row.pulled != null && prior.pulled == null || row.pulled === true && prior.pulled !== true ||
           row.pulled === prior.pulled && row.detailsAvailable && !prior.detailsAvailable) byRule.set(row.ruleId,row);
     }
     return Array.from(byRule.values()).sort((a,b) => compare(a.ruleId,b.ruleId));
@@ -93,17 +119,25 @@
     const lookbackDays = number(row.lookbackDays);
     const lookbackStart = day(row.lookbackStart) || (lookbackDays != null && lookbackDays >= 0 ? offset(obs.week,-Math.floor(lookbackDays)) : '');
     let uncertain = unknownEvents.some(e => e.date >= first);
+    let recentUncertain = unknownEvents.some(e => e.date >= (lookbackStart || first));
+    let recentMatchedDate = '';
     for (const event of events) {
       if (event.type !== 'coaching') continue;
       const prior = event.date < first;
       if (prior ? !lookbackStart || event.date < lookbackStart : event.needId && event.needId !== need?.id) continue;
       if (!Array.isArray(event.ruleMatches)) {
         if (!prior) uncertain = true;
+        if (event.date >= (lookbackStart || first)) recentUncertain = true;
         continue;
       }
       for (const match of event.ruleMatches) {
         if (value(match.ruleId) !== row.ruleId || match.ruleVersion && row.ruleVersion && value(match.ruleVersion) !== row.ruleVersion) continue;
-        if (match.topicVerified !== true) { if (!prior) uncertain = true; continue; }
+        if (match.topicVerified !== true) {
+          if (!prior) uncertain = true;
+          if (event.date >= (lookbackStart || first)) recentUncertain = true;
+          continue;
+        }
+        if (event.date >= (lookbackStart || first)) recentMatchedDate = event.date;
         const hit = {date:event.date, matchedTerms:strings(match.matchedTerms),reason:value(match.reason),source:value(match.source || event.source)};
         const identity = key(event.id || '',hit.date,hit.matchedTerms,hit.reason,hit.source);
         if (seen.has(identity)) continue;
@@ -115,11 +149,16 @@
         } else matchedEvidence.push(hit);
       }
     }
-    const status = matchedEvidence.length ? 'Verified coaching' :
+    // A conversation earlier in the lookback counts as recent support without
+    // backdating the first coaching due for a newly opened need.
+    const coverage = (matched, unsure) => matched ? 'Verified coaching' :
       !row.detailsAvailable ? 'Rule details unavailable' :
       row.historyAvailable !== true ? 'Coaching history unavailable' :
-      row.canVerify !== true || uncertain ? 'Topic unverified' : 'No matching coaching';
+      row.canVerify !== true || unsure ? 'Topic unverified' : 'No matching coaching';
+    const status = coverage(matchedEvidence.length,uncertain);
+    const recentStatus = coverage(recentMatchedDate,recentUncertain);
     return {...row, ...person, category:obs.category, behavior:obs.behavior, behaviorId:obs.behaviorId,week:obs.week,
+      recentMatchedDate,recentStatus,
       status,matchedDate:matchedEvidence[0]?.date || '',matchedEvidence,priorMatchedDate:priorMatchedEvidence[0]?.date || '',
       priorMatchedEvidence,lookbackStart,firstFlagDate:first,dueDate:need?.dueDate || ''};
   }
@@ -134,7 +173,7 @@
     const goal = number(raw.goal ?? rules.goal);
     const minSample = Math.max(1, number(raw.minSample ?? rules.minSample) ?? 1);
     const unit = value(raw.unit) || '%';
-    const isRate = ['%', 'percent', 'percentage'].includes(unit.toLowerCase());
+    const isRate = isPercentage(unit);
     const result = number(raw.result) ?? (numerator != null && denominator > 0 ? (isRate ? numerator / denominator * 100 : numerator) : null);
     const direction = value(raw.direction ?? rules.direction) || 'higher';
     let gap = value(raw.gap);
@@ -144,6 +183,7 @@
     if (!gap && (denominator < 0 || numerator != null && (numerator < 0 || isRate && numerator > denominator))) gap = 'Invalid eligible sample or numerator.';
     if (!gap && denominator < minSample) gap = denominator + ' eligible; ' + minSample + ' required.';
     if (!gap && raw.measured === false) gap = 'Rule evidence unavailable.';
+    if (!gap && isRate && result == null) gap = 'Rate unavailable.';
     if (!gap && (result == null || goal == null) && typeof raw.below !== 'boolean') gap = 'Rule result or goal unavailable.';
     const below = !gap && (typeof raw.below === 'boolean' ? raw.below : lowerIsBetter(direction) ? result > goal : result < goal);
     return {...raw, week, repId, repName, behaviorId, behavior:value(raw.behavior) || behaviorId,
@@ -202,9 +242,9 @@
   function makeCell(obs, previous, latestMeasured, need, streak, rules, cutoff) {
     const dueDate = need?.dueDate || '', nextCheck = need?.nextCheck || day(obs.nextCheck);
     const signals = [];
-    const corrective = streak >= Math.max(1, number(obs.repeatThreshold ?? rules.repeatThreshold) ?? 2);
+    const corrective = obs.measured && obs.below && streak >= Math.max(1, number(obs.repeatThreshold ?? rules.repeatThreshold) ?? 2);
     if (corrective) signals.push('Corrective concern');
-    const coachingGap = !!need && need.status === 'open' && need.daysOverdue > 0;
+    const coachingGap = obs.measured && !!need && need.status === 'open' && need.daysOverdue > 0;
     if (coachingGap) signals.push('Coaching gap');
     const change = obs.measured && previous?.result != null && obs.result != null && previous.unit === obs.unit ? obs.result - previous.result : null;
     const improved = change != null && (lowerIsBetter(obs.direction) ? change < 0 : change > 0);
@@ -250,7 +290,7 @@
       reason += ' ' + obs.behavior + ' missed goal in ' + streak + ' successive measured weeks' + since + '.';
     }
     return {...obs, action, reason, signals, previous, change, improved, materialChange, recognized, dueDate, nextCheck,
-      need, critical, streak, unresolved:!!latestMeasured?.below, warning:need?.warning || ''};
+      need, critical, streak, unresolved:obs.measured && !!latestMeasured?.below, warning:need?.warning || ''};
   }
   function isInScope(coach, team, scope) {
     return (!scope.allowedCoaches || scope.allowedCoaches.includes(coach)) && (!scope.coach || scope.coach === coach) && (!scope.team || scope.team === team);
@@ -270,6 +310,86 @@
       (b.need?.daysOverdue || 0) - (a.need?.daysOverdue || 0) || Number(!!b.critical) - Number(!!a.critical)
       || b.streak - a.streak || Number(!!b.materialChange) - Number(!!a.materialChange) || compare(a.behavior, b.behavior);
   }
+  // One observation per person and behavior already survived alias resolution.
+  // Use the latest verified conversation and no more than three measured weeks
+  // either side, excluding the week of coaching. Match trendAroundCoaching's
+  // 84-day window. Missing values never count as zero; declines stay negative.
+  function improvementPair(current, history, events, person, selectedRules) {
+    if (!current.measured || current.historyAvailable === false || !events.length) return null;
+    const selected = id => !Array.isArray(selectedRules) || selectedRules.includes(id);
+    const entries = (current.ruleEvidence || []).filter(r => r.pulled != null && selected(r.ruleId));
+    const primary = value(current.ruleId);
+    function matches(e, id = '') {
+      // Behavior-level manual assignments may not specify a rule. When the
+      // event does specify rules, require a verified match of the same version.
+      if (!e.ruleMatches?.length) return true;
+      return e.ruleMatches.some(m => {
+        if (m.topicVerified !== true || (id && m.ruleId !== id) || !selected(m.ruleId)) return false;
+        const entry = entries.find(r => r.ruleId === m.ruleId);
+        if (!entry && (entries.length || primary && primary !== m.ruleId)) return false;
+        const version = entry?.ruleVersion || value(current.ruleVersion);
+        return !m.ruleVersion || !version || version === value(m.ruleVersion);
+      });
+    }
+    const event = events.findLast(e => e.type === 'coaching' && e.topicVerified === true && e.date <= current.week && matches(e));
+    if (!event || event.date === current.week || days(event.date,current.week) > 84) return null;
+    // The adapter uses the linked KPI's actual period boundaries. A Sunday
+    // after a Saturday coaching can belong to a new source period already.
+    const trend = [current.coachingTrend,...entries.map(r => r.coachingTrend)]
+      .find(t => t && day(t.date) === event.date && matches(event,value(t.ruleId) || primary) &&
+        (!t.ruleId || selected(t.ruleId) && (t.ruleId === primary || entries.some(r => r.ruleId === t.ruleId))));
+    let beforeAvg, afterAvg, beforeCount, afterCount, label, direction, unit, ruleId, source;
+    if (trend) {
+      beforeAvg = number(trend.beforeAvg); afterAvg = number(trend.afterAvg);
+      beforeCount = number(trend.beforeCount); afterCount = number(trend.afterCount);
+      if (beforeAvg == null || afterAvg == null || !(beforeCount > 0 && afterCount > 0)) return null;
+      label = value(trend.label) || current.behavior;
+      direction = value(trend.direction) || current.direction;
+      unit = trend.isPercent ? 'pp' : 'number';
+      if (trend.isPercent) { beforeAvg *= 100; afterAvg *= 100; }
+      ruleId = value(trend.ruleId) || primary;
+      source = 'Linked statistic';
+    } else {
+      // Without a linked statistic, compare only like-for-like archived
+      // behavior scores. Never mix a missing linked KPI with a dashboard rate.
+      if (current.coachingMetric || current.result == null || (primary && (!selected(primary) || !matches(event,primary)))) return null;
+      const sameMetric = o => o.measured && o.result != null && !o.coachingMetric &&
+        value(o.ruleId) === primary && value(o.ruleVersion) === value(current.ruleVersion) &&
+        o.unit === current.unit && lowerIsBetter(o.direction) === lowerIsBetter(current.direction);
+      const before = [], after = [];
+      for (const o of history) {
+        if (!sameMetric(o)) continue;
+        const distance = days(event.date,o.week);
+        if (distance < 0 && distance >= -84) before.push(o.result);
+        if (distance >= 7 && distance <= 84 && after.length < 3) after.push(o.result);
+      }
+      if (!before.length || !after.length) return null;
+      const mean = rows => rows.reduce((a,b) => a+b,0)/rows.length;
+      beforeCount = Math.min(before.length,3); afterCount = after.length;
+      beforeAvg = mean(before.slice(-3)); afterAvg = mean(after);
+      label = current.behavior; direction = current.direction;
+      unit = isPercentage(current.unit) ? 'pp' : 'number';
+      ruleId = primary || entries.find(r => matches(event,r.ruleId))?.ruleId || '';
+      source = 'Weekly behavior';
+    }
+    const average = lowerIsBetter(direction) ? beforeAvg-afterAvg : afterAvg-beforeAvg;
+    if (!Number.isFinite(average)) return null;
+    return {...person,behaviorId:current.behaviorId,behavior:current.behavior,ruleId,date:event.date,
+      beforeAvg,afterAvg,beforeCount,afterCount,label,average,unit,count:1,direction,source};
+  }
+  function summarizeImprovement(pairs) {
+    const groups = new Map();
+    for (const pair of pairs) {
+      const id = pair.unit === 'pp' ? 'pp' : key(pair.unit,pair.label,pair.direction);
+      const item = get(groups,id,() => ({label:pair.label,unit:pair.unit,count:0,average:0,beforeAvg:0,afterAvg:0}));
+      if (item.label !== pair.label) item.label = 'Percentage measures';
+      item.count++;
+      for (const field of ['average','beforeAvg','afterAvg']) item[field] += pair[field];
+    }
+    const result = Array.from(groups.values());
+    for (const row of result) for (const field of ['average','beforeAvg','afterAvg']) row[field] /= row.count;
+    return result.sort((a,b) => Number(b.unit==='pp')-Number(a.unit==='pp') || b.count-a.count || compare(a.label,b.label));
+  }
   function summarize(cohort, backlog, uncertain, queue, weeks, threshold) {
     const result = emptyCounts(), categories = new Map(), topics = new Map();
     const weekly = new Map(weeks.map(week => [week, {...emptyCounts(), week}]));
@@ -279,6 +399,14 @@
       addNeed(get(categories, need.category, () => ({...emptyCounts(), category:need.category})), need);
       addNeed(get(topics, need.behaviorId, () => ({...emptyCounts(), behavior:need.behavior, behaviorId:need.behaviorId})), need);
     }
+    const pairs = [], byBehavior = new Map();
+    for (const row of queue) for (const cell of row.cells) {
+      if (!cell.improvement) continue;
+      pairs.push(cell.improvement);
+      get(byBehavior,cell.behaviorId,() => []).push(cell.improvement);
+      get(topics,cell.behaviorId,() => ({...emptyCounts(),behavior:cell.behavior,behaviorId:cell.behaviorId}));
+    }
+    for (const topic of topics.values()) topic.improvement = summarizeImprovement(byBehavior.get(topic.behaviorId) || []);
     const sorted = backlog.slice().sort((a,b) => b.daysOverdue - a.daysOverdue || compare(a.repName,b.repName) || compare(a.behavior,b.behavior));
     const oldestDays = sorted[0]?.daysOverdue || 0;
     const status = oldestDays >= threshold ? 'Behind' : oldestDays ? 'Needs a check' : uncertain.length ? 'Check data' : 'Caught up';
@@ -287,7 +415,7 @@
       olderOpen:sorted.filter(n => n.dueWeek < weeks[0]).length, unknownBacklog:uncertain.length,
       timingUnknown:uncertain.filter(n => n.status === 'timingUnknown').length,
       backlog:sorted, uncertain, queue, weekly:Array.from(weekly.values(),finishCounts),
-      categories:sortedGroups(categories,'category'), topics:sortedGroups(topics,'behavior')};
+      improvement:summarizeImprovement(pairs), categories:sortedGroups(categories,'category'), topics:sortedGroups(topics,'behavior')};
   }
   function build(input) {
     const options = input || {}, settings = options.settings || {}, scope = options.scope || {};
@@ -349,7 +477,7 @@
       if (event.behaviorId) group(event.repId,event.behaviorId).events.push(event);
       else if (event.type === 'coaching') person(event.repId).uncertainEvents.push(event);
     }
-    const allNeeds = [], currentRows = [], scopedObservations = [], ruleDetails = [], catalog = new Map();
+    const allNeeds = [], currentRows = [], scopedObservations = [], ruleDetails = [], catalog = new Map(), improvementPairs = [];
     for (const p of people.values()) {
       const assignment = roster.get(p.repId) || {}, latest = p.latest || {};
       const repName = value(assignment.repName || latest.repName || p.repId);
@@ -414,7 +542,8 @@
           } else if (need.coachedDate) {
             need.status = need.coachedDate <= need.dueDate ? 'onTime' : 'late';
           } else {
-            const unverified = p.uncertainEvents.some(e => e.date >= need.firstFlagDate) ||
+            const unverified = last.ruleEvidence?.length && last.ruleEvidence.every(r => r.canVerify === false) ||
+              p.uncertainEvents.some(e => e.date >= need.firstFlagDate) ||
               g.events.some(e => e.type === 'coaching' && e.topicVerified !== true && e.date >= need.firstFlagDate);
             if (last.historyAvailable === false || unverified || last.topicVerified === false) {
               need.status = 'unverified';
@@ -433,7 +562,11 @@
         const existing = g.weeks.get(week);
         const current = existing && tracked ? existing : {...last, week, measured:false, below:false,
           gap:tracked ? 'No result recorded for the selected reporting week.' : 'This behavior is no longer tracked. An earlier commitment remains open.',
-          numerator:null, denominator:null, result:null, displayValue:'', source:'', ruleVersion:'', nextCheck:active?.nextCheck || ''};
+          numerator:null, denominator:null, result:null, displayValue:'', source:'', ruleVersion:'', ruleEvidence:[],
+          coachingTrend:null, nextCheck:active?.nextCheck || ''};
+        const personInfo = {repId:p.repId,repName,coach,team};
+        const improvement = improvementPair(current,sorted,g.events,personInfo,selectedRules);
+        if (improvement) improvementPairs.push(improvement);
         if (existing && tracked) {
           scopedObservations.push(existing);
           for (const row of existing.ruleEvidence || []) {
@@ -443,12 +576,14 @@
             if (row.pulled !== true) continue;
             const since = flags.get(row.ruleId)?.first || existing.week;
             const first = active?.firstFlagDate > since ? active.firstFlagDate : since;
-            const detail = ruleDetail(row,existing,{repId:p.repId,repName,coach,team},active,first,g.events,p.uncertainEvents);
+            const detail = ruleDetail(row,existing,personInfo,active,first,g.events,p.uncertainEvents);
+            detail.improvement = improvement?.ruleId === row.ruleId ? improvement : null;
             if (!record.detail || detail.matchedEvidence.length > record.detail.matchedEvidence.length) record.detail = detail;
           }
         }
         const previous = measured === current ? prior : measured;
         const cell = makeCell(current,previous,measured,active,streak,rules,cutoff);
+        cell.improvement = improvement;
         p.cells.push(cell);
         if (tracked) behaviorCatalog.set(g.behaviorId,{behaviorId:g.behaviorId,behavior:last.behavior,category:last.category});
       }
@@ -461,7 +596,7 @@
         else record.unknown++;
         if (detail) { ruleDetails.push(detail); record.pulled++; }
       }
-      const sorted = p.cells.sort(compareCells);
+      const sorted = p.cells.sort((a,b) => Number(b.measured)-Number(a.measured) || compareCells(a,b));
       const primary = sorted[0], signals = new Set(sorted.flatMap(c => c.signals));
       if (sorted.filter(c => c.unresolved).length >= 2) signals.add('General concern');
       currentRows.push({repId:p.repId,repName,coach,team,primary,action:primary.action,reason:primary.reason,
@@ -507,7 +642,7 @@
       return Array.from(rows.values()).sort((a,b) => compare(a.week,b.week));
     }
     return {week,cutoff,scope,behindDays:threshold,queue:currentRows,behaviors:Array.from(behaviorCatalog.values()).sort((a,b) => compare(a.behavior,b.behavior)),
-      needs,coaches,totals,observations:scopedObservations,ruleDetails,ruleCatalog,filter,history};
+      needs,coaches,totals,improvementPairs,observations:scopedObservations,ruleDetails,ruleCatalog,filter,history};
   }
-  return {build};
+  return {build,eligiblePull,summarizeImprovement};
 });

@@ -6,6 +6,7 @@
   const finite = value => present(value) && Number.isFinite(Number(value));
   const normalized = value => text(value).toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
   const eligibleHeaders = ['Eligible Calls', 'Eligible Opportunities', 'Eligible Count', 'Eligible', 'Opportunities', 'Total Calls', 'Sample Size', 'Denominator'];
+  const rateSamples = [...eligibleHeaders,'Eligible Volume','Opportunity Count','Volume','Base Size','Sample Count','N'];
   const successHeaders = ['Passed Calls', 'Successful Calls', 'Success Count', 'Successes', 'Passed', 'Numerator'];
   let revision = 0;
   function invalidate() {
@@ -37,7 +38,10 @@
     // A category (e.g. Call Quality) can contain many distinct behaviors.
     const topic = text(rule.coachingImpact?.topicName || rule.coachingCorrective?.coachingTopic || rule.title);
     const conditions = rule.criteria || [];
-    const threshold = conditions.find(c => !eligibleHeaders.map(normalized).includes(normalized(c.header)) && ['lt','lte','gt','gte'].includes(c.operator));
+    const numeric = conditions.filter(c => ['lt','lte','gt','gte','between'].includes(c.operator) ||
+      (['eq','neq'].includes(c.operator) && finite(sourceNumber(c.value))));
+    const threshold = numeric.find(c => hasPercentSign(c.value) || isPercentHeader(c.header)) ||
+      numeric.find(c => !eligibleHeaders.map(normalized).includes(normalized(c.header)));
     const config = rule.statRule || {};
     // Two differently titled thresholds over the same named behavior share its history.
     // Generic "Score"/"Value" columns recur in unrelated worksheets; those use the topic/title.
@@ -95,6 +99,22 @@
     // Reject text, including the empty value. An actual numeric 0 remains usable.
     return present(value) && QualtricsIndividualMessages.isNumericField(value) ? num(value) : NaN;
   }
+  async function measuredActivity(end,canonical,checkpoint) {
+    const filter=currentWeeklyStatsFilter();
+    if (!filter.enabled) return null;
+    const range=coachingDateRange(end,filter.weeks), ids=new Set();
+    const metadata=/^(?:(?:allstar)?(?:employee|agent|rep|representative|associate|coach|manager|supervisor|team|department|location|site|org|user|csr|ssr|person|work|payroll)?(?:id|key|number|no|name|email|code)?|.*date.*|doh|week|weekof|weekstart|weekend|weekstarting|weekending|weeknumber|year|month|sheet|row|index)$/;
+    let scanned=0;
+    for (const row of state.weeklyStatsRows || []) {
+      if (++scanned%400===0) await checkpoint();
+      const id=canonical(row.repKey || row.key);
+      if (!id || ids.has(id) || !(row.date>=range.start && row.date<=range.end)) continue;
+      // A dated roster entry, even with a numeric ID, is not a statistic.
+      if (Object.entries(row.raw || {}).some(([header,v]) =>
+        header!==row.dateHeader && !metadata.test(headerKey(header)) && finite(sourceNumber(v)))) ids.add(id);
+    }
+    return ids;
+  }
   function field(raw, explicit, options) {
     if (explicit) return Object.hasOwn(raw, explicit) ? explicit : '';
     const keys = Object.keys(raw);
@@ -113,22 +133,28 @@
         displayValue:count + ' rows',evidence:['Saved count threshold ' + threshold, items[0].source]};
     }
     const conditions = rule.criteria || [], measures = [];
+    const isRate = !!(d.percentage || d.conf.numeratorHeader || items.some(({raw}) => d.valueHeader && hasPercentSign(raw[d.valueHeader])));
+    const samples = isRate ? rateSamples : eligibleHeaders;
+    const comparison = conditions.find(c => c.header === d.valueHeader);
     for (const {raw,source} of items) {
-      const absent = conditions.find(c => !Object.hasOwn(raw,c.header) ||
-        (!present(raw[c.header]) && !['blank','notBlank'].includes(c.operator)));
-      if (absent) return gap('Missing field or value “' + absent.header + '” in ' + source + '.');
-      const denKey = field(raw,d.conf.denominatorHeader,eligibleHeaders);
-      const numKey = field(raw,d.conf.numeratorHeader,successHeaders);
+      const denKey = field(raw,d.conf.denominatorHeader,samples);
+      const numKey = field(raw,d.conf.numeratorHeader,isRate ? successHeaders : []);
       for (const [wanted,found] of [[d.conf.denominatorHeader,denKey],[d.conf.numeratorHeader,numKey],[d.conf.valueHeader,field(raw,d.conf.valueHeader,[])]]) {
         if (wanted && !found) return gap('Missing configured field “' + wanted + '” in ' + source + '.');
       }
       const denominator = denKey ? sourceNumber(raw[denKey]) : null;
       const numerator = numKey ? sourceNumber(raw[numKey]) : null;
       if (denKey && (!finite(denominator) || denominator < 0)) return gap('Invalid eligible sample in “' + denKey + '” in ' + source + '.');
+      // A worksheet placeholder is neither a measured miss nor a contributing sample.
+      if (denominator === 0 && (!numKey || !present(raw[numKey]) || numerator === 0)) continue;
       if (numKey && (!finite(numerator) || numerator < 0 || (denKey && numerator > denominator))) return gap('Invalid numerator in “' + numKey + '” in ' + source + '.');
+      const absent = conditions.find(c => !Object.hasOwn(raw,c.header) ||
+        (!present(raw[c.header]) && !['blank','notBlank'].includes(c.operator)));
+      if (absent) return gap('Missing field or value “' + absent.header + '” in ' + source + '.');
+      if (!denKey && (isRate || numKey)) return gap('Eligible sample field is missing. Select the denominator column for this rate.');
       const value = d.valueHeader && present(raw[d.valueHeader]) && QualtricsIndividualMessages.isNumericField(raw[d.valueHeader])
-        ? numberForComparison(raw[d.valueHeader],d.valueHeader,d.percentage) * (d.percentage ? 100 : 1) : null;
-      if (d.valueHeader && value == null && !(numKey && denKey)) return gap('Missing or nonnumeric field “' + d.valueHeader + '” in ' + source + '.');
+        ? numberForComparison(raw[d.valueHeader],d.valueHeader,isRate) * (isRate ? 100 : 1) : null;
+      if (d.valueHeader && value == null) return gap('Missing or nonnumeric field “' + d.valueHeader + '” in ' + source + '.');
       const sampleCondition = conditions.find(c => normalized(c.header) === normalized(denKey) && ['gt','gte'].includes(c.operator));
       if (sampleCondition && rule.criteriaLogic !== 'or' && !criterionPass(raw,sampleCondition)) return gap('Eligible sample does not meet the saved minimum for “' + denKey + '”.',{denominator});
       let hit=rowMeetsRule(raw,rule);
@@ -138,23 +164,33 @@
         if (compared.missing) return gap(compared.reason+' in “'+side.field+'”.');
         hit=compared.pass;
       }
-      measures.push({value,numerator,denominator,hit,summary:criteriaValueSummary(raw,rule),source});
+      measures.push({value,numerator,denominator,hit,denKey,summary:criteriaValueSummary(raw,rule),source});
     }
+    if (!measures.length) return gap('No eligible calls in the selected report.',{denominator:0});
     const hasSamples = measures.every(m=>finite(m.denominator));
-    const denominator = hasSamples ? measures.reduce((sum,m)=>sum+m.denominator,0) : null;
-    if (denominator === 0) return gap('No eligible calls in the selected report.',{denominator:0});
-    if (d.minSample > 1 && denominator == null) return gap('Eligible sample field is missing. Select the denominator column to apply the sample minimum.');
+    // A standalone score or categorical rule can be evaluated on the matching
+    // source records alone. Never infer rate volume from a row count.
+    const denominator = hasSamples ? measures.reduce((sum,m)=>sum+m.denominator,0) : measures.length;
     const numerator = hasSamples && measures.every(m=>finite(m.numerator)) ? measures.reduce((sum,m)=>sum+m.numerator,0) : null;
     const values = measures.map(m=>m.value);
     let result = null;
-    if (numerator != null && (d.percentage || d.conf.numeratorHeader || !d.valueHeader)) result = 100 * numerator / denominator;
+    if (numerator != null) result = 100 * numerator / denominator;
     else if (values.every(finite) && hasSamples) result = measures.reduce((sum,m)=>sum+m.value*m.denominator,0)/denominator;
     else if (values.every(v=>finite(v) && v===values[0])) result=values[0];
-    const below = d.overrideGoal && result != null ? (d.direction === 'lower' ? result > d.goal : result < d.goal) : measures.some(m=>m.hit);
-    if (!conditions.length && !finite(d.conf.goal)) return gap('This rule has no performance criterion. Configure a goal or save a rule condition.');
+    // Compare the same pooled rate that the coach sees. Complex row-level
+    // rules (e.g. A OR B) keep their saved matching semantics.
+    const pooled = isRate && finite(result) && comparison &&
+      conditions.every(c => c === comparison || (rule.criteriaLogic !== 'or' && measures.every(m=>m.denKey===c.header)));
+    let matched = measures.some(m=>m.hit);
+    if (pooled) matched = rule.reviewSide
+      ? QualtricsIndividualMessages.compareObservation({raw:result+'%',value:result/100,isPercent:true},rule.reviewSide).pass
+      : criterionPass({[d.valueHeader]:result+'%'},comparison);
+    const below = d.overrideGoal && result != null ? (d.direction === 'lower' ? result > d.goal : result < d.goal) : matched;
+    if (!conditions.length && (!finite(d.conf.goal) || !finite(result))) return gap('Set a goal and a numeric result column or save a rule condition.');
     const displayValue = result == null ? (below ? 'Matched concern rule' : 'Met saved rule target')
-      : String(Math.round(result * 10) / 10) + ((d.percentage || (numerator != null && !d.valueHeader)) ? '%' : '');
-    return {measured:true,below,savedRuleMatched:conditions.length ? measures.some(m=>m.hit) : below,result,numerator,denominator,sampleLabel:'eligible opportunities',displayValue,
+      : String(Math.round(result * 10) / 10) + (isRate ? '%' : '');
+    return {measured:true,below,savedRuleMatched:conditions.length ? matched : below,result,numerator,denominator,sampleLabel:hasSamples?'eligible opportunities':'source rows',displayValue,
+      unit:isRate ? '%' : 'number',
       evidence:[...new Set(measures.map(m=>m.source + ' · ' + m.summary))].slice(0,12)};
   }
 
@@ -191,6 +227,7 @@
   function statObservation(rep,rule,d,end) {
     const cfg = rule.statRule, slot = cfg.metric==='callQuality' ? 'qa' : 'weeklyStats';
     if (!sourceLoaded(slot)) return gap('Missing ' + statCountSourceLabel(slot) + ' source.');
+    if (cfg.dateMode==='fixed' && parseDate(cfg.endDate)>end) return gap('The saved measurement period ends after this report.');
     const check = evaluateStatRuleForRep(rep.repId,cfg,end);
     const newest = check.values?.at(-1);
     if (!newest) return gap('No eligible values for “' + check.label + '” in the saved rule date range.');
@@ -340,6 +377,37 @@
     }
     return [...events.values()];
   }
+  function trendMetric(rule) {
+    // Respect an explicit choice, including "none". Legacy rules can attach
+    // a KPI without turning on the separate Coaching Impact workspace.
+    if (rule.coachingImpact?.assignedStatistic==='none') return null;
+    if (rule.coachingImpact?.enabled) return impactMetricConfig(rule);
+    return impactInheritedMetricCandidate(rule)?.config ||
+      (rule.reviewStat ? individualMetricConfig(rule.reviewStat.source) : null);
+  }
+  function addCoachingTrend(obs, event, metric, rule, end, links) {
+    const date=parseDate(event.date);
+    // Weekly Stats commonly date an entire Sun-Sat period by its Sunday.
+    // Anchor to the same period label so the coaching week cannot leak into
+    // the baseline when the generator groups dates by ISO week.
+    const index=metric.metric==='callQuality' ? 'qaByRep' : 'weeklyByRep';
+    const nameKey=repKey(obs.repName);
+    const id=links.get(nameKey)===obs.repId && !rowsForRep(index,obs.repId).length ? nameKey : obs.repId;
+    const rows=rowsForRep(index,id);
+    const sundayStarts=index==='weeklyByRep' && rows.length && rows.every(r=>r.date?.getDay()===0);
+    const anchor=sundayStarts ? addDays(date,-date.getDay()) : date;
+    const trend=trendAroundCoaching(id,metric,anchor,end);
+    if (!trend.available) return;
+    const label=obs.coachingMetric;
+    const {beforeAvg,afterAvg,beforeCount,afterCount}=trend;
+    const direction=rule.coachingImpact?.direction || metric.direction || 'higher';
+    const isPercent=isPercentHeader(label) || isPercentHeader(metric.customValueHeader) ||
+      (metric.customSourceMode==='ratio' && hasPercentSign(metric.goalRaw));
+    obs.coachingTrend={date:event.date,label,ruleId:obs.ruleId,direction,isPercent,beforeAvg,afterAvg,beforeCount,afterCount};
+    const evidence=label+' around '+event.date+' coaching: '+formatMetricValue(label,beforeAvg)+' across '+beforeCount+' prior periods, '+formatMetricValue(label,afterAvg)+' across '+afterCount+' later periods.';
+    obs.evidence.push(evidence);
+    obs.ruleEvidence[0].sourceEvidence.push(evidence);
+  }
   function legacyNames() {
     return (activeConcernHistoryNameSummary().names || []).map(item=>({
       repId:resolveIdentity(item.name).key,repName:item.name,count:item.count,label:'Earlier appearances · dates and behaviors unknown'
@@ -395,10 +463,14 @@
     const undatedCoaching=new Set((state.masterRows?.coaching || []).filter(r=>!r.date).map(r=>r.repKey || r.key));
     if (!historyAvailable) readiness.push('Coaching history unavailable');
     if (exclusions.length) readiness.push(exclusions.length+' source rows with unverified representative identities.');
-    for (const [id,person] of people) {
-      if (!hireDatePassesReportFilter(id) || !weeklyStatsActivityPasses(id,end)) {
-        people.delete(id); exclusions.push({...person,reason:'Excluded by the active hire date or weekly activity filter.'});
-      }
+    for (const [id,person] of people) if (!hireDatePassesReportFilter(id)) {
+      people.delete(id); exclusions.push({...person,reason:'Excluded by the active hire date filter.'});
+    }
+    const links=identityLinks(people);
+    const canonical=id=>links.has(id) ? links.get(id) : id;
+    const active=await measuredActivity(end,canonical,checkpoint);
+    if (active) for (const [id,person] of people) if (!active.has(canonical(id))) {
+      people.delete(id); exclusions.push({...person,reason:'No dated Weekly Stats row with a measured statistic in the selected window.'});
     }
     for (const {rule,d,files,rows,counts,corrective,ruleVersion} of selected) {
       const source=files.map(fileLabel).join(', ') || (isCoreDataRule(rule) ? ruleDataSource(rule) : rule.baseName || rule.title);
@@ -419,8 +491,8 @@
           else if (!hit) evidence=gap('No qualifying dated coaching and checklist evidence for this saved rule.');
           else evidence={measured:true,below:true,result:hit.coachings.length,denominator:hit.coachings.length,sampleLabel:'coaching records',displayValue:hit.ratioLabel,evidence:[hit.matchedValues]};
         }
-        if (evidence.measured && d.minSample>1 && (!finite(evidence.denominator) || evidence.denominator<d.minSample)) {
-          evidence={...evidence,...gap('Eligible sample '+(evidence.denominator??'unknown')+' is below the configured minimum of '+d.minSample+'.')};
+        if (evidence.measured && (!finite(evidence.denominator) || evidence.denominator<d.minSample)) {
+          evidence=gap('Eligible sample '+(evidence.denominator??'unknown')+' is below the configured minimum of '+d.minSample+'.',evidence);
         }
         observations.push({...person,week,behaviorId:d.behaviorId,behavior:d.name,category:d.category,ruleId:rule.id,
           ruleVersion,goal:d.goal,direction:d.direction,minSample:d.minSample,
@@ -431,8 +503,6 @@
         }
       }
     }
-    const links=identityLinks(people);
-    const canonical=id=>links.has(id) ? links.get(id) : id;
     const undatedIds=new Set([...undatedCoaching].map(canonical));
     const byRule=new Map(selected.map(input=>[input.rule.id,input]));
     for (const obs of observations) {
@@ -446,28 +516,27 @@
       }
       if (undatedIds.has(obs.repId)) obs.historyAvailable=false;
       const {rule,policy,selection,period}=byRule.get(obs.ruleId);
-      const pulled=repId ? (obs.savedRuleMatched ?? (obs.measured ? obs.below : null)) : null;
+      if (!obs.measured) {obs.savedRuleMatched=null; obs.below=false;}
+      const pulled=obs.measured ? (obs.savedRuleMatched ?? obs.below) : null;
       obs.ruleEvidence=[{ruleId:obs.ruleId,ruleName:rule.title || obs.behavior,ruleVersion:obs.ruleVersion,pulled,
-        requirements:policy.requirements,criteria:[...selection,...(obs.evidence||[]),...(obs.gap?[obs.gap]:[])],
+        requirements:policy.requirements,criteria:selection,sourceEvidence:[...(obs.evidence||[]),...(obs.gap?[obs.gap]:[])],
         canVerify:policy.canVerify,historyAvailable:obs.historyAvailable,source:obs.source,
         lookbackStart:ymd(period.start),lookbackDays:period.lookbackWeeks*7}];
     }
     const events=(await coachingEvents(selected,end,people,checkpoint)).filter(e=>canonical(e.repId));
     for (const event of events) event.repId=canonical(event.repId);
     const latestMatch=new Map();
-    for (const event of events) {
-      const key=JSON.stringify([event.repId,event.behaviorId]);
-      if (event.topicVerified && (!latestMatch.has(key) || latestMatch.get(key).date<event.date)) latestMatch.set(key,event);
+    for (const event of events) for (const match of event.ruleMatches) {
+      if (!match.topicVerified) continue;
+      const key=JSON.stringify([event.repId,match.ruleId]);
+      if (!latestMatch.has(key) || latestMatch.get(key).date<event.date) latestMatch.set(key,event);
     }
-    const impactMetrics=new Map(selected.map(({rule})=>[rule.id,impactMetricConfig(rule)]));
+    const impactMetrics=new Map(selected.map(({rule})=>[rule.id,trendMetric(rule)]));
     for (const obs of observations) {
-      const event=latestMatch.get(JSON.stringify([obs.repId,obs.behaviorId])), metric=impactMetrics.get(obs.ruleId);
-      if (!event || !metric || !obs.measured) continue;
-      const trend=trendAroundCoaching(obs.repId,metric,parseDate(event.date),end);
-      if (trend.available) {
-        const label=metricLabel(metric.metric,metric.customHeader);
-        obs.evidence.push(label+' around '+event.date+' coaching: '+formatMetricValue(label,trend.beforeAvg)+' across '+trend.beforeCount+' prior periods, '+formatMetricValue(label,trend.afterAvg)+' across '+trend.afterCount+' later periods.');
-      }
+      const event=latestMatch.get(JSON.stringify([obs.repId,obs.ruleId])), metric=impactMetrics.get(obs.ruleId);
+      if (!metric || !obs.measured) continue;
+      obs.coachingMetric=metricLabel(metric.metric,metric.customHeader);
+      if (event) addCoachingTrend(obs,event,metric,byRule.get(obs.ruleId).rule,end,links);
     }
     const roster=[...people.values()].filter(person=>!links.get(person.repId));
     return {observations,events,roster,readiness,exclusions,legacyAppearances:legacyNames().map(record=>({...record,repId:canonical(record.repId) || record.repId}))};

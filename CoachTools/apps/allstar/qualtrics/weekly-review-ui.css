@@ -50,6 +50,10 @@
 .wr-workspace .wr-table th,.wr-workspace .wr-table td{padding:10px 8px;border:0;border-bottom:1px solid #e3e9ef;vertical-align:top;white-space:normal;color:var(--wr-ink)}
 .wr-workspace .wr-table thead th{background:#f3f6f9;font-size:12px;color:var(--wr-muted);font-weight:700}
 .wr-table small,.wr-timeline small{display:block;font-size:12px;line-height:1.4;color:var(--wr-muted);margin-top:3px}
+.wr-workspace .wr-comparison{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 16px;border-left:4px solid #16699e;border-radius:6px;padding:12px 16px;background:#edf5fc;color:var(--wr-ink);overflow-wrap:anywhere}
+.wr-workspace .wr-comparison h3{font-size:15px;margin:0}
+.wr-comparison strong{color:#123d72;font-variant-numeric:tabular-nums}
+.wr-comparison small{flex-basis:100%;color:var(--wr-muted);font-size:12px}
 .wr-workspace .wr-matrix th,.wr-workspace .wr-matrix td{min-width:140px}
 .wr-workspace .wr-matrix th:first-child{position:sticky;left:0;z-index:1;background:#f6f8fa;max-width:190px}
 .wr-workspace .wr-cell{text-align:left;padding:6px;border-width:1px}

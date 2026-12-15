@@ -114,18 +114,27 @@ test('rule pulls include all reps, keep aliases distinct and verify only rule-sp
   pull.ruleEvidence.forEach(rule=>{rule.historyAvailable=false;});
   assert.equal(Model.build(partial).ruleDetails.find(r=>r.repName==='Jo Bell' && r.ruleId==='rule-wiper').status,'Coaching history unavailable');
   const coach = Emails.coach(model,'Taylor Brooks'), executive = Emails.executive(model);
-  for (const report of [coach,executive]) {
-    const chartStart = report.text.indexOf('Who each rule pulled');
-    assert.ok(chartStart>0);
-    const chart = report.text.slice(chartStart);
-    for (const name of ['Kai Chen','Nell Diaz','Jo Bell','Morgan Reed','Arlo Singh']) assert.ok(chart.includes(name),name);
-    for (const phrase of ['replacement wipers','blade replacement']) assert.ok(chart.includes(phrase),phrase);
-    assert.match(chart,/Earlier coaching before this flag/);
-    assert.doesNotMatch(chart,/2026-09-30/);
+  const chartStart = coach.text.indexOf('This week by rule');
+  assert.ok(chartStart>0);
+  const chart = coach.text.slice(chartStart);
+  for (const name of ['Kai Chen','Nell Diaz','Jo Bell','Morgan Reed','Arlo Singh']) assert.ok(chart.includes(name),name);
+  for (const phrase of ['replacement wipers','blade replacement']) assert.equal(chart.split(phrase).length,2);
+  assert.match(chart,/Recently coached: Morgan Reed .*Nov 7/);
+  assert.match(chart,/Verify coaching history: Nell Diaz/);
+  assert.match(chart,/Average improvement:/);
+  assert.match(executive.text,/Coaching coverage by behavior/);
+  assert.doesNotMatch(executive.text,/This week by rule|replacement wipers|blade replacement/i);
+  for (const report of [coach,executive]) for (const content of [report.text,report.html]) {
+    assert.match(content,/Average improvement after coaching/);
+    assert.doesNotMatch(content,/2026-09-30|Pull evidence:|Rule version |Retail Weekly|Documented Coaching \/ Practice|Zero pulls among/);
   }
   assert.doesNotMatch(coach.text,/Nico Hall/);
   const sheet = Emails.workbookRows(model,'Taylor Brooks')['Rule detail'];
   assert.equal(sheet.length,rows.length);
+  const prior=sheet.find(r=>r.Representative==='Morgan Reed'&&r['Rule ID']==='rule-wiper-blades');
+  assert.equal(prior['Recent coaching date'],'2026-11-07');
+  assert.equal(prior['Coaching status'],'No matching coaching');
+  assert.match(prior['Earlier matching coaching before flag'],/2026-11-07/);
   for (const phrase of ['replacement wipers','blade replacement','Nell Diaz','Kai Chen','Topic unverified'])
     assert.ok(JSON.stringify(sheet).includes(phrase));
   const quiet = model.ruleCatalog.filter(rule=>rule.coach==='Chris Ellis');
@@ -137,16 +146,34 @@ test('rule pulls include all reps, keep aliases distinct and verify only rule-sp
   assert.equal(Emails.workbookRows(incompleteModel,'Taylor Brooks')['Rule coverage'].length,1);
 });
 
+test('a busy rule keeps every eligible name and only one phrase list, even with stale focus picks', () => {
+  const source = fixture().observations.find(o=>o.week===cutoff && o.behaviorId==='caller' && o.ruleEvidence?.[0]?.pulled);
+  assert.ok(source);
+  const observations = Array.from({length:20},(_,i)=>({...source,repName:'Person '+(100+i),repId:'p'+i}));
+  observations.push({...source,repName:'No sample',repId:'missing',result:null,denominator:0,numerator:0});
+  const model = Model.build({week:cutoff,cutoff,observations});
+  const report = Emails.coach(model,source.coach,{focus:[{repId:'missing',behaviorId:source.behaviorId}]});
+  for (const content of [report.text,report.html]) {
+    assert.doesNotMatch(content,/No sample|Pull evidence:/);
+    for (const row of observations.slice(0,20)) assert.ok(content.includes(row.repName),row.repName);
+    assert.equal(content.split('use the customer’s name').length,2);
+  }
+});
+
 test('real coach and executive EML writers emit the expected audience, wording and ranking', () => {
   const model = Model.build(fixture());
   const coach = Emails.coach(model,'Taylor Brooks');
   const executive = Emails.executive(model);
   assert.match(coach.text,/Taylor Brooks/);
   assert.match(coach.text,/Wiper Offer/);
-  assert.match(coach.text,/4 due today · 3 shown · 1 more/);
+  assert.match(coach.text,/4 people need action today · 3 highlighted · 1 more/);
   const quiet = Emails.coach(model,'Chris Ellis');
   assert.match(quiet.text,/No reps require action today/i);
   assert.match(quiet.text,/Next scheduled check/i);
+  assert.doesNotMatch(quiet.text,/This week by rule|Who to coach first/);
+  assert.match(quiet.text,/\+12\.5 pp across 9 comparisons/);
+  assert.match(coach.text,/\+10\.7 pp across 14 comparisons/);
+  assert.match(executive.text,/\+11\.9 pp across 45 comparisons/);
   assert.doesNotMatch(coach.text,/Nico Hall|Lena Pike|Jules Hart/);
   const names = model.coaches.map(c=>c.coach);
   assert.deepEqual([...names].sort((a,b)=>executive.text.indexOf(a)-executive.text.indexOf(b)),names);
@@ -158,6 +185,8 @@ test('real coach and executive EML writers emit the expected audience, wording a
   const contents = JSON.stringify(sheets);
   for (const name of ['Morgan Reed','Jo Bell','Arlo Singh','Nell Diaz']) assert.ok(contents.includes(name));
   assert.doesNotMatch(contents,/Nico Hall|Jules Hart/);
+  assert.equal(sheets['Coaching improvement'].length,14);
+  assert.ok(sheets['Coaching improvement'].every(row=>row.Coach==='Taylor Brooks' && row.Unit==='pp'));
   const cases = [['coach-taylor-brooks',coach],['executive-coach-standings',executive],['coach-chris-ellis',Emails.coach(model,'Chris Ellis')]];
   for (const [name,report] of cases) {
     assert.ok(report.html.length>300 && report.text.length>100);
@@ -182,6 +211,7 @@ test('offline coach ZIP contains the full team workbook and its real MIME email'
   assert.match(await zip.file(report.filename).async('text'),/Content-Type: multipart\/alternative/i);
   const [spreadsheet] = zip.file(/\.xlsx$/);
   const book = XLSX.read(await spreadsheet.async('uint8array'),{type:'array'});
+  assert.equal(XLSX.utils.sheet_to_json(book.Sheets['Coaching improvement']).length,14);
   const rows = book.SheetNames.flatMap(name=>XLSX.utils.sheet_to_json(book.Sheets[name]));
   const contents = JSON.stringify(rows);
   for (const rep of ['Morgan Reed','Jo Bell','Arlo Singh','Nell Diaz']) assert.ok(contents.includes(rep));

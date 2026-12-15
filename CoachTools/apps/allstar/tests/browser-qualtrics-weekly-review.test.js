@@ -7,6 +7,12 @@ const {chromium} = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const JSZip = require('../../../vendor/jszip.min.js');
 const XLSX = require('../../../vendor/xlsx.full.min.js');
 
+function emailParts(message) {
+  const parts = [...message.matchAll(/Content-Type: text\/(plain|html);[^\r\n]+\r\nContent-Transfer-Encoding: base64\r\n\r\n([A-Za-z0-9+/=\r\n]+?)\r\n\r\n--/g)];
+  assert.deepEqual(parts.map(part=>part[1]), ['plain','html']);
+  return parts.map(([, ,body]) => Buffer.from(body,'base64').toString('utf8'));
+}
+
 async function frameDebug(page){
   return Promise.all(page.frames().map(f=>f.evaluate(()=>[document.getElementById('status')?.innerText,document.getElementById('qtRunMessage')?.innerText,document.getElementById('keyBatchStatus')?.innerText,document.getElementById('qtChecks')?.innerText]).catch(()=>'')));
 }
@@ -35,6 +41,7 @@ async function exercise(browser, embedded, portable=false) {
     await frame.evaluate(async () => {
       await saveRuleObj(normalizeRule({id:'caller-name',title:'Caller Name',baseName:'Caller Name',agentHeader:'Agent Name',
         criteria:[{header:'Caller Name %',operator:'lt',value:'85%'}],
+        coachingImpact:{enabled:true,assignedStatistic:'cashAppointmentRate',direction:'higher'},
         coaching:{mode:'descriptionContains',descriptionPhrases:['Caller Name']}}), {fullRender:false});
       await loadCoaching({name:'Documented coaching.csv',__allStarRows:[
         {'Associate Name':'Avery Cole','Job Coach':'Taylor Brooks','Coaching Date':els.reportDate.value,Description:'Caller Name practice'},
@@ -57,11 +64,16 @@ async function exercise(browser, embedded, portable=false) {
     await frame.locator('[data-tab="keyfiles"]').click();
     await frame.locator('#toggleKeyBatch').click();
     const date = await frame.locator('#reportDate').inputValue();
+    const offset = days => new Date(Date.parse(date+'T12:00:00Z')+days*86400000).toISOString().slice(0,10);
+    // Avery improved 20 points after coaching. The intervening week's 0/10 must be excluded.
+    const weekly = ['Morgan Reed,Retail,Taylor Brooks,'+date+',6,12',
+      ...[[-35,4],[-28,6],[-21,0],[-14,8],[-7,6]].map(([days,booked])=>
+        ['Avery Cole','Retail','Taylor Brooks',offset(days),booked,10].join(','))].join('\r\n');
     const files = [
       ['QA','Agent Name,Team,Coach,Interaction Start Time,Score %','Morgan Reed,Retail,Taylor Brooks,'+date+',95%'],
       ['Checklist','Associate Name,Job Coach,Incident Date,Incident','Morgan Reed,Taylor Brooks,'+date+',Attendance'],
-      ['Weekly Stats','Agent Name,Team,Coach,Date Column,Consumer Opportunities','Morgan Reed,Retail,Taylor Brooks,'+date+',12'],
-      ['Coaching','Associate Name,Job Coach,Coaching Date,Description','Morgan Reed,Taylor Brooks,'+date+',Caller Name practice']
+      ['Weekly Stats','Agent Name,Team,Coach,Date Column,Consumer Appointments,Consumer Opportunities',weekly],
+      ['Coaching','Associate Name,Job Coach,Coaching Date,Description','Morgan Reed,Taylor Brooks,'+date+',Caller Name practice\r\nAvery Cole,Taylor Brooks,'+offset(-21)+',Caller Name practice']
     ].map(([name,headers,row])=>({name:name+'.csv',mimeType:'text/csv',buffer:Buffer.from(headers+'\r\n'+row)}));
     await frame.locator('#keyBatchPicker').setInputFiles(files);
     page.on('dialog',d=>d.accept());
@@ -83,6 +95,7 @@ async function exercise(browser, embedded, portable=false) {
     assert.equal(await app.isVisible(),false);
     await frame.locator('#generateWeeklyReport').click();
     await app.getByRole('button', {name:'Morgan Reed',exact:true}).waitFor();
+    assert.match(await app.locator('section.wr-comparison').innerText(),/average improvement after coaching[\s\S]*\+20(?:\.0)?\s*pp/i);
     await app.locator('[data-act="toggle-matrix"]').click();
     await app.getByRole('button', {name:/0%.*0\/12/}).first().click();
     assert.match(await app.innerText(), /Morgan Reed/);
@@ -90,9 +103,24 @@ async function exercise(browser, embedded, portable=false) {
     const emails=page.waitForEvent('download');
     await frame.locator('#generateReportBtn').click();
     const bundle=await JSZip.loadAsync(await fs.readFile(await (await emails).path()));
-    assert.ok(Object.keys(bundle.files).filter(f=>f.endsWith('.eml')).length>=2);
+    const messages = bundle.file(/\.eml$/);
+    assert.equal(messages.length,2,'One coach and one executive email');
+    const subjects = new Set();
+    for (const file of messages) {
+      const bodies = emailParts(await file.async('string'));
+      for (const body of bodies) {
+        assert.match(body,/average improvement after coaching/i);
+        assert.match(body,/\+20(?:\.0)?\s*pp/i);
+        assert.doesNotMatch(body,/Jo Bell|Pull evidence:|Name Audit\.csv|Caller Name\.csv|Rule version /i);
+      }
+      subjects.add(/This week by rule/i.test(bodies[0]) ? 'coach' :
+        /Coaching coverage by behavior/i.test(bodies[0]) ? 'executive' : 'unknown');
+    }
+    assert.deepEqual(subjects,new Set(['coach','executive']));
     await app.locator('[data-act="queue"]').first().click();
     await app.locator('[data-act="email"]').click();
+    assert.match(await app.locator('.wr-wording').innerText(),/\+20(?:\.0)?\s*pp/i);
+    assert.equal(await app.locator('[data-field="focus"]').count(),0,'No focus slots for data gaps, passing or monitored results');
     const download = page.waitForEvent('download');
     await app.locator('[data-act="export-package"]').click();
     const archive = await JSZip.loadAsync(await fs.readFile(await (await download).path()));
@@ -102,6 +130,13 @@ async function exercise(browser, embedded, portable=false) {
     assert.match(await archive.file(eml).async('string'), /multipart\/alternative/i);
     const wb = XLSX.read(await archive.file(excel).async('nodebuffer'), {type:'buffer'});
     assert.ok(wb.SheetNames.some(name => XLSX.utils.sheet_to_csv(wb.Sheets[name]).includes('Morgan Reed')));
+    const improvement=XLSX.utils.sheet_to_json(wb.Sheets['Coaching improvement']);
+    assert.equal(improvement.length,1,'One matched before and after comparison');
+    const [pair]=improvement;
+    assert.equal(pair.Representative,'Avery Cole');
+    assert.equal(pair.Metric,'Cash Appointment Rate');
+    assert.deepEqual([pair['Measured weeks before'],pair['Measured weeks after']],[2,2]);
+    assert.deepEqual([pair.Before,pair.After,Math.round(pair.Improvement),pair.Unit],[50,70,20,'pp']);
     const ruleRows = XLSX.utils.sheet_to_json(wb.Sheets['Rule detail']);
     assert.equal(ruleRows.length, 2, 'A single behavior can be pulled by two distinct rules');
     assert.ok(ruleRows.every(r => r.Representative === 'Morgan Reed'));
@@ -157,6 +192,7 @@ async function exercise(browser, embedded, portable=false) {
     await frame.locator('#weeklyArchiveRoot [data-act="arch-open"]').click();
     await frame.locator('#weeklyArchiveRoot [data-act="arch-review"]').click();
     await frame.locator('#weeklyArchiveRoot').getByRole('button',{name:'Morgan Reed',exact:true}).waitFor();
+    assert.match(await frame.locator('#weeklyArchiveRoot section.wr-comparison').innerText(),/\+20(?:\.0)?\s*pp/i);
     assert.deepEqual(errors, []);
   } catch(error){
     console.error(errors,await frameDebug(page));throw error;

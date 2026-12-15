@@ -13,11 +13,17 @@ The organization recorded 49 of 66 first coachings on time (74%). Eight five-wee
 
 Archive checks cover saving an unchanged week twice, retaining and opening prior revisions, previewing merge conflicts, both conflict choices, overlapping organization and coach evidence, full restore and four independently dated event types. A transferred commitment retains its first due date and historical coach. An incomplete week retains the scheduled follow-up.
 
-The export test decodes both MIME parts and compares them to the selected audience’s wording. A busy coach’s email shows three of four urgent reps. The test reopens the generated ZIP and reads the XLSX with the repository’s bundled libraries to verify all four urgent names are present. The quiet coach’s email includes completed work and the next check. Both email layouts fit Chromium viewports of 375, 768 and 1,280 pixels without horizontal overflow. Desktop Outlook and mobile mail clients were not tested directly.
+The coach email highlights up to three people and groups all eligible names by rule. A test with 20 qualifying people, a stale saved selection and one missing sample checks that all 20 names appear and that the coaching phrases appear only once. The quiet week skips empty sections. The executive email shows each coach's standing and average improvement, plus coverage for up to four behaviors ranked by open needs. The workbook retains every behavior, all rule criteria and the full queue.
 
-The rule-by-rule appendix includes people outside the three-person focus. Two Wiper Offer rules pull Kai Chen. His documented session includes “replacement wipers,” which verifies one rule. The other requires “blade replacement” or “new blades” and shows no matching coaching. Nell Diaz’s ambiguous second topic stays unverified. Morgan Reed’s November 7 coaching appears as earlier practice within the 42-day lookback and his November 21 commitment stays open. Tests check every pulled representative in each audience, the offline **Rule detail** and **Rule coverage** sheets, zero pulls versus insufficient evidence and the exact wording reopened after backup and restore.
+Two Wiper Offer rules pull Kai Chen. His documented session includes "replacement wipers," which verifies one rule. The other requires "blade replacement" or "new blades" and shows no matching coaching. Nell Diaz's ambiguous second topic stays unverified. Morgan Reed's November 7 coaching counts as recent within the 42-day lookback. His November 21 commitment still needs a subsequent matching coaching.
 
-The 17 existing Qualtrics Node regression scripts and the new adapter test passed, as did five existing browser scripts and the new end-to-end browser test. The standalone and embedded checks exercised saved-rule evaluation, email export, PDF export and archival through the application. Both exported PDFs passed the PDF header check. The mounted workspace also retained an edited coach focus through EML export, kept the sent event separate, and reopened an identical week without a second revision.
+## Average improvement after coaching
+
+Count one comparison for the latest verified coaching per currently measured rep and behavior. Use the linked statistic when configured. Otherwise, compare archived weekly results for the same rule, version, unit and direction. Average up to three measured weeks on either side within 84 days of the coaching, through the report cutoff. Skip the coaching week. Each side must have at least one valid measurement.
+
+Average the individual changes with equal weight. A rate moving from 50% to 70% contributes +20 percentage points (pp). Reverse the sign for lower-is-better measures, keep declines and unchanged results, and report non-rate measures separately by metric. Missing pairs contribute nothing to the comparison count. The **Coaching improvement** sheet provides the before and after averages, measurement counts and dates for verification.
+
+The fixture produces +10.7 pp across 14 comparisons for Taylor Brooks, +12.5 pp across 9 for Chris Ellis and +11.9 pp across 45 overall. The export tests decode the plain text and formatted email, reopen the ZIP and check its workbook. Chrome tests cover standalone, embedded and portable workflows, including a +20 pp example after archive restore. These checks used synthetic data. Desktop Outlook and mobile mail clients were not tested directly.
 
 ## Browser timing
 
@@ -25,18 +31,18 @@ Chromium 158.0.8127.108 on Windows, 1366 × 768 viewport. The benchmark saved 50
 
 | Operation | Measured p95 | Target p95 |
 |---|---:|---:|
-| Open a saved week with its summary cached | 53.8 ms | 500 ms |
-| Open a representative’s history | 52.5 ms | 300 ms |
-| Filter the queue | 13.5 ms | 150 ms |
+| Open a saved week with its summary cached | 33.2 ms | 500 ms |
+| Open a representative’s history | 50.0 ms | 300 ms |
+| Filter the queue | 16.8 ms | 150 ms |
 
-The first uncached, 50,000-observation reconstruction took 2,369.1 ms. The timings cover an archived week on this machine. Importing new workbooks and network delivery of mail fall outside these measurements.
+The first uncached, 50,000-observation reconstruction took 2,537.6 ms. The timings cover an archived week on this machine. Importing new workbooks and network delivery of mail fall outside these measurements.
 
 ## Reproduce
 
 Run from this directory using Node 24. `fake-indexeddb` is a test dependency for the archive suite. Playwright with Chromium is required for the browser benchmark. Set `CHROMIUM_PATH` to use an installed browser executable.
 
 ```sh
-node --test weekly-review-acceptance.cjs weekly-review-archive.cjs
+node --test weekly-coaching-impact.cjs weekly-review-acceptance.cjs weekly-review-archive.cjs
 node weekly-review-benchmark.cjs
 ```
 

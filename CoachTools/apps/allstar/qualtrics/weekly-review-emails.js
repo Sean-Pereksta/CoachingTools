@@ -1,7 +1,7 @@
 /* Weekly Review email editions and offline exports from the shared accountability model. */
 (function(root){
   'use strict';
-  const palette = {ink:'#163447', sub:'#536a76', teal:'#176d66', late:'#bd811b', open:'#b34b40', pale:'#ecf2f3', line:'#d7e1e2'};
+  const palette = {ink:'#142e4b', sub:'#536a7d', teal:'#087260', late:'#995406', open:'#b43437', pale:'#f1f6fb', line:'#d7e1e2'};
   const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
   const clean = value => String(value ?? '').replace(/[\u0000-\u001f\u007f]/g,' ').trim();
   const filePart = value => clean(value).replace(/[<>:"/\\|?*.]/g,'_').slice(0,100) || 'Unassigned';
@@ -13,123 +13,143 @@
     const d = new Date(String(value).slice(0,10)+'T12:00:00Z');
     return Number.isNaN(d.getTime()) ? String(value) : d.toLocaleDateString('en-US',{month:'short',day:'numeric',timeZone:'UTC'});
   };
+
   const shortWeek = value => String(value || '').slice(0,10);
   const onTime = item => !item.due ? 'No needs due' : item.rate == null ? `${item.onTime}/${item.due} verified on time · coverage unknown` : `${item.onTime}/${item.due} · ${pct(item.rate)}`;
-  const tone = status => ({'Behind':palette.open,'Needs a check':'#8b5f12','Caught up':palette.teal,'Check data':palette.sub}[status] || palette.ink);
-  const valueOf = (n,unit='%') => n == null ? 'unknown' : oneDecimal(n)+(unit==='%'?'%':'');
-  const sample = c => c.denominator == null ? '' : c.numerator == null ? `${c.denominator} ${c.sampleLabel || 'eligible opportunities'}` : `${c.numerator}/${c.denominator} eligible`;
-  const result = c => c.measured ? [c.displayValue || valueOf(c.result,c.unit),sample(c)].filter(Boolean).join(' · ') : '';
+  const tone = status => ({'Behind':palette.open,'Needs a check':palette.late,'Caught up':palette.teal,'Check data':palette.sub}[status] || palette.ink);
+  const valueOf = (n,unit='%') => n == null ? '' : oneDecimal(n)+(unit==='%'?'%':'');
   const action = c => c.action==='Monitor' && c.nextCheck ? `Monitor until ${date(c.nextCheck)}` : c.action;
-  const point = text => `<p style="margin:4px 0 8px;line-height:1.45">${esc(text)}</p>`;
-  const small = html => `<p style="font-size:12px;color:${palette.sub};line-height:1.45;margin:6px 0">${html}</p>`;
-  const smallText = text => small(esc(text));
-  const heading = text => `<h2 style="color:${palette.ink};font-size:17px;margin:22px 0 7px;line-height:1.28">${esc(text)}</h2>`;
+  const point = text => `<p style="margin:4px 0 9px;line-height:1.45">${esc(text)}</p>`;
+  const smallText = text => `<p style="font-size:12px;color:${palette.sub};line-height:1.45;margin:6px 0">${esc(text)}</p>`;
+  const heading = text => `<h2 style="font-size:18px;margin:20px 0 8px;line-height:1.28">${esc(text)}</h2>`;
+  const strong = (text,color=palette.ink) => `<strong style="color:${color}">${esc(text)}</strong>`;
+  const layout = (body,style='') => `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="width:100%;border-collapse:collapse;${style}">${body}</table>`;
+  function panel(body,color=palette.pale) {
+    return layout(`<tr><td bgcolor="${color}" style="padding:13px 15px;border-radius:8px">${body}</td></tr>`);
+  }
   function shell(edition,model,title,body){
-    return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)}</title><style>@media(max-width:560px){.qr-pad{padding:12px!important}.qr-trend{display:none!important}.qr-cell{padding:6px 3px!important;font-size:12px!important}.qr-only-wide{display:none!important}}@media print{tr{break-inside:avoid}}</style></head><body style="margin:0;background:#fff;color:${palette.ink};font:14px/1.45 'Segoe UI',Arial,sans-serif"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:760px;margin:0 auto;border-collapse:collapse"><tr><td class="qr-pad" style="padding:20px 22px">${small(`<strong style="color:${palette.teal}">ALL-STAR REPORT &nbsp; / &nbsp; ${esc(edition.toUpperCase())}</strong> &nbsp; / &nbsp; ${esc(shortWeek(model.week))}`)}<h1 style="font-size:25px;margin:3px 0 5px;line-height:1.2">${esc(title)}</h1>${body}</td></tr></table></body></html>`;
+    const brand=layout(`<tr><td width="40" align="center" bgcolor="${palette.ink}" style="font-size:23px;color:#ffd36e;border-radius:8px">★</td>
+      <td style="padding-left:10px">${strong('All-Star Report')}<br><span style="color:${palette.sub};font-size:12px">${esc(edition)}</span></td>
+      <td align="right" style="font-size:12px;color:${palette.sub}">Week ending<br>${strong(shortWeek(model.week))}</td></tr>`);
+    return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)}</title>
+      <style>table{font-family:'Segoe UI',Arial,sans-serif;color:${palette.ink}}td,th{overflow-wrap:anywhere;word-break:normal}tr{break-inside:avoid}
+      @media(max-width:560px){.qr-pad{padding:12px!important}.qr-cell{padding:6px 3px!important;font-size:12px!important}.qr-week{padding:2px!important;font-size:11px!important}.qr-stack{display:block!important;width:auto!important;padding:4px!important}.qr-kpi{font-size:16px!important}.qr-wide{display:none!important}.qr-title{font-size:21px!important}}</style></head>
+      <body style="margin:0;background:white;color:${palette.ink};font:14px/1.45 'Segoe UI',Arial,sans-serif">
+      ${layout(`<tr><td class="qr-pad" style="padding:22px 24px;border-top:5px solid ${palette.ink}">${brand}
+      <h1 class="qr-title" style="font-size:25px;border-top:1px solid ${palette.line};padding-top:15px;margin:14px 0 8px;line-height:1.22">${esc(title)}</h1>${body}
+      <div style="margin-top:20px;border-top:1px solid ${palette.line}">${smallText('All-Star Report   /   Qualtrics   /   Weekly Report')}</div></td></tr>`,'margin:0 auto;max-width:720px;table-layout:fixed;')}
+      </body></html>`;
   }
-  function table(headers,body,classes=[]){
-    const head = headers.map((h,i)=>`<th scope="col" align="left" class="qr-cell ${classes[i]||''}" style="padding:7px 5px;background:${palette.pale};font-size:12px;color:${palette.sub}">${esc(h)}</th>`).join('');
-    const rows = body.map(cells=>'<tr>'+cells.map((v,i)=>`<td valign="top" class="qr-cell ${classes[i]||''}" style="padding:8px 5px;border-bottom:1px solid ${palette.line};font-size:13px">${v}</td>`).join('')+'</tr>').join('');
-    return `<table width="100%" cellspacing="0" cellpadding="0" style="width:100%;border-collapse:collapse"><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table>`;
+  function table(headers,body,widths=[]){
+    const head=headers.map((h,i)=>`<th scope="col" align="left" class="qr-cell" ${widths[i]?`width="${widths[i]}%"`:''} style="padding:8px;background:${palette.ink};color:white;font-size:12px">${esc(h)}</th>`).join('');
+    return `<table width="100%" cellspacing="0" cellpadding="0" style="width:100%;border-collapse:collapse;table-layout:fixed"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
   }
-  function bar(parts){
-    const sum=parts.reduce((n,p)=>n+p[0],0);
-    if(!sum) return '';
-    const cols=parts.filter(([value])=>value>0).map(([value,color])=>{
-      const width=(value*100/sum).toFixed(2)+'%';
-      return `<td width="${width}" bgcolor="${color}" style="width:${width};height:7px;line-height:7px;font-size:1px">&nbsp;</td>`;
-    }).join('');
-    return `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" aria-hidden="true" style="width:100%;border-collapse:collapse;margin:4px 0"><tr>${cols}</tr></table>`;
+  function cell(html,style='',span=1){
+    return `<td class="qr-cell" colspan="${span}" valign="top" style="padding:9px 8px;border-bottom:1px solid ${palette.line};font-size:13px;line-height:1.45;${style}">${html}</td>`;
   }
-  function trend(weeks){
-    const cols=weeks.map(w=>{
-      const height=w.rate==null ? 0 : Math.max(0,Math.min(24,Math.round(w.rate*24/100)));
-      const fill=height ? `<tr><td height="${height}" bgcolor="${palette.teal}" style="height:${height}px;line-height:1px;font-size:1px">&nbsp;</td></tr>` : '';
-      return `<td valign="bottom" style="padding-right:2px;width:11px"><table role="presentation" cellspacing="0" cellpadding="0" width="100%"><tr><td height="${24-height}" bgcolor="${w.rate==null?'#f7f8f9':palette.pale}" style="height:${24-height}px;line-height:0;font-size:0"></td></tr>${fill}</table></td>`;
-    }).join('');
-    return `<table role="presentation" cellspacing="0" cellpadding="0" aria-hidden="true" style="margin:2px 0"><tr>${cols}</tr></table>`;
+  function bar(rate){
+    if(rate==null)return '';
+    const color=rate>=80?palette.teal:'#4877b3';
+    return layout('<tr>'+[[rate,color],[100-rate,palette.line]].filter(([n])=>n>0).map(([n,bg])=>
+      `<td width="${n}%" bgcolor="${bg}" style="width:${n}%;height:6px;line-height:6px;font-size:1px">&nbsp;</td>`).join('')+'</tr>','margin:5px 0');
   }
+  const weekResult = w=>w.due ? `${w.onTime}/${w.due}${w.rate==null?' unverified':''}` : '—';
   function weeklyLine(weeks){
-    return weeks.map(w=>`${date(w.week)} ${w.onTime}/${w.due}${w.due&&w.rate==null?' (unverified)':''}`).join(' · ');
+    return weeks.map(w=>`${date(w.week)} ${weekResult(w)}`).join(' · ');
   }
   function warnings(item){
     const parts=[];
-    if(item.unverified) parts.push(`${people(item.unverified,'due need has','due needs have')} unverified coaching coverage`);
-    if(item.timingUnknown) parts.push(`${people(item.timingUnknown,'need has','needs have')} no verified due date`);
-    if(item.unknownBacklog) parts.push(`${people(item.unknownBacklog,'outstanding need requires','outstanding needs require')} a source or topic check`);
-    return parts.length ? parts.join('. ')+'.' : '';
+    if(item.unverified)parts.push(`${item.unverified} unverified`);
+    if(item.timingUnknown)parts.push(`${item.timingUnknown} without a due date`);
+    if(item.olderOpen)parts.push(`${item.olderOpen} older overdue`);
+    return parts.join(' · ');
   }
   function section(title,html,text){return {html:heading(title)+html,text:title+'\n'+text};}
   function report(audience,model,title,subject,filename,sections,options,more){
+    const edition='Qualtrics  /  '+(more.coach||'Leadership');
     return {audience,week:model.week,cutoff:model.cutoff,to:clean(options.to),subject,filename,
-      html:shell(audience+' review',model,title,sections.map(s=>s.html).join('')),
-      text:[title,`Reporting week ${model.week} · Cutoff ${model.cutoff}`,...sections.map(s=>s.text)].join('\n\n'),...more};
+      html:shell(edition,model,title,sections.map(s=>s.html).join('')),
+      text:[edition,title,`Week ending ${model.week}`,...sections.map(s=>s.text)].filter(Boolean).join('\n\n'),...more};
   }
   function findCoach(model,name){
     const item=model.coaches.find(c=>c.coach===name);
-    if(!item) throw Error('Select an in-scope coach to generate a team email.');
+    if(!item)throw Error('Select an in-scope coach to generate a team email.');
     return item;
   }
-  const priorities={'Act today':0,'Coach this week':1,'Check data':2,'Recognize progress':3,'Monitor':4};
+  function reportableCoaches(model){
+    return model.coaches.filter(c=>c.due||c.overdueNeeds||c.unknownBacklog||c.queue.some(r=>r.cells.some(x=>x.measured&&!x.gap)));
+  }
+  const eligibleFocus = c=>!!(c?.measured&&!c.gap&&!c.warning&&c.below&&['Act today','Coach this week'].includes(c.action));
+  const coachingDate = c=>c.need?.coachedDate||c.coachedDate||c.linkedCoaching?.date||'';
+  function candidates(coach){
+    return coach.queue.map(row=>({row,cell:row.cells.find(eligibleFocus)})).filter(p=>p.cell)
+      .sort((a,b)=>Number(b.cell.action==='Act today')-Number(a.cell.action==='Act today')||
+        (b.cell.need?.daysOverdue||0)-(a.cell.need?.daysOverdue||0)||
+        b.cell.streak-a.cell.streak||a.row.repName.localeCompare(b.row.repName));
+  }
   function defaultFocus(model,coachName){
-    const coach=findCoach(model,coachName);
-    return coach.queue.filter(row=>row.action==='Act today'||row.action==='Coach this week')
-      .slice().sort((a,b)=>priorities[a.action]-priorities[b.action]||
-        (b.primary.need?.daysOverdue||0)-(a.primary.need?.daysOverdue||0)||
-        Number(b.primary.signals?.includes('Corrective concern')||false)-Number(a.primary.signals?.includes('Corrective concern')||false)||
-        a.repName.localeCompare(b.repName)).slice(0,3).map(row=>({repId:row.repId,behaviorId:row.primary.behaviorId}));
+    return candidates(findCoach(model,coachName)).slice(0,3).map(({row,cell})=>({repId:row.repId,behaviorId:cell.behaviorId}));
   }
   function selectedFocus(model,coach,options){
     const picks=Array.isArray(options.focus)?options.focus:defaultFocus(model,coach.coach);
-    const seen=new Set(), rows=[];
-    const byRep=new Map(coach.queue.map(row=>[row.repId,row]));
+    const seen=new Set(), rows=[], byRep=new Map(coach.queue.map(row=>[row.repId,row]));
     for(const pick of picks){
-      if(seen.has(pick.repId))continue;
+      if(!pick||seen.has(pick.repId))continue;
       const row=byRep.get(pick.repId), cell=row?.cells.find(c=>c.behaviorId===pick.behaviorId);
-      if(!cell)continue;
+      if(!eligibleFocus(cell))continue;
       rows.push({row,cell,note:clean(pick.note)});seen.add(pick.repId);
       if(rows.length===3)break;
     }
     return rows;
   }
-  function coachingDate(cell){
-    return cell.need?.coachedDate || cell.coachedDate || cell.linkedCoaching?.date || '';
+
+  // Each eligible rep and behavior contributes one signed change. A fall in
+  // a lower-is-better metric is an improvement. Never add unlike units.
+  const impactValue = g => {
+    const v=Number(g.average.toFixed(1));
+    return (v>0?'+':'')+oneDecimal(v)+(g.unit==='pp'?' pp':' '+g.label);
+  };
+  function improvementText(groups){
+    return groups?.length ? groups.map(g=>`${impactValue(g)} (n=${g.count})`).join(' · ') : 'Awaiting paired results';
   }
-  function story(row,c,note){
-    const parts=[c.reason];
-    if(result(c))parts.push(result(c)+'.');
-    const coached=coachingDate(c);
-    if(coached && !String(c.reason).includes(coached))parts.push(`Matching coaching ${date(coached)}.`);
-    if(!coached && c.need?.status==='open') {
-      if(c.dueDate && !String(c.reason).includes(c.dueDate))parts.push(`First coaching due ${date(c.dueDate)}.`);
-      parts.push('Schedule and document the first conversation.');
-    }else if(c.action==='Act today' && coached)parts.push('Review the latest evidence together and record the follow-up outcome.');
-    if(c.signals?.includes('Corrective concern'))parts.push(`${c.streak} successive measured misses warrant coach review.`);
-    if(c.nextCheck && !String(c.reason).includes(c.nextCheck))parts.push(`Next check ${date(c.nextCheck)}.`);
-    if(note)parts.push(note);
-    return {title:`${row.repName} · ${c.behavior}`, text:[...new Set(parts.filter(Boolean))].join(' '), action:action(c)};
+  const impactColor = g => g.average>0 ? palette.teal : g.average<0 ? palette.open : palette.sub;
+  function improvementBlock(groups){
+    const title='Average improvement after coaching';
+    const rows=(groups||[]).map(g=>`${impactValue(g)} across ${people(g.count,'comparison','comparisons')}`);
+    const copy=rows.length?rows.join(' · '):'Awaiting results from both before and after coaching.';
+    const method='Up to 3 measured weeks before and after, excluding the coaching week. Rates use percentage points (pp).';
+    const html=rows.length?rows.map((s,i)=>strong(s,impactColor(groups[i]))).join(' · '):esc(copy);
+    return {html:`<div style="margin:14px 0 4px">${strong(title)}<br>${html}${rows.length?smallText(method):''}</div>`,
+      text:[title,copy,rows.length?method:''].filter(Boolean).join('\n')};
   }
-  function rankedTopics(topics,key,limit=3){
-    const sorted=topics.filter(t=>t[key]>0).slice().sort((a,b)=>b[key]-a[key]||a.behavior.localeCompare(b.behavior));
-    const ranks=new Map();
-    for(const t of sorted)ranks.set(t[key],(ranks.get(t[key])||0)+1);
-    return sorted.slice(0,limit).map(t=>`${t.behavior} · ${t[key]} of ${t.due} ${key==='open'?'still open':'coached'}${ranks.get(t[key])>1?' (tied)':''}`).concat(
-      sorted.length>limit&&sorted[limit][key]===sorted[limit-1][key]?
-        [`Also tied at ${sorted[limit][key]}: ${sorted.slice(limit).filter(t=>t[key]===sorted[limit][key]).map(t=>`${t.behavior} (${t[key]} of ${t.due})`).join(', ')}.`]:[]);
-  }
-  function openPlan(item,model){
-    const top=item.topics.filter(t=>t.open).slice().sort((a,b)=>b.open-a.open||a.behavior.localeCompare(b.behavior))[0];
-    if(!top)return '';
-    const weeks=new Set(item.weekly.map(w=>w.week));
-    const candidates=model.needs.filter(n=>n.coach===item.coach&&n.dueCoach===item.coach&&n.behaviorId===top.behaviorId&&n.status==='open'&&weeks.has(n.dueWeek)&&n.dueDate<=model.cutoff)
-      .sort((a,b)=>a.dueDate.localeCompare(b.dueDate)||a.repName.localeCompare(b.repName));
-    const names=[...new Set(candidates.map(n=>n.repName))].slice(0,2);
-    return names.length?`Start with ${top.behavior} for ${names.join(' and ')}.`:`Start with ${top.behavior}, with ${people(top.open,'open need','open needs')}.`;
+  function fiveWeeks(item){
+    const kpis=[[item.due?`${item.coached}/${item.due}`:'—','coached',palette.ink],
+      [item.rate==null?'—':pct(item.rate),`on time (${item.onTime})`,palette.teal],
+      [item.late,'late',palette.late],[item.open,'open',item.open?palette.open:palette.teal]];
+    const heading='First coachings due over five weeks';
+    const numbers=layout('<tr>'+kpis.map(([value,label,color])=>`<td width="25%" valign="top" style="padding:8px 0"><span class="qr-kpi" style="color:${color};font-size:22px;font-weight:bold">${esc(value)}</span><br><span style="font-size:12px">${esc(label)}</span></td>`).join('')+'</tr>');
+    const trend=layout('<tr>'+item.weekly.map(w=>`<td width="20%" class="qr-week" valign="top" style="padding:5px 6px 0 0;font-size:12px">${esc(date(w.week))}${bar(w.rate)}${w.rate==null?'<br>':''}${strong(weekResult(w))}</td>`).join('')+'</tr>');
+    const notes=warnings(item);
+    const coverage=item.due?`${item.coached}/${item.due} coached · ${item.onTime} on time (${item.rate==null?'unverified':pct(item.rate)}) · ${item.late} late · ${item.open} open`:'No needs due';
+    return {html:panel(strong(heading)+numbers+trend+(notes?smallText(notes):'')),
+      text:[heading,coverage,weeklyLine(item.weekly),notes].filter(Boolean).join('\n')};
   }
   function ruleGroups(model,coachName){
     const groups=new Map();
+    // Old saved assessments could include a match even when the observation
+    // failed its sample check. Leave saved wording intact, guard re-exports.
+    const allowed=new Map();
+    if(model.queue)for(const row of model.queue){
+      if(coachName!=null&&coachName!==row.coach)continue;
+      for(const c of row.cells)if(c.measured&&!c.gap)allowed.set(JSON.stringify([row.repId,c.behaviorId]),c);
+    }
     for(const row of model.ruleDetails || []){
       if(coachName!=null && row.coach!==coachName)continue;
+      if(model.queue){
+        const c=allowed.get(JSON.stringify([row.repId,row.behaviorId]));
+        if(!c||row.denominator!=null&&row.denominator<(row.minSample||c.minSample||1))continue;
+        if(row.denominator==null&&c.ruleId&&row.ruleId!==c.ruleId)continue;
+      }
       const key=row.ruleId || row.ruleName;
       if(!key)continue;
       let group=groups.get(key);
@@ -138,8 +158,8 @@
         groups.set(key,group);
       }
       group.rows.push(row);
-      if(row.status==='Verified coaching')group.verified++;
-      else if(row.status==='No matching coaching')group.uncoached++;
+      if((row.recentStatus||row.status)==='Verified coaching')group.verified++;
+      else if((row.recentStatus||row.status)==='No matching coaching')group.uncoached++;
       else group.unknown++;
       for(const item of row.requirements||[])if(item)group.requirements.add(item);
       for(const item of row.criteria||[])if(item)group.criteria.add(item);
@@ -164,133 +184,135 @@
     }
     return [...totals.values()].sort((a,b)=>a.ruleName.localeCompare(b.ruleName)||String(a.ruleId).localeCompare(String(b.ruleId)));
   }
-  function ruleTable(groups,executive,cutoff,coverage){
-    const title='Who each rule pulled';
-    const lead=`Reporting-week rule matches, with documented coaching checked through ${cutoff}. A representative can appear under more than one saved rule.`;
-    let html=smallText(lead);
-    const text=[lead],included=[];
-    const byId=new Map(coverage.map(r=>[r.ruleId,r]));
-    const namesById=new Map([...groups,...coverage].map(r=>[r.ruleId||r.ruleName,r.ruleName]));
-    const ruleNames=new Map();
-    for(const name of namesById.values())ruleNames.set(name,(ruleNames.get(name)||0)+1);
-    const labelFor=r=>ruleNames.get(r.ruleName)>1?`${r.ruleName} (${r.ruleId})`:r.ruleName;
-    for(const group of groups){
-      const label=labelFor(group);
-      const counts=`${people(group.rows.length,'rep','reps')} pulled · ${group.verified} coached · ${group.uncoached} without matching coaching · ${group.unknown} unverified`;
-      html+=`<h3 style="font-size:15px;margin:14px 0 1px;color:${palette.ink}">${esc(label)}</h3>${smallText(counts)}`;
-      text.push('',label,counts);
-      const assessment=byId.get(group.ruleId);
-      if(assessment?.unknown){
-        const gap=`${assessment.assessed} of ${assessment.people} representatives assessed. ${assessment.unknown} lack sufficient pull evidence.`;
-        html+=smallText(gap);text.push(gap);
-      }
-      const perVersion=new Map();
-      for(const row of group.rows){
-        const version=row.ruleVersion||'version unknown';
-        const requirements=row.requirements||[],criteria=row.criteria||[];
-        const key=JSON.stringify([version,requirements,criteria]);
-        if(!perVersion.has(key))perVersion.set(key,{version,requirements,criteria});
-      }
-      for(const {version,requirements,criteria} of perVersion.values()){
-        const parts=[];
-        if(perVersion.size>1)parts.push(`Rule version ${version}.`);
-        if(criteria.length)parts.push(`Pulled when: ${criteria.join(' · ')}`);
-        parts.push(requirements.length?`Matching coaching must document: ${requirements.join(' · ')}`:'Matching words, phrases or types are unavailable for this rule.');
-        html+=smallText(parts.join(' '));
-        text.push(...parts);
-      }
-      const cells=[];
-      for(const row of group.rows){
-        const context=[executive?row.coach:'',row.behavior,perVersion.size>1?row.ruleVersion:''].filter(Boolean).join(' · ');
-        const measure=row.displayValue || (row.result!=null?valueOf(row.result,row.unit):'');
-        const eligible=row.denominator==null?'':row.numerator==null?`${row.denominator} eligible`:`${row.numerator}/${row.denominator} eligible`;
-        const sampleText=[measure,eligible].filter(Boolean).join(' · ');
-        const sourceEvidence=[...new Set([row.source,...(row.sourceEvidence||[])].filter(Boolean))];
-        const pullSource=sourceEvidence.length?'Pull evidence: '+sourceEvidence.join(' · '):'';
-        const status=row.status||'Rule details unavailable';
-        const shade=status==='Verified coaching'?palette.teal:status==='No matching coaching'?palette.open:palette.sub;
-        const matchDate=row.matchedDate ? ` · ${row.matchedDate}` : '';
-        const evidence=(row.matchedEvidence||[]).map(matchEvidence).filter(Boolean);
-        const earlier=(row.priorMatchedEvidence||[]).map(matchEvidence).filter(Boolean).map(s=>'Earlier coaching before this flag: '+s);
-        cells.push([`<strong>${esc(row.repName)}</strong>${context?'<br>'+esc(context):''}${sampleText?smallText(sampleText):''}${pullSource?smallText(pullSource):''}`,
-          `<strong style="color:${shade}">${esc(status+matchDate)}</strong>${evidence.concat(earlier).map(smallText).join('')}`]);
-        text.push([row.repName,context,sampleText,status+matchDate,...evidence,...earlier,pullSource].filter(Boolean).join(' | '));
-        included.push({section:'rule detail',ruleId:row.ruleId,repId:row.repId,behaviorId:row.behaviorId,coach:row.coach});
-      }
-      html+=table([executive?'Representative / coach / behavior':'Representative / behavior','Documented coaching'],cells);
-    }
-    const unpulled=coverage.filter(r=>r.pulled===0);
-    if(unpulled.length){
-      const zero=unpulled.filter(r=>r.assessed>0).map(r=>`${labelFor(r)} (${r.assessed} assessed${r.unknown?', '+r.unknown+' unknown':''})`);
-      const missing=unpulled.filter(r=>!r.assessed).map(r=>`${labelFor(r)} (${people(r.unknown,'representative','representatives')})`);
-      const lines=[zero.length?'Zero pulls among assessed representatives: '+zero.join(' · '):'',missing.length?'No assessed data: '+missing.join(' · '):''].filter(Boolean);
-      html+=lines.map(smallText).join('');text.push('',...lines);
-    }
-    if(!groups.length && !coverage.length){
-      const empty='No attributable saved-rule pulls are available for this reporting week and scope.';
-      text.push(empty);html+=point(empty);
-    }
-    return {...section(title,html,text.join('\n')),included};
+
+  function reading(c){
+    if(c.numerator!=null && c.denominator>0)return `${c.numerator}/${c.denominator}`;
+    return c.displayValue || valueOf(c.result,c.unit);
   }
-  function coach(model,coachName,options={}){
-    const item=findCoach(model,coachName), sections=[];
-    const headline=item.due?`${item.coached} of ${item.due} needs coached · ${item.onTime} on time · ${item.late} late · ${item.open} open`:'No needs due in the latest five reporting weeks.';
-    const warning=warnings(item), carry=item.olderOpen?`${people(item.olderOpen,'older need remains','older needs remain')} overdue from before these five weeks.`:'';
-    const period=`Five reporting weeks through ${date(model.week)}. Weekly counts show on-time first coachings / due.`;
-    const counts=weeklyLine(item.weekly);
-    sections.push({html:`<p style="font-size:18px;color:${palette.teal};margin:4px 0 8px"><strong>${esc(headline)}</strong></p>${smallText(period)}${trend(item.weekly)}${smallText(counts)}${carry?point(carry):''}${warning?point(warning):''}`,
-      text:[headline,period,counts,carry,warning].filter(Boolean).join('\n')});
-    const categoryTitle='Which topics received coaching?';
-    const cats=item.categories.map(c=>{
-      const detail=`${c.onTime} on time · ${c.late} late · ${c.open} still open${c.unverified?' · '+c.unverified+' unverified':''}`;
-      const coverage=!c.due?'No needs due':`${c.coached}/${c.due} coached · ${c.unverified?'coverage unknown':pct(c.coached*100/c.due)}`;
-      const chart=bar([[c.onTime,palette.teal],[c.late,palette.late],[c.open,palette.open],[c.unverified||0,palette.line]]);
-      return {name:c.category,detail,coverage,chart};
-    });
-    const rankings=[['Most still open',rankedTopics(item.topics,'open')],['Most coached',rankedTopics(item.topics,'coached')]];
-    const plan=openPlan(item,model);
-    const charts=cats.length?table(['Category','On time / late / still open','Coverage'],cats.map(c=>[esc(c.name),c.chart+smallText(c.detail),esc(c.coverage)])):point('No categories had first coachings due in this period.');
-    sections.push(section(categoryTitle,charts+rankings.map(([label,rows])=>`<p style="margin:10px 0 4px"><strong>${label}</strong><br>${rows.length?rows.map(esc).join('<br>'):'None'}</p>`).join('')+(plan?point(plan):''),
-      [...cats.map(c=>`${c.name} · ${c.detail} · ${c.coverage}`),...rankings.map(([label,rows])=>label+'\n'+(rows.join('\n')||'None')),plan].filter(Boolean).join('\n')));
-    const focus=selectedFocus(model,item,options);
-    const stories=focus.map(({row,cell,note})=>story(row,cell,note));
-    const today=item.queue.filter(r=>r.action==='Act today').length;
-    const shown=focus.filter(f=>f.cell.action==='Act today').length;
-    const balance=today?`${today} due today · ${shown} shown${today>shown?` · ${today-shown} more in Act today`:''}.`:'No reps require action today.';
-    const queueText='The full Weekly Review queue and offline workbook include every representative and behavior.';
-    const storyHtml=stories.map(s=>`<p style="margin:6px 0 10px"><strong>${esc(s.title)}</strong> &nbsp; <span style="color:${palette.teal}">${esc(s.action)}</span><br>${esc(s.text)}</p>`).join('');
-    sections.push(section('Who needs coaching?',point(balance)+storyHtml+smallText(queueText),
-      [balance,...stories.map(s=>`${s.title} | ${s.action}\n${s.text}`),queueText].join('\n')));
-    const wins=[], details=[];
-    let next='';
-    for(const row of item.queue)for(const c of row.cells){
-      if(c.nextCheck && c.nextCheck>model.cutoff && (!next||c.nextCheck<next))next=c.nextCheck;
-      if(c.action==='Recognize progress'||c.recognized){
-        const reading=c.displayValue||valueOf(c.result,c.unit);
-        const movement=c.previous?.result!=null ? `from ${c.previous.displayValue||valueOf(c.previous.result,c.unit)} to ${reading}` : `at ${reading}`;
-        const dateText=coachingDate(c);
-        const change=c.improved ? `improved ${movement}` : (c.change===0 && !c.below) ? `sustained goal at ${reading}` : !c.below ? `met goal at ${reading}` : `recorded ${reading}`;
-        const timing=dateText ? (c.week>dateText ? ' after the '+date(dateText)+' coaching' : ' · coaching documented '+date(dateText)) : '';
-        wins.push({row,c,text:`${row.repName} ${change} on ${c.behavior}${timing}${sample(c)?' · '+sample(c):''}.`});
-      }else if(c.action==='Check data'||(c.action==='Monitor'&&(c.materialChange||!c.previous))){
-        details.push({row,c});
-      }
+  function ruleSummary(groups,included,pairs){
+    const names=new Set(), out=[], rows=[];
+    const byRule=new Map();
+    for(const pair of pairs){
+      if(!byRule.has(pair.ruleId))byRule.set(pair.ruleId,[]);
+      byRule.get(pair.ruleId).push(pair);
     }
-    wins.sort((a,b)=>Number(b.c.improved)-Number(a.c.improved)||Number(b.c.materialChange)-Number(a.c.materialChange)||a.row.repName.localeCompare(b.row.repName));
-    const seenWins=new Set();
-    const highlights=wins.filter(w=>!seenWins.has(w.row.repId)&&seenWins.add(w.row.repId)).slice(0,3);
-    const intro=highlights.length ? highlights.map(w=>w.text) : [item.coached?`${people(item.coached,'first-coaching need received','first-coaching needs received')} matching support in this five-week cohort.`:'No new recovery to recognize in the measured evidence.'];
-    if(next)intro.push(`Next scheduled check ${date(next)}.`);
-    const visible=details.slice(0,3);
-    const detailRows=visible.map(({row,c})=>[row.repName+' · '+c.behavior,action(c),[c.reason,c.nextCheck?'Next check '+date(c.nextCheck):''].filter(Boolean).join(' ')]);
-    sections.push(section('Progress and upcoming checks',intro.map(point).join('')+(visible.length?table(['Representative / behavior','Action','Evidence'],detailRows.map(r=>r.map(esc))):''),[...intro,...detailRows.map(r=>r.join(' | '))].join('\n')));
-    const included=[...focus.map(f=>({repId:f.row.repId,behaviorId:f.cell.behaviorId,section:'focus',note:f.note})),...highlights.map(w=>({repId:w.row.repId,behaviorId:w.c.behaviorId,section:'recognition'})),...visible.map(v=>({repId:v.row.repId,behaviorId:v.c.behaviorId,section:'details'}))];
-    const detail=ruleTable(ruleGroups(model,coachName),false,model.cutoff,ruleCoverage(model,coachName));
-    sections.push(detail);
-    for(const r of detail.included)included.push(r);
-    return report('coach',model,`${coachName}’s weekly coaching review`,`${coachName} | Weekly coaching review | ${model.week}`,`Coach_${filePart(coachName)}_${filePart(model.week)}.eml`,sections,options,{coach:coachName,included});
+    for(const group of groups){
+      const needs=[],coached=[],unknown=[];
+      let goal='';
+      for(const r of group.rows){
+        names.add(r.repId);
+        const status=r.recentStatus||r.status;
+        const recent=r.recentMatchedDate||r.matchedDate;
+        const person=[r.repName,reading(r)].filter(Boolean).join('  ');
+        if(status==='Verified coaching')coached.push(person+(recent?' · '+date(recent):''));
+        else if(status==='No matching coaching')needs.push(person);
+        else unknown.push(person);
+        if(r.goal!=null && !group.ruleName.includes(String(r.goal)))goal='Goal '+valueOf(r.goal,r.unit);
+        included.push({section:'rule detail',ruleId:r.ruleId,repId:r.repId,behaviorId:r.behaviorId,coach:r.coach});
+      }
+      // Source observations and per-person criteria belong only in the workbook.
+      const requirements=group.requirements.filter(t=>!/^An explicit coaching impact assignment|^No topic phrase/.test(t))
+        .map(t=>t.replace(/^Coaching description contains any of /,'In the notes, use any of ').replace(/^Coaching type contains any of /,'Coaching type can include ')).join(' ');
+      const unverified=unknown.length?'Verify coaching history: '+unknown.join(', '):'';
+      const lines=(xs,color)=>xs.length?xs.map(x=>strong(x,color)).join('<br>'):'—';
+      const name=strong(group.ruleName)+(goal?`<br><span style="color:${palette.sub}">${esc(goal)}</span>`:'');
+      const metrics=byRule.get(group.ruleId);
+      const gain=metrics?.length?'Average improvement: '+improvementText(root.WeeklyReviewModel.summarizeImprovement(metrics)):'';
+      const footer=[unverified,requirements,gain].filter(Boolean);
+      const style=footer.length?'border-bottom:0;padding-bottom:4px;':'';
+      rows.push('<tr>'+cell(name,style)+cell(lines(needs,palette.open),style)+cell(lines(coached,palette.teal),style)+'</tr>');
+      if(footer.length)rows.push('<tr>'+cell(footer.map(esc).join('<br>'),`padding-top:3px;font-size:12px;color:${palette.sub}`,3)+'</tr>');
+      out.push([[group.ruleName,goal].filter(Boolean).join(' · '),needs.length?'Needs coaching: '+needs.join(', '):'',
+        coached.length?'Recently coached: '+coached.join(', '):'',...footer].filter(Boolean).join('\n'));
+    }
+    const count=groups.reduce((n,g)=>n+g.rows.length,0);
+    const label=`${people(names.size,'person','people')} · ${people(count,'rule match','rule matches')}`;
+    return section('This week by rule',smallText(label)+table(['Rule and goal','Needs coaching','Recently coached'],rows.join(''),[27,35,38]),[label,...out].join('\n\n'));
   }
 
+  function focusEntry({row,cell:c,note},details,cutoff){
+    const current=details.get(JSON.stringify([row.repId,c.behaviorId,c.ruleId||'']));
+    const coached=coachingDate(c), earlier=current?.recentMatchedDate;
+    const needsCheck=coached&&c.nextCheck&&c.nextCheck<=cutoff;
+    const urgency=c.need?.daysOverdue?people(c.need.daysOverdue,'day','days')+' overdue'
+      : needsCheck?'Check due '+date(c.nextCheck):c.action==='Coach this week'&&c.dueDate?'Due '+date(c.dueDate):c.action;
+    const signal=c.signals.includes('Corrective concern')?'Corrective concern':row.signals.includes('General concern')?'General concern':'';
+    const title=[row.repName,c.behavior,signal,urgency].filter(Boolean).join(' · ');
+    const facts=[reading(c),c.streak>1?`Below goal for ${c.streak} measured weeks`:'',coached?'Coached '+date(coached):earlier?'Last coached '+date(earlier):''].filter(Boolean);
+    const next=coached?'Review progress and agree on the next check.':earlier?'Check whether the earlier conversation covered this result.':
+      c.need?.practice;
+    const body=[facts.join(' · '),note||next].filter(Boolean).join('. ');
+    const badge=signal?` &nbsp; ${strong(signal,signal==='General concern'?palette.late:palette.open)}`:'';
+    return {html:`<tr><td style="padding:9px 0;border-bottom:1px solid ${palette.line}">${strong(row.repName)} &nbsp; ${esc(c.behavior)}${badge} &nbsp; ${strong(urgency,palette.open)}<br>${esc(body)}</td></tr>`,
+      text:title+'\n'+body};
+  }
+  function coach(model,coachName,options={}){
+    const item=findCoach(model,coachName);
+    const groups=ruleGroups(model,coachName);
+    const sections=[], included=[], candidatesNow=candidates(item), focus=selectedFocus(model,item,options);
+    const details=new Map();
+    for(const group of groups)for(const row of group.rows){
+      details.set(JSON.stringify([row.repId,row.behaviorId,row.ruleId]),row);
+    }
+    const urgent=candidatesNow.filter(p=>p.cell.action==='Act today').length;
+    const title=item.overdueReps ? `${people(item.overdueReps,'person is','people are')} overdue for coaching`
+      :urgent?`${people(urgent,'person needs','people need')} attention today`
+      :candidatesNow.length?`${people(candidatesNow.length,'person needs','people need')} coaching this week`
+      :item.unknownBacklog?'Check coaching records'
+      :item.due&&item.due===item.coached?`All ${item.due} ${item.due===1?'coaching is':'coachings are'} complete`:'Weekly coaching review';
+    const nextDue=item.queue.flatMap(r=>r.cells.filter(c=>c.measured&&c.nextCheck>model.cutoff).map(c=>({r,c})))
+      .sort((a,b)=>a.c.nextCheck.localeCompare(b.c.nextCheck))[0];
+    const currentOpen=new Set(item.queue.flatMap(r=>r.cells.filter(c=>eligibleFocus(c)&&c.need?.daysOverdue).map(c=>c.need.id)));
+    const carry=item.backlog.filter(n=>!currentOpen.has(n.id)).length;
+    const intro=focus.length?`Start with ${focus[0].row.repName} on ${focus[0].cell.behavior}.`:
+      candidatesNow.length?'Review the open items in Weekly Report.':item.unknownBacklog?'Verify the outstanding records before rating coverage.':
+      carry?'Review earlier commitments in Weekly Report.':'No reps require action today.';
+    sections.push({html:point(intro),text:intro},fiveWeeks(item),improvementBlock(item.improvement));
+    if(carry){
+      const note=`${people(carry,'overdue commitment has','overdue commitments have')} no current qualifying miss. See history for follow-up.`;
+      sections.push({html:smallText(note),text:note});
+    }
+    if(candidatesNow.length){
+      const remaining=candidatesNow.filter(p=>!focus.some(f=>f.row.repId===p.row.repId));
+      const entries=focus.map(f=>focusEntry(f,details,model.cutoff));
+      const more=remaining.length?'Also due: '+remaining.slice(0,3).map(({row,cell})=>row.repName+' · '+cell.behavior).join(', ')+
+        (remaining.length>3?` and ${remaining.length-3} more in Weekly Report.`:''):'';
+      const shown=focus.filter(f=>f.cell.action==='Act today').length;
+      const total=urgent?`${people(urgent,'person needs','people need')} action today · ${shown} highlighted${urgent>shown?` · ${urgent-shown} more`:''}`:'';
+      sections.push(section('Who to coach first',(total?smallText(total):'')+(entries.length?layout(entries.map(s=>s.html).join('')):'')+(more?point(more):''),
+        [total,...entries.map(s=>s.text),more].filter(Boolean).join('\n')));
+      for(const f of focus)included.push({repId:f.row.repId,behaviorId:f.cell.behaviorId,section:'focus',note:f.note});
+      for(const p of remaining.slice(0,3))included.push({repId:p.row.repId,behaviorId:p.cell.behaviorId,section:'also due'});
+    }
+    // A first observation at goal is not evidence of a gain.
+    const wins=[], seen=new Set();
+    for(const row of item.queue)for(const c of row.cells){
+      if(!c.measured||c.gap||c.below||c.warning||!c.recognized)continue;
+      const p=c.improvement;
+      if(p?.average>0){
+        const unit=p.unit==='pp'?'%':'number';
+        wins.push({row,c,priority:2,copy:`${p.label} improved from ${valueOf(p.beforeAvg,unit)} to ${valueOf(p.afterAvg,unit)} after the ${date(p.date)} coaching.`});
+      }else if(c.improved&&c.previous?.measured&&c.previous.result!=null&&c.result!=null&&c.previous.ruleVersion===c.ruleVersion){
+        wins.push({row,c,priority:1,copy:`${c.behavior} improved from ${valueOf(c.previous.result,c.unit)} to ${valueOf(c.result,c.unit)} since the last measured week.`});
+      }else if(c.previous?.measured&&!c.previous.below&&c.previous.ruleVersion===c.ruleVersion&&c.result!=null){
+        wins.push({row,c,priority:0,copy:`${c.behavior} met goal again at ${valueOf(c.result,c.unit)}.`});
+      }
+    }
+    const highlights=wins.sort((a,b)=>b.priority-a.priority).filter(w=>!seen.has(w.row.repId)&&seen.add(w.row.repId)).slice(0,candidatesNow.length?1:3);
+    if(highlights.length){
+      const h=highlights.map(w=>strong(w.row.repName,palette.teal)+' &nbsp; '+esc(w.copy)).join('<br>');
+      sections.push(section('Worth recognizing',panel(h,'#e7f7f0'),highlights.map(w=>w.row.repName+' · '+w.copy).join('\n')));
+      for(const w of highlights)included.push({repId:w.row.repId,behaviorId:w.c.behaviorId,section:'recognition'});
+    }
+    if(groups.length)sections.push(ruleSummary(groups,included,(model.improvementPairs||[]).filter(p=>p.coach===coachName)));
+    if(nextDue){
+      const {r,c}=nextDue;
+      const text=`Next scheduled check · ${date(c.nextCheck)} · ${r.repName} · ${c.behavior}`;
+      sections.push({html:smallText(text),text});
+      included.push({repId:r.repId,behaviorId:c.behaviorId,section:'next check'});
+    }
+    return report('coach',model,title,`${coachName} | ${title} | ${model.week}`,`Coach_${filePart(coachName)}_${filePart(model.week)}.eml`,sections,options,{coach:coachName,included});
+  }
   function followThrough(coach){
     const weeks=coach.weekly;
     const tail=[];
@@ -310,61 +332,70 @@
     }
     return latest?.due?'Verify the latest week’s coaching records.':'No first coachings were due in the latest week.';
   }
-  function breakdown(c){
-    const oldest=c.backlog[0], descriptions=[];
-    let title;
-    if(oldest){
-      title=c.overdueNeeds===1?'Close one gap':c.overdueReps===c.overdueNeeds?`Reach ${people(c.overdueReps,'representative','representatives')}`:'Clear the oldest gap';
-      descriptions.push(`${oldest.repName}’s ${oldest.behavior} was due ${date(oldest.dueDate)} and is ${people(oldest.daysOverdue,'day','days')} overdue.`);
-      const topics=new Map();
-      for(const n of c.backlog)topics.set(n.behavior,(topics.get(n.behavior)||0)+1);
-      const common=[...topics].sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0]))[0];
-      if(common[1]>1)descriptions.push(`${common[0]} accounts for ${common[1]} of ${c.overdueNeeds} overdue needs.`);
-      const other=c.backlog.find(n=>n.repId!==oldest.repId&&n.behavior===oldest.behavior)||c.backlog.find(n=>n.repId!==oldest.repId);
-      descriptions.push(other?`Agree a coaching date for ${oldest.repName}, then follow up with ${other.repName} on ${other.behavior}.`:`Agree a completion date for ${oldest.repName}’s ${oldest.behavior} conversation.`);
-    }else if(c.status==='Check data'){
-      title='Verify coaching coverage';
-      descriptions.push('Review the missing source, topic matches or due dates before assessing the outstanding workload.');
-    }else{
-      title=c.due?'Recognize follow-through':'No needs due';
-      descriptions.push(c.due?`${c.coached} of ${c.due} needs received matching coaching. No verified first coaching is overdue.`:'There are no first coachings due in this window and no verified overdue needs.');
-      if(c.late)descriptions.push(`${people(c.late,'coaching was','coachings were')} late.`);
-    }
-    if(c.olderOpen)descriptions.push(`${people(c.olderOpen,'overdue need carries','overdue needs carry')} forward from before these five weeks.`);
-    descriptions.push(followThrough(c));
-    const warning=warnings(c);
-    if(warning)descriptions.push(warning);
-    return {title,body:descriptions.join(' ')};
+
+  function coverageMatrix(coaches,totals){
+    // Keep the matrix readable on a phone. The workbook includes every topic.
+    const topics=totals.topics.slice().sort((a,b)=>b.open-a.open||b.due-a.due||a.behavior.localeCompare(b.behavior)).slice(0,4);
+    if(!topics.length)return null;
+    const annotation=`Completed / due over five weeks${topics.length<totals.topics.length?' · Top four by open needs':''}`;
+    const lines=[annotation];
+    const rows=coaches.map(c=>{
+      const byId=new Map(c.topics.map(x=>[x.behaviorId,x]));
+      const copy=[c.coach];
+      const cells=topics.map(t=>{
+        const info=byId.get(t.behaviorId);
+        if(!info?.due)return cell('—');
+        if(info.unverified){copy.push(t.behavior+' unverified');return cell('Unverified');}
+        const ratio=info.coached/info.due;
+        const pair=`${info.coached}/${info.due}`;
+        const [fg,bg]=ratio===1?[palette.teal,'#e7f7f0']:ratio<.7?[palette.open,'#fdecea']:[palette.late,'#fff3da'];
+        copy.push(`${t.behavior} ${pair} (${pct(100*ratio)})`);
+        return cell(strong(pair,fg)+' '+esc(pct(100*ratio)),`background:${bg};color:${fg};border-left:2px solid white;`);
+      });
+      lines.push(copy.join(' · '));
+      return '<tr>'+cell(strong(c.coach))+cells.join('')+'</tr>';
+    });
+    return section('Coaching coverage by behavior',smallText(annotation)+table(['Coach',...topics.map(t=>t.behavior)],rows.join(''),[25]),lines.join('\n'));
   }
   function executive(model,options={}){
-    const coaches=model.coaches, sections=[];
-    const statuses=new Map();
-    for(const c of coaches)statuses.set(c.status,(statuses.get(c.status)||0)+1);
-    const subject='Coach follow-up | '+['Behind','Needs a check','Caught up','Check data'].filter(s=>statuses.has(s)).map(s=>{
-      let label=s.toLowerCase();
-      if(s==='Needs a check'&&statuses.get(s)!==1)label='need a check';
-      return `${statuses.get(s)} ${label}`;
-    }).join(', ');
-    const order='Ranked by the oldest outstanding first coaching. On-time rates cover the latest five reporting weeks. Each weekly bar uses a 0–100% scale.';
-    const threshold=model.behindDays;
-    const rules=Number.isFinite(threshold) ? `Behind starts at ${people(threshold,'day','days')} overdue. ${threshold>1?'Needs a check covers '+(threshold===2?'1 day':'1–'+(threshold-1)+' days')+' overdue. ':''}Caught up means zero verified overdue needs with complete coaching coverage.` : '';
-    const rows=coaches.map((c,i)=>{
-      const progress=c.rate==null?'':bar([[c.onTime,palette.teal],[Math.max(0,c.due-c.onTime),palette.line]]);
-      return [`<strong>${i+1}. ${esc(c.coach)}</strong><br><span style="color:${tone(c.status)}">${esc(c.status)}</span>`,
-        `<strong>${esc(onTime(c))}</strong>${progress}`,trend(c.weekly),`${people(c.overdueReps,'rep','reps')}<br>${people(c.overdueNeeds,'need','needs')}`,c.overdueNeeds?esc(people(c.oldestDays,'day','days')):'—'];
-    });
-    sections.push({html:smallText(order)+(rows.length?table(['Coach / status','On time / due','Weekly trend','Overdue now','Oldest'],rows,['','','qr-trend','','']):point('No coaches in the selected scope.'))+(rules?smallText(rules):''),
-      text:[order,...coaches.map((c,i)=>`${i+1}. ${c.coach} | ${c.status} | ${onTime(c)}${c.due?' on time':''} | ${people(c.overdueReps,'rep','reps')} / ${people(c.overdueNeeds,'need','needs')} overdue | oldest ${c.overdueNeeds?people(c.oldestDays,'day','days'):'—'}`),rules].filter(Boolean).join('\n')});
-    const summaries=coaches.map(c=>({c,summary:breakdown(c)}));
-    sections.push(section('Coach by coach',summaries.map(({c,summary})=>`<div style="border-top:1px solid ${palette.line};padding:9px 0"><h3 style="font-size:15px;margin:0;color:${palette.ink}">${esc(c.coach)} · ${esc(summary.title)}</h3>${point(summary.body)}${smallText('On time / due by week · '+weeklyLine(c.weekly))}</div>`).join(''),
-      summaries.map(({c,summary})=>`${c.coach} · ${summary.title}\n${summary.body}\nOn time / due by week · ${weeklyLine(c.weekly)}`).join('\n\n')));
-    const t=model.totals;
-    const detail=ruleTable(ruleGroups(model),true,model.cutoff,ruleCoverage(model));
-    sections.push(detail);
-    const totals=`Across ${people(coaches.length,'coach','coaches')} · ${onTime(t)}${t.due?' on time':''}. ${people(t.overdueReps,'representative has','representatives have')} ${people(t.overdueNeeds,'overdue need','overdue needs')}. ${t.open} open from these five weeks · ${t.olderOpen} older overdue.`;
-    sections.push({html:`<div style="border-top:2px solid ${palette.line};margin-top:8px;padding:8px 0">${smallText(totals)}${warnings(t)?smallText(warnings(t)):''}</div>`,text:[totals,warnings(t)].filter(Boolean).join('\n')});
-    const included=coaches.map(c=>({coach:c.coach,section:'standings and breakdown',repId:c.backlog[0]?.repId,behaviorId:c.backlog[0]?.behaviorId})).concat(detail.included);
-    return report('executive',model,'Coach standings',coaches.length?subject:'Coach follow-up | No coaches in scope',`Executive_${filePart(model.week)}.eml`,sections,options,{included});
+    const coaches=reportableCoaches(model), totals=model.totals, sections=[], included=[];
+    const statuses=['Behind','Needs a check','Caught up','Check data'].map(status=>{
+      const n=coaches.filter(c=>c.status===status).length;
+      return n?`${n} ${status==='Needs a check'&&n>1?'need a check':status.toLowerCase()}`:'';
+    }).filter(Boolean);
+    const title=statuses.length?statuses.join(' · '):'No coaches with reportable results';
+    const standings=[], follow=[], summary=[];
+    for(const c of coaches){
+      const oldest=c.oldestDays?people(c.oldestDays,'day','days'):'—';
+      const rate=onTime(c);
+      standings.push(`<tr>${cell(strong(c.coach)+'<br>'+strong(c.status,tone(c.status)))}
+        ${cell(esc(rate)+bar(c.rate))}${cell(`${people(c.overdueReps,'rep','reps')}<br>${people(c.overdueNeeds,'need','needs')}`)}
+        ${cell(strong(oldest,tone(c.status)))}${cell(esc(improvementText(c.improvement)))}</tr>`);
+      const overdue=people(c.overdueReps,'rep','reps')+' / '+people(c.overdueNeeds,'need','needs')+' overdue';
+      summary.push([c.coach,c.status,rate,overdue,oldest,improvementText(c.improvement)].join(' | '));
+      const active=new Set(c.queue.flatMap(r=>r.cells.filter(eligibleFocus).map(x=>x.need?.id)).filter(Boolean));
+      const pending=c.backlog.find(n=>active.has(n.id));
+      const guidance=pending?`Follow up on ${pending.repName}’s ${pending.behavior} coaching, due ${date(pending.dueDate)}.`:
+        c.overdueNeeds?'Review the overdue commitments in history. There is no new measured miss for those items.':
+        c.unknownBacklog?'Verify coaching records before assessing the backlog.':
+        c.due?followThrough(c):'No needs due in the last five weeks.';
+      follow.push({coach:c.coach,guidance});
+      included.push({coach:c.coach,section:'standings and breakdown',repId:pending?.repId,behaviorId:pending?.behaviorId});
+    }
+    if(coaches.length){
+      const key='Oldest overdue first · On time / due over five weeks · Behind at '+model.behindDays+' days overdue';
+      sections.push({html:smallText(key)+table(['Coach / status','On time','Overdue','Oldest','Avg. gain'],standings.join(''),[25,20,17,15,23]),
+        text:[key,'Coach | Status | On time | Overdue | Oldest | Average improvement',...summary].join('\n')});
+      sections.push(improvementBlock(totals.improvement));
+      const matrix=coverageMatrix(coaches,totals);
+      if(matrix)sections.push(matrix);
+      sections.push(section('Where to follow up',layout(follow.map(x=>`<tr>${cell(strong(x.coach),'width:25%')}${cell(esc(x.guidance))}</tr>`).join('')),
+        follow.map(x=>x.coach+' · '+x.guidance).join('\n')));
+      const footer=[onTime(totals)+(totals.due?' on time':''),`${totals.late} late`,`${totals.open} open`,warnings(totals)].filter(Boolean).join(' · ')+
+        `\n${people(totals.overdueReps,'person','people')} waiting for ${people(totals.overdueNeeds,'overdue coaching','overdue coachings')}.`;
+      sections.push({html:panel(esc(footer).replace('\n','<br>')),text:footer});
+    }
+    return report('executive',model,title,'Coach follow-up | '+title,`Executive_${filePart(model.week)}.eml`,sections,options,{included});
   }
   function workbookRows(model,coachName){
     const coaches=coachName==null?model.coaches:[findCoach(model,coachName)];
@@ -385,15 +416,19 @@
       'Reporting week':r.week,Cutoff:model.cutoff,Coach:r.coach,Team:r.team,Representative:r.repName,'Rep ID':r.repId,Behavior:r.behavior,'Behavior ID':r.behaviorId,
       'Reported value':r.displayValue,Result:r.result,Unit:r.unit,Numerator:r.numerator,'Eligible sample':r.denominator,
       'Pulled when':(r.criteria||[]).join('\n'),'Source of pull':r.source,'Pull evidence':(r.sourceEvidence||[]).join('\n'),
-      'Matching coaching must document':(r.requirements||[]).join('\n'),'Coaching status':r.status,'Matched date':r.matchedDate,
+      'Matching coaching must document':(r.requirements||[]).join('\n'),'Recent status':r.recentStatus,'Recent coaching date':r.recentMatchedDate,'Coaching status':r.status,'Matched date':r.matchedDate,
       'Matching evidence':(r.matchedEvidence||[]).map(matchEvidence).join('\n'),'First flagged':r.firstFlagDate,'First coaching due':r.dueDate,
       'Earlier matching coaching before flag':(r.priorMatchedEvidence||[]).map(matchEvidence).join('\n')})));
     const coverage=(model.ruleCatalog||[]).filter(r=>coachName==null||r.coach===coachName).map(r=>({'Saved rule':r.ruleName,'Rule ID':r.ruleId,
       Coach:r.coach,Team:r.team,'Reporting week':model.week,'Representatives':r.people,Assessed:r.assessed,Pulled:r.pulled,'Pull unknown':r.unknown}));
-    return {'Full queue':queueRows,'Rule detail':ruleRows,'Rule coverage':coverage,'Coach standings':coaches.map(c=>({Coach:c.coach,Status:c.status,...counts(c),'Overdue reps':c.overdueReps,'Overdue needs':c.overdueNeeds,'Oldest days overdue':c.oldestDays,'Older overdue':c.olderOpen})),
+    const pairs=(model.improvementPairs||[]).filter(p=>coachName==null||p.coach===coachName).map(p=>({
+      Coach:p.coach,Team:p.team,Representative:p.repName,'Rep ID':p.repId,Behavior:p.behavior,Metric:p.label,
+      'Coaching date':p.date,Before:p.beforeAvg,After:p.afterAvg,Improvement:p.average,Unit:p.unit,
+      'Measured weeks before':p.beforeCount,'Measured weeks after':p.afterCount,Direction:p.direction,Source:p.source,'Rule ID':p.ruleId}));
+    return {'Full queue':queueRows,'Coaching improvement':pairs,'Rule detail':ruleRows,'Rule coverage':coverage,'Coach standings':coaches.map(c=>({Coach:c.coach,Status:c.status,'Average improvement':improvementText(c.improvement),...counts(c),'Overdue reps':c.overdueReps,'Overdue needs':c.overdueNeeds,'Oldest days overdue':c.oldestDays,'Older overdue':c.olderOpen})),
       'Weekly trend':coaches.flatMap(c=>c.weekly.map(w=>({Coach:c.coach,Week:w.week,...counts(w)}))),
       'Categories':coaches.flatMap(c=>c.categories.map(t=>({Coach:c.coach,Category:t.category,...counts(t)}))),
-      'Behaviors':coaches.flatMap(c=>c.topics.map(t=>({Coach:c.coach,Behavior:t.behavior,...counts(t)}))),
+      'Behaviors':coaches.flatMap(c=>c.topics.map(t=>({Coach:c.coach,Behavior:t.behavior,'Average improvement':t.improvement?.length?improvementText(t.improvement):'',...counts(t)}))),
       'First coaching needs':scoped.map(n=>({Representative:n.repName,'Rep ID':n.repId,Behavior:n.behavior,'Behavior ID':n.behaviorId,Category:n.category,
         'First week':n.firstWeek,'First coaching due':n.dueDate,'Due week':n.dueWeek,Status:n.status,'Matched coaching':n.coachedDate,
         'Days overdue':n.daysOverdue,'Next check':n.nextCheck,'Agreed practice':n.practice,'Coach at first need':n.historicalCoach,
@@ -479,7 +514,7 @@
       check();return output;
     }finally{archive?.close();}
   }
-  const api={coach,executive,defaultFocus,eml,zip,workbookRows,workbook,ruleGroups,ruleCoverage};
+  const api={coach,executive,defaultFocus,eligibleFocus,reportableCoaches,improvementText,eml,zip,workbookRows,workbook,ruleGroups,ruleCoverage};
   root.WeeklyReviewEmails=api;
   if(typeof module==='object'&&module.exports)module.exports=api;
 })(globalThis);

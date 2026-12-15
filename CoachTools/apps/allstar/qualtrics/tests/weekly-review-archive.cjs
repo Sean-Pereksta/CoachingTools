@@ -62,7 +62,7 @@ test('overlapping coach and org handoffs converge and corrected versions remain 
   assert.equal(need.dueDate,original.dueDate);
 });
 
-test('the restored week preserves the exported bottom chart and the source criteria for every pull', async () => {
+test('the restored week preserves the compact coaching email and the source criteria for every pull', async () => {
   const data = fixture(), original = Model.build(data), coach = 'Taylor Brooks', scope = {team:'Retail',coach};
   const report = Emails.coach(original,coach), evidence = data.observations.filter(o=>o.coach===coach);
   const group = new Set(evidence.map(o=>o.repId));
@@ -84,5 +84,7 @@ test('the restored week preserves the exported bottom chart and the source crite
   assert.deepEqual(aliasStates(reread),aliasStates(original));
   const prior = reread.ruleDetails.find(r=>r.repName==='Morgan Reed' && r.ruleId==='rule-wiper-blades');
   assert.deepEqual(prior.priorMatchedEvidence.map(e=>e.date),['2026-11-07']);
-  assert.match(archived.emails[0].text,/Who each rule pulled/);
+  assert.match(archived.emails[0].text,/This week by rule/i);
+  assert.match(archived.emails[0].text,/Average improvement after coaching/i);
+  assert.doesNotMatch(archived.emails[0].text,/Pull evidence:|Rule version |Retail Weekly \/ Call Behaviors/i);
 });

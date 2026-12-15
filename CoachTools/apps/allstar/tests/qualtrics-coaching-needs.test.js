@@ -47,7 +47,7 @@ vm.runInContext(ui,context);
 vm.runInContext(html.slice(html.indexOf('function coachMatch('),html.indexOf('function matchingCoachingEmptyHtml(')),context);
 Object.assign(context,{uid:()=>`run-${Date.now()}`,individualScopeIndex:()=>({representatives:reps}),individualResolvedScope:()=>reps,individualSelectedRules:()=>rules,individualSelectedReportFiles:()=>[],renderIndividualScopeSummary(){},renderIndividualExportSelection(){},renderEmailWorkflowStatus(){},individualYieldToBrowser:async()=>{if(yieldHook)await yieldHook();},individualStatObservation:(rep,source)=>({value:scores[rep.repKey][source],raw:scores[rep.repKey][source],missing:false}),currentReportAudience:()=>({scope:'all',value:'',minPeople:1}),generateReport:async()=>{if(generationHook)return generationHook();state.report={reportDate:'2026-10-14',flagged:[]};}});
 context.bindIndividualMessages();
-assert.ok(document.querySelector('#view-report > .coachingNeedsExportCard #exportEmailCoachingNeedsBtn'));
+assert.ok(document.querySelector('#view-report > #qtExtras > .coachingNeedsExportCard #exportEmailCoachingNeedsBtn'));
 assert.ok(document.querySelector('#view-individual > .coachingNeedsExportCard #exportIndividualCoachingNeedsBtn'));
 
 async function main(){

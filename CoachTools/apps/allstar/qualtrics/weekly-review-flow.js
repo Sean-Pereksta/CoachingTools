@@ -172,19 +172,25 @@ globalThis.WeeklyFlow = (() => {
     $('qtRunMessage').textContent=message;
     setProgress(percent,message);
   }
-  function modelScope(sc,all,roster){
-    const {week,audience}=active;
-    if(audience.scope!=='org' && audience.minPeople===1)return sc;
-    const allowed=new Set(), pulled=new Map();
-    for(const row of [...roster,...all]){
-      if(!reportAudienceAllowsCoach(row.coach,audience))continue;
-      allowed.add(row.coach);
-      if(row.week===week && (!sc.team || row.team===sc.team) && row.ruleEvidence?.some(r=>r.pulled)){
-        if(!pulled.has(row.coach))pulled.set(row.coach,new Set());
-        pulled.get(row.coach).add(row.repId);
-      }
+  function modelScope(sc,all,roster,live){
+    const {week,audience,ids}=active;
+    // With the default minimum, retain quiet weeks, source diagnostics and older commitments.
+    if(audience.minPeople===1){
+      if(audience.scope!=='org')return sc;
+      const coaches=new Set(roster.map(row=>row.coach));
+      for(const row of all) coaches.add(row.coach);
+      return {...sc,allowedCoaches:[...coaches].filter(coach=>reportAudienceAllowsCoach(coach,audience))};
     }
-    return {...sc,allowedCoaches:[...allowed].filter(c=>audience.minPeople===1 || pulled.get(c)?.size>=audience.minPeople)};
+    // Use only this run's validated matches, grouped by the same owner the model will use.
+    const pulled=new Map(), selectedIds=new Set(ids), owners=new Map(roster.map(r=>[r.repId,r]));
+    for(const row of live){
+      if(row.week!==week || !row.repId || !row.ruleEvidence?.some(r=>selectedIds.has(r.ruleId) && WeeklyReviewModel.eligiblePull(row,r)))continue;
+      const {coach,team}=owners.get(row.repId)||row;
+      if((sc.team && team!==sc.team)||!reportAudienceAllowsCoach(coach,audience))continue;
+      if(!pulled.has(coach))pulled.set(coach,new Set());
+      pulled.get(coach).add(row.repId);
+    }
+    return {...sc,allowedCoaches:[...pulled.keys()].filter(c=>pulled.get(c).size>=audience.minPeople)};
   }
   async function generate(){
     if(running)return;
@@ -203,11 +209,14 @@ globalThis.WeeklyFlow = (() => {
       update();stage('Checking key files and '+files.length+' worksheets…',10);
       await allStarBridgeYield();
       if(!current())throw Error('Inputs changed. Please regenerate.');
-      await live.generate(run);
+      const canEmail=await live.generate(run);
       if(!current())throw Error('Inputs changed. Please regenerate.');
       $('weeklyReviewRoot').hidden=$('qtDownloads').hidden=false;
       $('generateWeeklyReport').textContent='Regenerate Report';
-      $('qtRunMessage').textContent='Ready · '+week+' · '+rules.length+' rules. Generate Email Files downloads the coach and executive ZIP. Nothing is sent.';
+      $('generateReportBtn').disabled=!canEmail;
+      $('qtRunMessage').textContent='Ready · '+week+' · '+rules.length+' rules. '+(canEmail
+        ? 'Generate Email Files downloads the coach and executive ZIP. Nothing is sent.'
+        : 'No eligible results or coaching commitments for email. Review Check data or download the full workbook.');
     }catch(err){invalidate(err.message||String(err));}
     finally{running=false;setProgress(null);update();}
   }
@@ -222,23 +231,24 @@ globalThis.WeeklyFlow = (() => {
     if(!x.rules.length||!x.week){out.textContent='Choose a reporting week and at least one saved rule.';return;}
     out.textContent='Checking the selected rules…';
     try{
-      const data=await WeeklyReviewAdapter.evaluate({week:x.week,settings:{trackedRuleIds:[...x.ids]}});
+      const data=await live.evaluateRules(x.week,[...x.ids]);
       if(key!==signature(read())){out.textContent='Inputs changed. Run the preview again.';return;}
       const model=WeeklyReviewModel.build({...data,week:x.week,scope:{team:x.team},cutoff:x.week<ymd(new Date())?x.week:ymd(new Date())});
       const rows=model.ruleDetails.filter(row=>reportAudienceAllowsCoach(row.coach,x.audience));
       const count=new Set(rows.map(r=>r.repId)).size;
-      const verified=rows.filter(r=>r.status==='Verified coaching').length;
+      const verified=rows.filter(r=>(r.recentStatus||r.status)==='Verified coaching').length;
       proof={key,count,rules:new Set(rows.map(r=>r.ruleId))};
       out.innerHTML='<h3>Selected rules · '+count+' unique reps</h3><p>'+verified+' of '+rows.length+' findings verified</p>'+
-        '<progress value="'+verified+'" max="'+Math.max(1,rows.length)+'"></progress><p>Before team minimums · current files only</p>';
+        '<progress value="'+verified+'" max="'+Math.max(1,rows.length)+'"></progress><p>Recent matching coaching · Before team minimums · Current files only</p>';
       let index=0;
       const more=document.createElement('button');more.className='btn small';more.textContent='Show more';out.append(more);
       more.onclick=()=>{
         const chunk=rows.slice(index,index+40);
         for(const r of chunk){
           const details=document.createElement('details');
-          const lines=[r.ruleName,r.source,...(r.criteria||[]),...(r.requirements||[]),r.matchedDate,...(r.matchedEvidence||[]).map(e=>[e.date,e.reason,...(e.matchedTerms||[])].filter(Boolean).join(' · '))];
-          details.innerHTML='<summary>'+esc(r.repName)+' · '+esc(r.status)+'</summary><p>'+esc(lines.filter(Boolean).join(' · '))+'</p>';
+          const lines=[r.ruleName,r.source,...(r.criteria||[]),...(r.sourceEvidence||[]),...(r.requirements||[]),r.recentMatchedDate||r.matchedDate,
+            ...[...(r.matchedEvidence||[]),...(r.priorMatchedEvidence||[])].map(e=>[e.date,e.reason,...(e.matchedTerms||[])].filter(Boolean).join(' · '))];
+          details.innerHTML='<summary>'+esc(r.repName)+' · '+esc(r.recentStatus||r.status)+'</summary><p>'+esc([...new Set(lines.filter(Boolean))].join(' · '))+'</p>';
           more.before(details);
         }
         index+=chunk.length;more.hidden=index>=rows.length;
@@ -308,7 +318,7 @@ globalThis.WeeklyFlow = (() => {
       '<svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="'+paths[b.dataset.tab]+'"/></svg>');
     const hooks={openIndividual:()=>switchTab('individual'),openTools:()=>switchTab('keyfiles'),invalidate};
     live=QualtricsWeeklyReviewUI.mount($('weeklyReviewRoot'),{...hooks,manual:true,current,schedule,stage,modelScope,
-      tracking(ids){choose(new Set(ids));invalidate('Behavior settings saved. Regenerate the report.');},
+      tracking(ids){proof=null;$('qtEvidence').replaceChildren();choose(new Set(ids));invalidate('Behavior settings saved. Regenerate the report.');},
       openHistory(s){pendingHistory=s;switchTab('history');}});
     history=QualtricsWeeklyReviewUI.mount($('weeklyArchiveRoot'),{...hooks,archiveOnly:true});
     $('qtScope').append(...els.reportAudienceScope.closest('.reportAudienceControls').children);
