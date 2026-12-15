@@ -6,7 +6,7 @@ const I=root.ResearchInputs,core=root.RetailBackOfficeCore,html=esc;
 const text=v=>String(v??'').trim();
 const prefix='ri-match-';
 function options(q){
-  if(!q.stats.length&&!q.peopleSource&&!q.roster)return '';
+  if(!q.stats.length&&!q.peopleSource&&!q.roster&&!q.variableFilters?.length)return '';
   const saved=q.nameDecisions?.pairs||[],n=saved.filter(p=>p[1]).length;
   const tolerance=q.maxDifference??20;
   return '<details data-fold="matching"><summary>Review name differences'+(saved.length?' · '+n+' approved':tolerance?' · on':' · off')+'</summary>'+
@@ -107,7 +107,8 @@ async function apply(q,people,host,scope,pause,stop,notice){
   const base=roster?{source:primary,personField:q.peopleName}:q;
   const sources=new Map();
   const weekly=q.roster?[{source:q.roster,personMode:'name',personField:datedStatsConfig(q.roster).repField}]:[];
-  for(const owner of [q,...q.stats,...weekly]){
+  const variables=(q.variableFilters||[]).filter(f=>f.level==='rep'||!f.coachField);
+  for(const owner of [q,...q.stats,...weekly,...variables]){
     if(owner.personMode!=='name'||!owner.personField||people.fieldKey(owner)===people.fieldKey(base))continue;
     sources.set(people.fieldKey(owner),owner);
   }

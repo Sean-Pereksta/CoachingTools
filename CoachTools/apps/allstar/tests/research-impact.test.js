@@ -159,3 +159,34 @@ test('phrase volume follows each session’s coach even when a rep changes teams
   assert.deepEqual(volume(E.table(filtered,q,['overall'],false,true)[0]),[1,1]);
   assert.deepEqual(filtered.events.map(e=>e.rowNumber),[2,3]);
 });
+
+test('variable filters use inclusive source dates, skip missing values and keep zero',()=>{
+  const rep={level:'rep',field:'Jobs',source:'Stats',start:'2026-11-01',end:'2026-11-08',aggregate:'sum',op:'gt',lo:30};
+  const make=(id,date)=>({id,coach:'North',t:Date.parse(date)});
+  const a=make('a',rep.start),b=make('b',rep.end),c=make('c',rep.start),d=make('d',rep.start);
+  const acc=E.variableAccumulator(rep);
+  acc.add(a,16);acc.add(make('a',rep.end),15);acc.add(b,30);acc.add(c,0);acc.add(d,null);
+  for(const date of ['2026-10-31','2026-11-09',''])acc.add(make('b',date),100);
+  const values=acc.finish();
+  assert.deepEqual([...values],[['a',31],['b',30],['c',0]]);
+  const variableValues=new Map([[E.variableKey(rep),values]]);
+  const result={events:[a,b,c,d],anchors:[a,b],controls:[c,d],variableValues};
+  const filter=rule=>E.visibleResults(result,{variableFilters:[{...rep,...rule}]});
+  assert.deepEqual(filter({}).events,[a]);assert.deepEqual(filter({}).anchors,[a]);
+  assert.deepEqual(filter({op:'blank'}).controls,[d]);assert.deepEqual(filter({op:'eq',lo:0}).controls,[c]);
+  assert.deepEqual(filter({op:'gte'}).events,[a,b]);assert.equal(result.events.length,4);
+});
+
+test('separate rep and coach requirements use their own keys and aggregate values',()=>{
+  const a={id:'a',coach:'North'},b={id:'b',coach:' NORTH '},c={id:'c',coach:'South'};
+  const rules=[{level:'rep',aggregate:'average',op:'gte',lo:12},{level:'coach',aggregate:'sum',op:'gt',lo:30}];
+  const variableValues=new Map();
+  for(const rule of rules){
+    const acc=E.variableAccumulator(rule);
+    acc.add(a,10);acc.add(a,14);acc.add(b,10);acc.add(c,30);
+    variableValues.set(E.variableKey(rule),acc.finish());
+  }
+  const result={events:[a,b,c],anchors:[],controls:[],variableValues};
+  assert.deepEqual(E.visibleResults(result,{variableFilters:[rules[1]]}).events,[a,b]);
+  assert.deepEqual(E.visibleResults(result,{variableFilters:rules}).events,[a]);
+});

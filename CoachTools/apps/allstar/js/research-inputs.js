@@ -223,7 +223,7 @@ async function teamScope(q,people,pause,discover=false){
   const filter=q.teamFilter||{},D=root.CoachToolsStatsDirectory;
   const teams=new Map(),managers=new Map(),orgs=new Map(),managerByCoach=new Map(),orgByCoach=new Map();
   const normalize=(v,kind)=>clean(v)&&!['n/a','unassigned'].includes(E.fold(v))?clean(D?.resolve?.(v,kind)||v):'';
-  const canonical=new Map(),knownManagers=new Map();
+  const canonical=new Map(),coachLabels=new Map(),knownManagers=new Map();
   function managerName(value){
     if(!value)return '';
     if(!knownManagers.has(value))knownManagers.set(value,normalize(value,'manager'));
@@ -231,7 +231,13 @@ async function teamScope(q,people,pause,discover=false){
   }
   function coachName(v){
     if(!v)return '';
-    if(!canonical.has(v))canonical.set(v,normalize(v,'coach'));
+    if(!canonical.has(v)){
+      const name=normalize(v,'coach');
+      // Use the same identity as Org Builder for "Last, First" and aliases.
+      const key=name&&coachNameKey(name);
+      if(key&&!coachLabels.has(key))coachLabels.set(key,name);
+      canonical.set(v,coachLabels.get(key)||name);
+    }
     return canonical.get(v);
   }
   function register(map,key,value){
@@ -241,11 +247,16 @@ async function teamScope(q,people,pause,discover=false){
   }
   for(const group of D?.grouped?.()||[])for(const c of group.coaches)
     register(managerByCoach,E.fold(coachName(c)),group.name);
-  for(const group of state.orgs||[])for(const c of group.coachNames||[]){
-    const key=E.fold(coachName(c));
-    if(!key)continue;
-    if(!orgByCoach.has(key))orgByCoach.set(key,new Set());
-    orgByCoach.get(key).add(group.name);
+  // Org Builder is the menu's source of truth, even before any matching activity.
+  for(const group of state.orgs||[]){
+    if(!clean(group.name))continue;
+    if(discover)orgs.set(E.fold(group.name),group.name);
+    for(const c of group.coachNames||[]){
+      const key=E.fold(coachName(c));
+      if(!key)continue;
+      if(!orgByCoach.has(key))orgByCoach.set(key,new Set());
+      orgByCoach.get(key).add(group.name);
+    }
   }
   const selectedTeams=new Set((filter.teams||[]).map(v=>E.fold(coachName(v))));
   const selectedManagers=new Set((filter.managers||[]).map(v=>E.fold(normalize(v,'manager'))));
@@ -253,7 +264,8 @@ async function teamScope(q,people,pause,discover=false){
   const selected=selectedTeams.size||selectedManagers.size||selectedOrgs.size;
   const active=!!(selected||filter.assigned);
   const roster=ensureRosterIndex().byRepKey,statTeams=new Map(),statManagers=new Map();
-  const sources=q.stats.slice();
+  const sources=q.stats.slice(),variables=q.variableFilters||[];
+  for(const f of variables)if(!sources.some(s=>s.source===f.source&&s.personField===f.personField&&s.coachField===f.coachField))sources.push(f);
   if(!q.stats.length&&q.roster&&q.count==='sessions'){
     const config=datedStatsConfig(q.roster);
     sources.push({source:q.roster,personMode:'name',personField:config.repField,coachField:config.coachField});
@@ -261,7 +273,7 @@ async function teamScope(q,people,pause,discover=false){
   const managerField=src=>exact(sheet(src)?info(src,q)?.headers||[]:getHeaders(src)||[],['Manager','Manager Name']);
   // Only an unambiguous assignment from the comparison data may fill a
   // gap. Keep performance history intact when a person changes teams.
-  if(discover||active)for(const s of sources){
+  if(discover||active||variables.some(f=>f.level==='coach'))for(const s of sources){
     const manager=managerField(s.source);
     if(!s.personField||!s.coachField&&!manager)continue;
     let n=0;
@@ -273,9 +285,12 @@ async function teamScope(q,people,pause,discover=false){
       register(statManagers,p.id,clean(r[manager]));
     }
   }
+  function teamFor(p){
+    const rec=roster.get(p.id);
+    return coachName(p.coach||people.directory.get(p.id)?.coach)||(!rec?.conflict&&coachName(rec?.team||state.repTeams?.get(p.id)))||statTeams.get(p.id)||'';
+  }
   function assign(p){
-    const rec=roster.get(p.id),listed=people.directory.get(p.id);
-    const team=coachName(p.coach||listed?.coach)||(!rec?.conflict&&coachName(rec?.team||state.repTeams?.get(p.id)))||statTeams.get(p.id)||'';
+    const team=teamFor(p),listed=people.directory.get(p.id);
     const key=E.fold(team),linked=orgByCoach.get(key);
     const sameTeam=!key||!statTeams.has(p.id)||key===E.fold(statTeams.get(p.id));
     const manager=managerName(p.manager||listed?.manager)||managerByCoach.get(key)||(sameTeam?managerName(statManagers.get(p.id)):'')||'';
@@ -283,12 +298,11 @@ async function teamScope(q,people,pause,discover=false){
     if(discover){
       if(key)teams.set(key,team);
       if(mk)managers.set(mk,manager);
-      for(const name of linked||[])orgs.set(E.fold(name),name);
     }
-    if(active&&(!p.id||filter.assigned&&!key))return null;
+    if(active&&(!p.id&&!key||filter.assigned&&!key))return null;
     if(selected&&!selectedTeams.has(key)&&!selectedManagers.has(mk)&&
         !(linked&&[...linked].some(v=>selectedOrgs.has(E.fold(v)))))return null;
-    return {coach:team,manager};
+    return {coach:team,manager,org:linked?[...linked]:undefined};
   }
   if(discover){
     const manager=managerField(q.source);
@@ -296,11 +310,11 @@ async function teamScope(q,people,pause,discover=false){
     for(const r of rows(q.source)){
       if(++n%1500===0)await pause();
       const p=people.identify(q,r[q.personField],r[q.coachField]);
-      if(p.id&&!p.outside)assign({...p,coach:r[q.coachField]||p.coach,manager:r[manager]||p.manager});
+      if(!p.outside&&(p.id||!q.personField&&r[q.coachField]))assign({...p,coach:r[q.coachField]||p.coach,manager:r[manager]||p.manager});
     }
     for(const p of new Set(people.directory.values()))if(!people.ambiguousIds.has(p.id))assign(p);
   }
-  return {active,assign,choices:{teams,managers,orgs}};
+  return {active,assign,teamFor,choices:{orgs,teams,managers}};
 }
 root.ResearchInputs={teamScope,books,sheet,label,info,attach,prepare,shareWorkbook,report,rows,mapping,find,exact,infer,coachColumn,matching,columnLetter};
 })(window);

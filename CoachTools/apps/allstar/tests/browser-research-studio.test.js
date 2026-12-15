@@ -840,6 +840,99 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
  await p.waitForFunction(()=>document.querySelectorAll('#ri dialog.ri-dig tbody tr').length===1);
  assert.equal((await digExport())['Matching activity'].length,1);
  await dig('close').click();
+ {
+ // Date-scoped variable filters are independent of activity dates and the displayed breakdown.
+ await click('home');
+ await p.evaluate(()=>{
+   const rows=[
+     ['Robin Hart','North'],['Alex Cole','North'],['Casey Grant','South'],['Devin Moss','West']
+   ];
+   state.orgs=[{id:'active',name:'Service',coachNames:['North','South']},{id:'empty',name:'Training',coachNames:['East']}];
+   const headers=['Representative','Coach','Coaching Date','Session ID'];
+   state.data.documented_coaching={headers,rows:rows.map(([rep,coach],i)=>({Representative:rep,Coach:coach,'Coaching Date':'2026-11-19','Session ID':'S'+i}))};
+   const h=['Name','Sheet','Date','Consumer Opportunities'];
+   const stats=rows.flatMap(([Name,Sheet],i)=>['2026-10-25','2026-11-01','2026-11-08','2026-11-15'].map((Date,j)=>
+     ({Name,Sheet,Date,'Consumer Opportunities':[[0,15,16,0],[100,10,20,100],[50,15,15,50],[0,50,50,0]][i][j]})));
+   stats.push({...stats[9]}); // Importing the same measurement twice cannot put South over 30.
+   state.data.weeklyRetail={headers:h,rows:stats,config:AllStarDatedStats.defaultConfig('weeklyRetail',h,stats)};
+   markDataIndexDirty('variable filters',{sources:['documented_coaching','weeklyRetail']});
+ });
+ await click('start','coach');await field('title').fill('Opportunity cutoffs');
+ await field('start').fill('2026-11-19');await field('end').fill('2026-11-19');
+ await click('browseTeams');
+ const orgChoice=name=>p.locator('input[data-team-list="orgs"][value="'+name+'"]');
+ await orgChoice('Training').waitFor({state:'visible'});
+ await p.locator('#ri-team-search').fill('Service');
+ await orgChoice('Service').check();await p.locator('#ri-apply').click();
+ await click('run');await p.locator('#ri-data').waitFor();
+ assert.match(await gridText(),/Casey Grant/);assert.doesNotMatch(await gridText(),/Devin Moss/);
+ await click('valueFilters');await p.locator('#ri-variable-add').click();
+ const variable=name=>p.locator('#ri-variables [data-var-'+name+']');
+ const threshold=p.locator('#ri-variables [data-limit-from]');
+ const applyNumber=()=>p.locator('#ri-apply').click();
+ await variable('source').selectOption('weeklyRetail');
+ await variable('search').fill('consumer opp');
+ assert.equal(await variable('field').inputValue(),'Consumer Opportunities');
+ assert.equal(await variable('level').inputValue(),'rep');
+ assert.equal(await variable('aggregate').inputValue(),'sum');
+ assert.equal(await variable('date').inputValue(),'Date');
+ await variable('start').fill('2026-11-09');await variable('end').fill('2026-11-08');
+ await threshold.fill('30');await applyNumber();
+ assert.match(await p.locator('#ri-limit-error').innerText(),/on or after/);
+ await variable('start').fill('2026-11-01');await applyNumber();
+ await p.locator('#ri-data').waitFor();
+ assert.match(await gridText(),/Robin Hart/);assert.doesNotMatch(await gridText(),/Alex Cole|Casey Grant|Devin Moss/);
+ await field('keys.0').selectOption('coach');
+ assert.match(await gridText(),/North\s+1/);assert.doesNotMatch(await gridText(),/South/);
+ await click('valueFilters');await variable('level').selectOption('coach');await applyNumber();
+ await p.locator('#ri-data').waitFor();
+ assert.match(await gridText(),/North\s+2/);assert.doesNotMatch(await gridText(),/South/);
+ await field('keys.0').selectOption('rep');
+ assert.match(await gridText(),/Alex Cole/);assert.doesNotMatch(await gridText(),/Casey Grant/);
+ await openDig();assert.equal(await digRows.count(),2);assert.doesNotMatch(await dig('grid').innerText(),/Casey Grant/);await dig('close').click();
+ await click('export');
+ const [download]=await Promise.all([p.waitForEvent('download'),click('xlsx')]);
+ const names=await p.evaluate(b=>{
+   const wb=XLSX.read(b,{type:'base64'});
+   return XLSX.utils.sheet_to_json(wb.Sheets['Matching activity'],{header:1}).slice(1).map(r=>r[0]);
+ },fs.readFileSync(await download.path()).toString('base64'));
+ assert.deepEqual(names.sort(),['Alex Cole','Robin Hart']);
+ await click('save');await p.waitForFunction(()=>document.querySelector('#ri [role=status]').textContent.startsWith('Saved'));
+ await click('saved');await p.locator('#ri-library').fill('Opportunity cutoffs');await click('past');
+ assert.match(await gridText(),/Alex Cole/);assert.doesNotMatch(await gridText(),/Casey Grant/);
+ await click('valueFilters');assert.equal(await variable('level').inputValue(),'coach');
+ assert.equal(await variable('start').inputValue(),'2026-11-01');
+ await threshold.fill('61');await applyNumber();
+ await p.locator('#ri h1').filter({hasText:'No groups match'}).waitFor();
+ await click('clearValues');assert.match(await gridText(),/Casey Grant/);assert.doesNotMatch(await gridText(),/Devin Moss/);
+ // Optional worksheet inputs use the name/login crosswalk, date mapping, and the activity team's coach.
+ await click('home');await click('start','coach');
+ await upload('source',{
+   Activity:[['User Name','Coach','Coaching Date','Session ID'],['one','A','2026-12-01',1],['two','A','2026-12-01',2],['three','B','2026-12-01',3]],
+   People:[['Login','Full Name'],['one','Robin Hart'],['two','Alex Cole'],['three','Casey Grant']],
+   Volume:[['Representative','Posting','Jobs'],['Robin Hart','11/01/2026',11],['Robin Hart','11/15/2026',9],
+     ['Alex Cole','11/11/2026',11],['Casey Grant','11/01/2026',30],['Casey Grant','12/01/2026',20]]
+ });
+ await p.locator('[data-fold="people"] summary').click();
+ await field('peopleSource').selectOption(tab('People'));
+ await click('valueFilters');await p.locator('#ri-variable-add').click();
+ await variable('source').selectOption(tab('Volume'));
+ await variable('field').selectOption('Jobs');await variable('level').selectOption('coach');
+ await variable('start').fill('2026-11-01');await variable('end').fill('2026-11-15');await threshold.fill('30');
+ await applyNumber();assert.match(await p.locator('#ri-limit-error').innerText(),/date column/);
+ await variable('date').selectOption('Posting');await applyNumber();await click('run');
+ await p.locator('#ri-data').waitFor();
+ assert.match(await gridText(),/Robin Hart/);assert.match(await gridText(),/Alex Cole/);assert.doesNotMatch(await gridText(),/Casey Grant/);
+ await click('valueFilters');await variable('level').selectOption('rep');
+ await p.locator('#ri-variables [data-limit-op]').selectOption('between');
+ await threshold.fill('20');await p.locator('#ri-variables [data-limit-to]').fill('30');await applyNumber();
+ await p.locator('#ri-data').waitFor();
+ assert.match(await gridText(),/Casey Grant/);assert.match(await gridText(),/Robin Hart/);assert.doesNotMatch(await gridText(),/Alex Cole/);
+ await click('valueFilters');await p.locator('#ri-limit-add').click();
+ await p.locator('#ri-limits [data-limit-op]').selectOption('gt');await p.locator('#ri-limits [data-limit-from]').fill('1');
+ await applyNumber();await p.locator('#ri h1').filter({hasText:'No groups match'}).waitFor();
+ await click('clearValues');assert.match(await gridText(),/Alex Cole/);
+ }
  assert.deepEqual(errors,[]);console.log('Research studio browser checks passed.');
  }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});

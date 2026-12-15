@@ -323,9 +323,48 @@ function count(rows,q){
   const eligible=new Set(rows.map(e=>e.id).filter(Boolean)).size;
   return {value,eligible,coverage:eligible?100*ids.size/eligible:null,records:a.length,n:ids.size,coaches:coaches.size,per:ids.size?a.length/ids.size:null};
 }
+// Save only the per-entity numbers with a run. Changing the comparison or
+// the table breakdown can then reuse the snapshot without reopening files.
+function variableKey(f){
+  return JSON.stringify([f.source,f.field,f.level,f.aggregate,f.personMode,f.personField,f.coachField,f.dateColumn,f.start,f.end]);
+}
+function variableAccumulator(f){
+  const values=new Map(),counts=new Map();
+  const start=f.start?Date.parse(f.start):-Infinity,end=f.end?Date.parse(f.end):Infinity;
+  function add(row,value){
+    if(!finite(value)||((f.start||f.end)&&(!finite(row.t)||row.t<start||row.t>end)))return;
+    const key=f.level==='coach'?fold(row.coach):row.id;
+    if(!key)return;
+    const prev=values.get(key);
+    if(f.aggregate==='min')values.set(key,Math.min(prev??Infinity,value));
+    else if(f.aggregate==='max')values.set(key,Math.max(prev??-Infinity,value));
+    else {
+      values.set(key,(prev??0)+value);
+      if(f.aggregate==='average')counts.set(key,(counts.get(key)||0)+1);
+    }
+  }
+  function finish(){
+    for(const [key,n] of counts)values.set(key,values.get(key)/n);
+    return values;
+  }
+  return {add,finish};
+}
+function filterVariables(result,rules){
+  const tests=rules.map(f=>{
+    const values=result.variableValues?.get(variableKey(f));
+    if(!values)throw Error('Run research again to calculate '+f.field+' for this filter.');
+    return e=>{
+      const key=f.level==='coach'?fold(e.coach):e.id;
+      return !!key&&numericTest(values.get(key),f.op,f.lo,f.hi);
+    };
+  });
+  const keep=e=>tests.every(test=>test(e));
+  return {...result,events:result.events.filter(keep),anchors:result.anchors.filter(keep),controls:result.controls.filter(keep)};
+}
 // Filter entities, not individual records. Keep the full denominator for a
 // qualifying person or coach and keep zero values and unchanged rates.
 function visibleResults(result,q){
+  if(q.variableFilters?.length)result=filterVariables(result,q.variableFilters);
   if(!q.hideEmptyReps&&!q.hideEmptyCoaches)return result;
   const comparison=q.stats.length>0;
   const person=e=>e.id||fold(e.rep)||e.rowNumber;
@@ -440,6 +479,6 @@ function table(result,q,keys,controls=false,withVolume=false){
   walk(rows,0,[],withVolume&&!controls&&usePhraseVolume(q,keys)?result.events:null);
   return out;
 }
-const api={DAY,WEEK,fold,date,list,matcher,phraseTitle,phraseRules,phraseScores,compile,index,analyze,visibleResults,filterGroups,numericValue,numericTest,table,mean,rate,correlation,summarize,dimensions,split,count};
+const api={DAY,WEEK,fold,date,list,matcher,phraseTitle,phraseRules,phraseScores,compile,index,analyze,variableKey,variableAccumulator,visibleResults,filterGroups,numericValue,numericTest,table,mean,rate,correlation,summarize,dimensions,split,count};
 if(typeof module==='object')module.exports=api;else root.ResearchImpact=api;
 })(globalThis);

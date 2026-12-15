@@ -196,66 +196,188 @@ function numberColumns(){
     return [{title,index,n,label:title+(n>1?' ('+n+')':'')}];
   });
 }
+const aggregations=[['sum','Total'],['average','Average'],['min','Minimum'],['max','Maximum']];
+const hasNumberFilters=()=>q.valueFilters?.length||q.variableFilters?.length;
 function valueSummary(){
   const ops=Object.fromEntries(comparisons);
-  return (q.valueFilters||[]).map(f=>f.title+' '+(['blank','filled','between'].includes(f.op)?ops[f.op]:(ops[f.op]||'').split(' ')[0])+
-    (['blank','filled'].includes(f.op)?'':' '+f.lo+(f.op==='between'?' and '+f.hi:''))).join(q.matchAny?' OR ':' AND ');
+  const condition=f=>(['blank','filled','between'].includes(f.op)?ops[f.op]:(ops[f.op]||'').split(' ')[0])+
+    (['blank','filled'].includes(f.op)?'':' '+f.lo+(f.op==='between'?' and '+f.hi:''));
+  const variables=(q.variableFilters||[]).map(f=>(f.level==='coach'?'Coach':'Rep')+' · '+Object.fromEntries(aggregations)[f.aggregate]+
+    ' of '+f.field+' '+condition(f)+' in '+I.label(f.source)+
+    (f.start||f.end?' by '+f.dateColumn+(f.start?' from '+f.start:'')+(f.end?' through '+f.end:''):' · all dates'));
+  const table=(q.valueFilters||[]).map(f=>f.title+' '+condition(f)).join(q.matchAny?' OR ':' AND ');
+  if(table)variables.push(variables.length&&q.matchAny?'('+table+')':table);
+  return variables.join(' AND ');
 }
 function updateValueFilters(){
   delete q.design;
   if(host.dataset.page!=='results')return edit();
+  // A new source, range or grouping requires fresh totals. A threshold
+  // change can use the original unfiltered run, including saved snapshots.
+  if(q.variableFilters?.some(f=>!fullResult().variableValues?.has(E.variableKey(f))))return run();
   const top=scroller().scrollTop;
   page=0;sortBy=-1;search='';collapsed.clear();present();scroller().scrollTop=top;
 }
+function clearNumberFilters(){
+  delete q.valueFilters;delete q.variableFilters;delete q.matchAny;
+  return updateValueFilters();
+}
+function validateVariable(f){
+  const fields=heads(f.source),label=I.label(f.source);
+  if(!fields.length)throw Error('Load '+label+' to calculate the variable filter.');
+  if(!f.field||!fields.includes(f.field)||isDatedStatsSource(f.source)&&!datedStatsConfig(f.source).fields[f.field])
+    throw Error('Select a numeric variable in '+label+'.');
+  if((f.level==='rep'||!f.coachField||isDatedStatsSource(f.source)||f.personField)&&!fields.includes(f.personField))
+    throw Error('Choose a representative or username column for '+label+'.');
+  if(f.coachField&&!fields.includes(f.coachField))throw Error('Review the coach column for '+label+'.');
+  if(!f.personField&&(q.personFilter||q.peopleSource&&q.peopleOnly!==false))
+    throw Error('Choose a rep column in '+label+' to apply your people list.');
+  if((f.start||f.end)&&!fields.includes(f.dateColumn))throw Error('Choose a date column for the range in '+label+'.');
+  if(f.start&&f.end&&f.end<f.start)throw Error('The Through date must be on or after the From date.');
+  if(f.level==='rep'&&q.personMode!==f.personMode&&!(q.peopleSource&&q.peopleName&&q.peopleUser))
+    throw Error('Link names and usernames on a people sheet, or use the same identifier in both sources.');
+}
+function variableFields(row,saved){
+  const get=name=>row.querySelector('[data-var-'+name+']');
+  const src=get('source').value,fields=heads(src),owner={source:src};
+  I.infer(owner,fields,mapping(src));
+  const match=[q,...q.stats].find(x=>x.source===src);
+  const defaults=saved||match||owner;
+  const date=saved?.dateColumn??(match===q?q.activityDate:match?.dateColumn)??dateColumn(src);
+  const config=isDatedStatsSource(src)?datedStatsConfig(src):null;
+  const numeric=config?fields.filter(h=>config.fields[h]):fields;
+  const list=(value,empty,items)=>options([['',empty],...(value&&!items.includes(value)?[[value,value+' · missing']]:[]),...items],value||'');
+  const choice=(label,key,value,empty)=>'<label>'+label+'<select data-var-'+key+'>'+list(value,empty,key==='field'?numeric:fields)+'</select></label>';
+  const field=saved?.field||I.exact(fields,['Consumer Opportunities'])||'';
+  get('fields').innerHTML=grid(
+    '<label>Find a column<input type="search" data-var-search placeholder="Search variables"></label>',
+    choice('Variable','field',field,'Choose a column'),
+    '<label>Calculate<select data-var-aggregate>'+options(aggregations,saved?.aggregate||'sum')+'</select></label>')+
+    grid(choice('Date column','date',date,'No date column'),
+      '<label>From · optional<input type="date" data-var-start></label>',
+      '<label>Through · optional<input type="date" data-var-end></label>')+
+    '<details '+(!defaults.personField?'open':'')+'><summary>Match people and coaches</summary>'+
+    grid('<label>Identify reps by<select data-var-mode>'+options([['name','Name'],['user','Username']],defaults.personMode)+'</select></label>',
+      choice('Rep or username column','person',defaults.personField,'No rep column'),
+      choice('Coach column','coach',defaults.coachField,'Use roster or matched team'))+'</details>';
+  get('start').value=saved?.start||'';
+  get('end').value=saved?.end||'';
+  get('mode').onchange=()=>{get('person').value=I.find(fields,get('mode').value)};
+  get('search').oninput=()=>{
+    const needle=E.fold(get('search').value),select=get('field');
+    const matches=numeric.filter(h=>E.fold(h).includes(needle));
+    const current=matches.includes(select.value)?select.value:matches.length===1?matches[0]:'';
+    select.innerHTML=options([['',matches.length?'Choose a column':'No matching columns'],...matches],current);
+    select.onchange();
+  };
+  get('field').onchange=()=>{
+    const name=get('field').value,def=config?.fields[name];
+    const rate=def?.kind==='percentage'||/%|\brate\b|percentage/i.test(name);
+    const total=get('aggregate').querySelector('[value="sum"]');
+    if(rate&&total.selected)get('aggregate').value='average';
+    else if(!rate&&total.disabled&&get('aggregate').value==='average')get('aggregate').value='sum';
+    total.disabled=rate;
+  };
+  get('field').onchange();
+}
+function readVariable(row){
+  const value=name=>row.querySelector('[data-var-'+name+']').value;
+  return {source:value('source'),field:value('field'),level:value('level'),aggregate:value('aggregate'),
+    dateColumn:value('date'),start:value('start'),end:value('end'),personMode:value('mode'),personField:value('person'),coachField:value('coach')};
+}
 function chooseValueFilters(){
   const fields=numberColumns(),ops=options(comparisons,'');
-  const existing=q.valueFilters||[];
   pop('Filter results by number',
-    '<p>Check the last breakdown in the table. Charts and totals use the groups that pass.</p>'+
-    '<small>Use 40 for 40% and 3.2 for a change of 3.2 percentage points. Comparisons use unrounded values. Extra columns need a single numeric value per group.</small>'+
+    '<div class="ri-row"><strong>Reps and coaches</strong><button type="button" id="ri-variable-add">+ Filter by a variable</button></div>'+
+    '<small>Keep people who meet every requirement. These dates use the selected source and include both endpoints. Leave them blank for all dates.</small>'+
+    '<div id="ri-variables"></div>'+
+    '<div class="ri-row"><strong>Table results</strong><button type="button" id="ri-limit-add">+ Condition</button></div>'+
+    '<small>Filter the final breakdown after filtering people. Use 40 for 40% and 3.2 for a change of 3.2 percentage points. Charts and totals use the groups that pass.</small>'+
     '<label>Show groups matching<select id="ri-combine">'+options([['all','All conditions (AND)'],['any','Any condition (OR)']],q.matchAny?'any':'all')+'</select></label>'+
-    '<div id="ri-limits"></div><button type="button" id="ri-limit-add">+ Condition</button>'+
-    '<p id="ri-limit-error" role="alert"></p><div class="ri-row"><button type="button" id="ri-clear">Clear filters</button><button type="button" class="primary" id="ri-apply">Apply filters</button></div>');
-  const box=$('#ri-limits');
-  function append(f){
+    '<div id="ri-limits"></div>'+
+    '<div class="ri-limit-actions"><p id="ri-limit-error" class="ri-error" role="alert"></p><div class="ri-row"><button type="button" id="ri-clear">Clear filters</button><button type="button" class="primary" id="ri-apply">Apply filters</button></div></div>');
+  const box=$('#ri-limits'),variables=$('#ri-variables'),error=$('#ri-limit-error');
+  box.closest('dialog').classList.add('ri-number-dialog');
+  let initial;
+  function refresh(){ $('#ri-combine').closest('label').hidden=box.children.length<2 }
+  function append(f,variable=false){
     const row=document.createElement('article');
-    const field=f?fields.find(x=>x.title===f.title&&x.n===f.n):fields[0];
-    row.innerHTML=grid(
-      '<label>Table column<select data-limit-field>'+(!field?'<option value="">Choose a column</option>':'')+
-        options(fields.map(x=>[x.index,x.label]),field?.index)+'</select></label>',
+    let extra='',column='';
+    if(variable){
+      const choices=sourceChoices(f?.source||q.source);
+      const source=f?.source||[q.source,...q.stats.map(s=>s.source),'weeklyRetail',...choices.map(x=>x[0])]
+        .find(s=>choices.some(([k])=>k===s)&&I.exact(heads(s),['Consumer Opportunities']))||q.source;
+      extra=grid('<label>Filter at<select data-var-level>'+options([['rep','Rep'],['coach','Coach']],f?.level||'rep')+'</select></label>',
+        '<label>Data source<select data-var-source>'+options(choices,source)+'</select></label>')+
+        '<div data-var-fields></div><small data-var-hint></small>';
+    }else{
+      const field=f?fields.find(x=>x.title===f.title&&x.n===f.n):fields[0];
+      column='<label>Table column<select data-limit-field>'+(!field?'<option value="">Choose a column</option>':'')+
+        options(fields.map(x=>[x.index,x.label]),field?.index)+'</select></label>';
+    }
+    row.innerHTML=extra+grid(column,
       '<label>Comparison<select data-limit-op>'+ops+'</select></label>',
       '<label data-first>Value<input data-limit-from inputmode="decimal" value="'+html(f?.lo??'')+'"></label>',
       '<label data-last>Through<input data-limit-to inputmode="decimal" value="'+html(f?.hi??'')+'"></label>')+
       '<button type="button">Remove</button>';
-    box.append(row);
+    (variable?variables:box).append(row);
+    if(variable){
+      const level=row.querySelector('[data-var-level]');
+      level.onchange=()=>{row.querySelector('[data-var-hint]').textContent=level.value==='coach'?
+        'Use each coach’s team data for the selected dates. Keep everyone on a qualifying team.':
+        'Calculate a separate value for each rep. Keep only qualifying reps, even in coach totals.'};
+      level.onchange();
+      variableFields(row,f);
+      row.querySelector('[data-var-source]').onchange=()=>variableFields(row);
+    }
     const op=row.querySelector('[data-limit-op]');
-    op.value=f?.op||'gte';
+    op.value=f?.op||(variable?'gt':'gte');
     op.onchange=()=>{
       row.querySelector('[data-first]').style.display=['blank','filled'].includes(op.value)?'none':'';
       row.querySelector('[data-last]').style.display=op.value==='between'?'':'none';
     };
     op.onchange();
-    row.querySelector('button').onclick=()=>row.remove();
+    row.querySelector('button').onclick=()=>{row.remove();refresh()};
+    refresh();return row;
   }
-  if(existing.length)existing.forEach(append);else append();
-  $('#ri-limit-add').onclick=()=>append();
-  $('#ri-clear').onclick=()=>{box.closest('dialog').close();delete q.valueFilters;delete q.matchAny;updateValueFilters()};
-  $('#ri-apply').onclick=()=>{
-    const list=[],error=$('#ri-limit-error');
-    for(const row of box.children){
-      const field=fields.find(x=>x.index===Number(row.querySelector('[data-limit-field]').value));
-      if(!field){error.textContent='Choose an available column or remove the condition.';return}
-      const op=row.querySelector('[data-limit-op]').value;
-      const lo=E.numericValue(row.querySelector('[data-limit-from]').value),hi=E.numericValue(row.querySelector('[data-limit-to]').value);
-      const needs=!['blank','filled'].includes(op);
-      if(needs&&!finite(lo)||op==='between'&&(!finite(hi)||lo>hi)){
-        error.textContent='Enter a number for '+field.label+(op==='between'?' and an upper bound at least as large.':'.');return;
-      }
-      list.push({title:field.title,n:field.n,op,lo:needs?lo:null,hi:op==='between'?hi:null});
-    }
-    q.valueFilters=list;q.matchAny=$('#ri-combine').value==='any';
-    box.closest('dialog').close();updateValueFilters();
+  for(const f of q.variableFilters||[])append(f,true);
+  for(const f of q.valueFilters||[])append(f);
+  if(!hasNumberFilters()){
+    initial=append();
+    initial.oninput=initial.onchange=()=>{initial=null};
+  }
+  $('#ri-variable-add').onclick=()=>{
+    initial?.remove();
+    append(null,true).querySelector('[data-var-level]').focus();
   };
+  $('#ri-limit-add').onclick=()=>append();
+  $('#ri-clear').onclick=()=>{box.closest('dialog').close();clearNumberFilters()};
+  $('#ri-apply').onclick=guard(async()=>{
+    const list=[],rules=[];
+    try{
+      for(const row of [...variables.children,...box.children]){
+        const variable=row.parentNode===variables;
+        const field=variable?readVariable(row):fields.find(x=>x.index===Number(row.querySelector('[data-limit-field]').value));
+        if(!field)throw Error('Choose an available column or remove the condition.');
+        if(variable){
+          if(row.querySelector('input[type="date"]:invalid'))throw Error('Enter a valid date or clear the date field.');
+          const cached=pageName()==='results'&&fullResult().variableValues?.has(E.variableKey(field));
+          if(!cached)validateVariable(field);
+        }
+        const op=row.querySelector('[data-limit-op]').value;
+        const lo=E.numericValue(row.querySelector('[data-limit-from]').value),hi=E.numericValue(row.querySelector('[data-limit-to]').value);
+        const needs=!['blank','filled'].includes(op);
+        if(needs&&!finite(lo)||op==='between'&&(!finite(hi)||lo>hi))
+          throw Error('Enter a number for '+(variable?field.field:field.label)+(op==='between'?' and an upper bound at least as large.':'.'));
+        const bounds={op,lo:needs?lo:null,hi:op==='between'?hi:null};
+        if(variable)rules.push({...field,...bounds});
+        else list.push({title:field.title,n:field.n,...bounds});
+      }
+    }catch(e){error.textContent=e.message;return}
+    q.valueFilters=list;q.matchAny=$('#ri-combine').value==='any';
+    if(rules.length)q.variableFilters=rules;else delete q.variableFilters;
+    box.closest('dialog').close();await updateValueFilters();
+  });
 }
 function filterNumbers(source){
   if(!q.valueFilters?.length)return source;
@@ -268,8 +390,8 @@ function filterNumbers(source){
 }
 function resultFilters(){
   return '<div class="ri-row">'+button('valueFilters','Filter results by number')+
-    (q.valueFilters?.length?button('clearValues','Clear number filters'):'')+'</div>'+
-    (q.valueFilters?.length?'<small>'+html(valueSummary())+'</small>':'')+
+    (hasNumberFilters()?button('clearValues','Clear number filters'):'')+'</div>'+
+    (hasNumberFilters()?'<small>'+html(valueSummary())+'</small>':'')+
     '<details data-fold="empty" '+(q.hideEmptyReps||q.hideEmptyCoaches?'open':'')+'><summary>Hide empty results</summary>'+
     check('Hide representatives without results','hideEmptyReps',q.hideEmptyReps)+
     check('Hide coaches without results','hideEmptyCoaches',q.hideEmptyCoaches)+
@@ -287,7 +409,7 @@ function description(){
     'Compare '+q.stats.map(s=>(s.name||'a statistic')+' in '+I.label(s.source)).join(' and ')+'. '+
     (q.timing==='person'?'Use all matching rows per person. ':q.timing==='around'?'Use up to '+q.before+' weeks with data before and '+q.after+' after each match. '+(q.include?'Count the event week as follow-up. ':'Exclude the event week from both averages. '):
     'Match by '+(q.timing==='day'?'exact date':'reporting week')+(Number(q.offset)?' with offset '+q.offset:'')+'. '):'')+(q.stats.length?Object.fromEntries(weights)[q.weight]+'. ':'')+'Group by '+q.keys.map(k=>names[k]).join(' → ')+'.'+
-    (q.teamFilter?' '+teamSummary()+'.':'')+(q.hideEmptyReps?' Hide representatives without results.':'')+(q.hideEmptyCoaches?' Hide coaches without results.':'')+(q.valueFilters?.length?' Show results where '+valueSummary()+'.':'');
+    (q.teamFilter?' '+teamSummary()+'.':'')+(q.hideEmptyReps?' Hide representatives without results.':'')+(q.hideEmptyCoaches?' Hide coaches without results.':'')+(hasNumberFilters()?' Show results where '+valueSummary()+'.':'');
 }
 function ruleForm(r,p,type=false){
   return (type?input('Coaching type name',p+'name',r.name):'')+
@@ -444,30 +566,30 @@ function teamSummary(){
     f[key]?.length?['Teams','Managers','Organizations'][i]+' · '+f[key].join(', '):'')].filter(Boolean).join(' · ');
 }
 function teamOptions(){
-  return '<div class="ri-row">'+button('browseTeams','Teams & managers')+
+  return '<div class="ri-row">'+button('browseTeams','All-Star orgs, teams & managers')+
     (q.teamFilter?button('clearTeams','Clear selection'):'')+'</div><small>'+
-    html(teamSummary()||'All people in your MyOne view. You can limit this study to selected teams or manager groups.')+'</small>';
+    html(teamSummary()||'All people in your MyOne view. Choose All-Star orgs, teams or manager groups to narrow this study.')+'</small>';
 }
 async function browseTeams(){
   const ticket=++version,view=scope();
   const pause=async()=>{await yieldToBrowser();if(ticket!==version||view!==scope()||!$('#ri-form'))throw new DOMException('Cancelled','AbortError')};
-  if(!q.personField)throw Error('Choose a representative or username column to filter by team.');
-  setBusy(true);notice('Finding teams and managers…');
+  if(!q.personField&&!q.coachField)throw Error('Choose a representative, username or coach column to filter by team.');
+  setBusy(true);notice('Finding orgs, teams and managers…');
   try{
-    for(const src of new Set([q.source,q.peopleSource,...q.stats.map(s=>s.source)].filter(I.sheet)))await I.prepare(src,q,pause);
+    for(const src of studySheets(q))await I.prepare(src,q,pause);
     const people=await I.matching({...q,personFilter:''},pause);
     const {choices}=await I.teamScope(q,people,pause,true);
     await pause();
-    const filter=q.teamFilter||{},labels={teams:'Teams and coaches',managers:'Manager groups',orgs:'Organizations'};
+    const filter=q.teamFilter||{},labels={teams:'Teams and coaches',managers:'Manager groups',orgs:'All-Star orgs'};
     const chosen={};
     for(const k in choices){
       chosen[k]=new Map((filter[k]||[]).map(v=>[E.fold(v),v]));
       for(const [key,name] of chosen[k])if(!choices[k].has(key))choices[k].set(key,name);
     }
-    pop('Teams & managers','<p>Include people in any selected team or group. A name or username list narrows the selection further.</p>'+
+    pop('All-Star orgs, teams & managers','<p>Include anyone in a selected org, team or manager group. A name or username list narrows the selection further.</p>'+
       '<small>Research uses the activity team first, then the people sheet or All-Star roster. A consistent team in the statistics can fill a gap. Managers come from your data or saved Weekly Data Builder groups.</small>'+
       '<label class="tick"><input type="checkbox" id="ri-assigned" '+(filter.assigned?'checked':'')+'>Only representatives with a team</label>'+
-      '<input type="search" id="ri-team-search" placeholder="Find a team, coach or manager" aria-label="Find a team, coach or manager">'+
+      '<input type="search" id="ri-team-search" placeholder="Find an org, team, coach or manager" aria-label="Find an org, team, coach or manager">'+
       '<div id="ri-people"></div><div class="ri-row"><small id="ri-picked"></small><button type="button" id="ri-clear">Clear</button><button type="button" class="primary" id="ri-apply">Apply selection</button></div>');
     const box=$('#ri-people'),search=$('#ri-team-search'),assigned=$('#ri-assigned');
     const count=()=>{
@@ -847,17 +969,21 @@ function edit(){
   scroller().scrollTop=prior;host.querySelector('#ri-form .ri-side').scrollTop=sideTop;
   rememberDraft();
 }
+function studySheets(x){
+  return new Set([x.source,x.peopleSource,...x.stats.map(s=>s.source),...(x.variableFilters||[]).map(f=>f.source)].filter(I.sheet));
+}
 function signature(x){
-  const deps=[...new Set([x.source,...x.stats.map(s=>s.source),x.roster,x.peopleSource].filter(Boolean))];
+  const deps=[...new Set([x.source,...x.stats.map(s=>s.source),x.roster,x.peopleSource,...(x.variableFilters||[]).map(f=>f.source)].filter(Boolean))];
   return researchHashText(JSON.stringify([scope(),state.versions?.data,state.versions?.aliases,state.versions?.teams,
     deps.map(s=>[s,I.sheet(s)?I.info(s,x)?.revision:state.sourceMeta[s]?.sourceVersion,I.sheet(s)?I.info(s,x)?.headers:heads(s),I.sheet(s)?null:mapping(s),isDatedStatsSource(s)?datedStatsConfig(s):null]),
     state.orgs?.map(o=>[o.name,o.coachNames]),state.researchGroups?.map(g=>[g.name,g.repNames]),
     x.stats.map(m=>state.metrics.find(v=>v.id===m.metricId)),window.CoachToolsStatsDirectory?.snapshot().revision]));
 }
-const viewKeys=['manualGroup','showVolume','hideBeforeAfter','openPhrases','valueFilters','matchAny','hideEmptyReps','hideEmptyCoaches','keys','display','chart','focus','weight','columns','chartAxis','chartSeries','chartViews','design','recordFields','compact','precision','totals','wrap','hidePct'];
+const viewKeys=['manualGroup','showVolume','hideBeforeAfter','openPhrases','valueFilters','variableFilters','matchAny','hideEmptyReps','hideEmptyCoaches','keys','display','chart','focus','weight','columns','chartAxis','chartSeries','chartViews','design','recordFields','compact','precision','totals','wrap','hidePct'];
 function calculation(x){
   const {title,folder,id,extras,...rest}=x;
   for(const key of viewKeys)delete rest[key];
+  if(x.variableFilters?.length)rest.variableKeys=x.variableFilters.map(E.variableKey);
   return JSON.stringify(rest);
 }
 function keyOf(x){return calculation(x)+signature(x)}
@@ -887,6 +1013,73 @@ function allDatesIndex(points){
   return {people,size:E.DAY};
 }
 function reportingWeek(t){return t-((new Date(t).getUTCDay()-Number(q.weekday||0)+7)%7)*E.DAY}
+async function datedObservations(s,direct,people,stop){
+  const src=s.source,original=datedStatsConfig(src);
+  const calendar=direct?{reviewed:false,frequency:'observation'}:{reviewed:true,frequency:'week',label:s.weekLabel,offsetDays:Number(s.offsetDays)};
+  const sameCalendar=direct||original.calendar.reviewed&&original.calendar.frequency==='week'&&original.calendar.label===s.weekLabel&&
+    (s.weekLabel!=='publication'||Number(original.calendar.offsetDays)===calendar.offsetDays);
+  const progress=()=>notice('Preparing '+I.label(src)+'…');
+  let pack;
+  const resolve=value=>people.identify(s,value);
+  if(original.dateField===s.dateColumn&&sameCalendar&&!people.restricted&&s.personMode==='name'&&original.repField===s.personField&&original.coachField===s.coachField){
+    pack=await datedStatsResearchCategory(src,direct,stop,progress);
+  }else{
+    // Use the same deduplication, unit handling and identities on scoped rows.
+    const coaches=new Map();
+    pack=await D.categorizeAsync(getRowsRaw(src),{...original,repField:s.personField,coachField:s.coachField,dateField:s.dateColumn,calendar},{
+      headers:heads(src),fileName:state.data[src].fileName,resolveIdentity:resolve,
+      resolveCoach:raw=>{if(!coaches.has(raw))coaches.set(raw,datedStatsResolveCoach(raw));return coaches.get(raw)},
+      yield:yieldToBrowser,cancelled:stop,progress
+    });
+  }
+  return pack;
+}
+// Read the variable source independently of activity dates, phrases and groupings.
+// Group identical mappings so several conditions only scan the source once.
+async function calculateVariables(people,membership,events,pause,stop){
+  const values=new Map(),sources=new Map(),activityTeams=new Map();
+  if(q.variableFilters.some(f=>f.level==='coach'))for(const e of events){
+    if(!e.id||!e.coach)continue;
+    if(!activityTeams.has(e.id))activityTeams.set(e.id,e.coach);
+    else if(E.fold(activityTeams.get(e.id))!==E.fold(e.coach))activityTeams.set(e.id,'');
+  }
+  for(const f of q.variableFilters){
+    const key=JSON.stringify([f.source,f.personMode,f.personField,f.coachField,f.dateColumn]);
+    if(!sources.has(key))sources.set(key,new Map());
+    sources.get(key).set(E.variableKey(f),f);
+  }
+  for(const group of sources.values()){
+    const rules=[...group.values()].map(f=>({f,acc:E.variableAccumulator(f)}));
+    const {f}=rules[0],src=f.source,weekly=isDatedStatsSource(src),byCoach=rules.some(x=>x.f.level==='coach');
+    notice('Checking variable filters in '+I.label(src)+'…');await pause();
+    let i=0;
+    function collect(e,row){
+      if(e.outside||!e.id&&(f.personField||!e.coach))return;
+      if(byCoach){
+        // Credit the coach recorded on the measurement. If absent, use the
+        // roster or a single consistent activity team, never multiple teams.
+        e.coach=membership.teamFor(e)||activityTeams.get(e.id)||'';
+      }
+      for(const {f,acc} of rules)acc.add(e,weekly?row[f.field]?.value:E.numericValue(row[f.field]));
+    }
+    if(weekly){
+      const mapped=f.dateColumn?f:{...f,dateColumn:dateColumn(src)};
+      const pack=await datedObservations(mapped,true,people,stop);
+      for(const o of pack.observations){
+        if(++i%2000===0)await pause();
+        if(!o.conflict)collect({id:o.repId,coach:o.coach,manager:o.manager,t:o.period.startMs},o.values);
+      }
+    }else{
+      const identity=identityResolver(f,f.dateColumn,people);
+      for(const row of I.rows(src)){
+        if(++i%1500===0)await pause();
+        collect(identity(row),row);
+      }
+    }
+    for(const {f,acc} of rules)values.set(E.variableKey(f),acc.finish());
+  }
+  return values;
+}
 async function performanceIndex(s,pause,stop,people){
   const src=s.source,field=s.field;
   // Weekly sources still use their own calendar to identify observations.
@@ -901,24 +1094,8 @@ async function performanceIndex(s,pause,stop,people){
   if(!s.name||(!field&&!s.numerator&&!global&&s.calculation!=='count'))throw Error('Choose a statistic or finish your custom rate.');
   const points=[];
   if(weekly){
-    const original=datedStatsConfig(src),direct=['day','person'].includes(q.timing)||s.weekLabel==='contains';
-    const calendar=direct?{reviewed:false,frequency:'observation'}:{reviewed:true,frequency:'week',label:s.weekLabel,offsetDays:Number(s.offsetDays)};
-    const sameCalendar=direct||original.calendar.reviewed&&original.calendar.frequency==='week'&&original.calendar.label===s.weekLabel&&
-      (s.weekLabel!=='publication'||Number(original.calendar.offsetDays)===calendar.offsetDays);
-    const progress=()=>notice('Preparing '+I.label(src)+'…');
-    let pack;
-    const resolve=value=>people.identify(s,value);
-    if(original.dateField===s.dateColumn&&sameCalendar&&!people.restricted&&s.personMode==='name'&&original.repField===s.personField&&original.coachField===s.coachField){
-      pack=await datedStatsResearchCategory(src,direct,stop,progress);
-    }else{
-      // Use the same deduplication, unit handling and identities on scoped rows.
-      const coaches=new Map();
-      pack=await D.categorizeAsync(getRowsRaw(src),{...original,repField:s.personField,coachField:s.coachField,dateField:s.dateColumn,calendar},{
-        headers:heads(src),fileName:state.data[src].fileName,resolveIdentity:resolve,
-        resolveCoach:raw=>{if(!coaches.has(raw))coaches.set(raw,datedStatsResolveCoach(raw));return coaches.get(raw)},
-        yield:yieldToBrowser,cancelled:stop,progress
-      });
-    }
+    const direct=['day','person'].includes(q.timing)||s.weekLabel==='contains';
+    const pack=await datedObservations(s,direct,people,stop),resolve=value=>people.identify(s,value);
     const metric=D.normalizeMetric(m),spec=ResearchDig.inputSpec(metric),extras=heads(src).filter(h=>!pack.config.fields[h]);
     const labels=new Map(),cfg=pack.config;
     
@@ -991,12 +1168,13 @@ async function run(){
   try{
     await pause();
     const h=heads(q.source),comp=q.stats.length>0;
-    for(const src of new Set([q.source,...q.stats.map(s=>s.source),q.peopleSource].filter(I.sheet))){
+    for(const src of studySheets(q)){
       notice('Reading '+I.label(src)+'…');await I.prepare(src,q,pause);
     }
+    for(const f of q.variableFilters||[])validateVariable(f);
     for(const owner of [q,...q.stats]){
       const cols=heads(owner.source);
-      if((owner.personField||comp||q.peopleSource||q.personFilter||q.roster||q.teamFilter||q.count==='people')&&!cols.includes(owner.personField))
+      if((owner.personField||comp||q.peopleSource||q.personFilter||q.roster||q.teamFilter&&!q.coachField||q.variableFilters?.some(f=>f.level==='rep')||q.count==='people')&&!cols.includes(owner.personField))
         throw Error('Choose the '+(owner.personMode==='user'?'username':'representative')+' column in '+I.label(owner.source)+'.');
     }
     if(q.peopleSource&&[q.peopleName,q.peopleUser].some(f=>f&&!heads(q.peopleSource).includes(f)))throw Error('Review the columns on the people sheet.');
@@ -1026,9 +1204,9 @@ async function run(){
     const membership=await I.teamScope(q,people,pause);
     const decisions=q.nameDecisions?.pairs;
     if(decisions?.length)counts['approved name differences']=decisions.filter(p=>p[1]).length;
-    const orgs=new Map(),groups=new Map();
-    for(const [a,map,field] of [[state.orgs,orgs,'coachNames'],[state.researchGroups,groups,'repNames']])for(const x of a||[])for(const n of x[field]||[]){
-      const k=E.fold(n);if(!map.has(k))map.set(k,[]);map.get(k).push(x.name);
+    const groups=new Map();
+    for(const x of state.researchGroups||[])for(const n of x.repNames||[]){
+      const k=E.fold(n);if(!groups.has(k))groups.set(k,[]);groups.get(k).push(x.name);
     }
     let i=0,unknown=0,duplicates=0;
     Object.assign(counts,{'source rows':records.length,'rows for selected people':0,'in date range':0,'matched activity':0});
@@ -1068,12 +1246,12 @@ async function run(){
       }
       if(matched)counts['matched activity']++;
       if((comp||scoring())&&!matched)continue;
-      events.push({...e,rowNumber,raw:r,match:matched,org:orgs.get(E.fold(e.coach)),groups:groups.get(E.fold(e.rep)),
+      events.push({...e,rowNumber,raw:r,match:matched,org:assignment.org,groups:groups.get(E.fold(e.rep)),
         numeric:numeric(r,config),n:number(r[q.field]),d:number(r[q.den])});
     }
     if(conflicts.size&&comp)throw Error('Multiple staff IDs share a name. Review representative mappings before comparing.');
     if(q.controls&&comp&&unknown)throw Error('Some records lack dates or identities. Correct the mapping or turn off the no-match comparison.');
-    if(!counts['rows for selected people'])throw Error(q.grain==='one'?'No usable data on row '+q.oneRow+'. Choose a data row below the headings.':people.ambiguous?'The people sheet links a username or name to different people. Resolve the conflicting entries and run again.':membership.active?'No representatives matched these teams or managers. Review the people sheet or clear the team selection.':'No people matched. Check the person columns, selected list and current MyOne view.');
+    if(!counts['rows for selected people'])throw Error(q.grain==='one'?'No usable data on row '+q.oneRow+'. Choose a data row below the headings.':people.ambiguous?'The people sheet links a username or name to different people. Resolve the conflicting entries and run again.':membership.active?'No rows matched these All-Star orgs, teams or managers. Check the assigned coaches or clear the selection.':'No people matched. Check the person columns, selected list and current MyOne view.');
     if(!counts['in date range'])throw Error('No activities fall in the selected dates. Check the date column or clear the From and Through dates.');
     if(!counts['matched activity']&&(comp||scoring()))throw Error('No activity matched the selected phrases or coaching types. Check which columns you are searching or remove a filter.');
     if(!comp&&q.count==='sessions'&&q.roster&&q.grain!=='one'){
@@ -1105,7 +1283,9 @@ async function run(){
       series.push(cache.get(key));
     }
     notice('Matching representatives and periods…');await pause();
-    const out=await E.analyze(q,events,series,pause,membership.active?membership.assign:null);
+    const needTeam=membership.active||q.variableFilters?.some(f=>f.level==='coach');
+    const out=await E.analyze(q,events,series,pause,needTeam?membership.assign:null);
+    if(q.variableFilters?.length)out.variableValues=await calculateVariables(people,membership,events,pause,stop);
     if(stop()||token!==keyOf(q))throw Error('The selection or data changed. Run again.');
     out.excluded=exceptions.concat(out.excluded);
     result={...out,duplicates,scope:view,stamp:signature(q),at:new Date().toISOString()};
@@ -1361,7 +1541,7 @@ function timelineRows(series){
 const tableCache=new WeakMap(),filteredViews=new WeakMap();
 const fullResult=()=>filteredViews.get(result)?.source||result;
 function applyResultFilters(){
-  const key=JSON.stringify([q.showVolume,q.hideEmptyReps,q.hideEmptyCoaches,q.valueFilters,q.matchAny,q.keys,q.weight,q.columns,q.focus]);
+  const key=JSON.stringify([q.showVolume,q.hideEmptyReps,q.hideEmptyCoaches,q.valueFilters,q.variableFilters,q.matchAny,q.keys,q.weight,q.columns,q.focus]);
   if(filteredViews.get(result)?.key===key)return;
   const source=fullResult();
   result=filterNumbers(E.visibleResults(source,q));
@@ -1575,7 +1755,7 @@ function present(){
   const all=resultTable(['overall'],false,q.showVolume)[0],control=q.controls&&q.stats.length?resultTable(['overall'],true)[0]:null;
   rows=resultTable(q.keys,false,q.showVolume);
 
-  if(!all&&(q.hideEmptyReps||q.hideEmptyCoaches||q.valueFilters?.length)){
+  if(!all&&(q.hideEmptyReps||q.hideEmptyCoaches||hasNumberFilters())){
     frame('<h1>No groups match these filters</h1><section class="ri-step"><p>'+
       (result.missingFilter?'One of the filtered columns is no longer in the table. Choose a different column or clear the number filters.':'Adjust the filters to see more groups. Your study and its data are still here.')+
       '</p>'+resultFilters()+'</section>','','results');
@@ -1884,7 +2064,7 @@ function sheets(notes){
     'Settings':[['Setting','Value'],...Object.entries(q).map(([k,v])=>[k,typeof v==='object'?JSON.stringify(v):v])]};
 }
 function exportMenu(){
-  pop('Export study','<p>The workbook includes all calculated rows, regardless of the page or filter. Rates use percentage points (45 represents 45%).</p><label class="tick"><input id="ri-notes" type="checkbox"> Include original activity fields in Excel</label>'+button('xlsx','Excel workbook','primary')+button('pdf','PDF report')+button('png','PNG report')+button('plot','Chart PNG')+button('cards','Summary PNG')+button('tableImage','Table PNG'));
+  pop('Export study','<p>The workbook includes all pages of results that pass your number and people filters. Rates use percentage points (45 represents 45%).</p><label class="tick"><input id="ri-notes" type="checkbox"> Include original activity fields in Excel</label>'+button('xlsx','Excel workbook','primary')+button('pdf','PDF report')+button('png','PNG report')+button('plot','Chart PNG')+button('cards','Summary PNG')+button('tableImage','Table PNG'));
 }
 async function exportStudy(a){
   const notes=$('#ri-notes').checked;host.querySelector('dialog').close();
@@ -2011,7 +2191,7 @@ async function action(a,i,fromHistory=false){
   const items=read('items'),item=items.find(x=>x.id===i);
   switch(a){
     case 'valueFilters':return chooseValueFilters();
-    case 'clearValues':delete q.valueFilters;delete q.matchAny;return updateValueFilters();
+    case 'clearValues':return clearNumberFilters();
     case 'browseTeams':return browseTeams();
     case 'clearTeams':delete q.teamFilter;return edit();
     case 'browsePeople':return browsePeople();
