@@ -125,12 +125,19 @@
       if (event.type !== 'coaching') continue;
       const prior = event.date < first;
       if (prior ? !lookbackStart || event.date < lookbackStart : event.needId && event.needId !== need?.id) continue;
-      if (!Array.isArray(event.ruleMatches)) {
+      // A dated entry from the rep's history identifies a behavior. Only
+      // infer a rule if there is just one possibility. Never credit all aliases.
+      let matches = event.ruleMatches;
+      if (!matches && event.topicVerified === true && event.behaviorId === obs.behaviorId &&
+          event.needId && event.needId === need?.id && obs.ruleEvidence?.length === 1) {
+        matches = [{ruleId:row.ruleId, topicVerified:true, reason:'Recorded for this behavior in Weekly Report.'}];
+      }
+      if (!Array.isArray(matches)) {
         if (!prior) uncertain = true;
         if (event.date >= (lookbackStart || first)) recentUncertain = true;
         continue;
       }
-      for (const match of event.ruleMatches) {
+      for (const match of matches) {
         if (value(match.ruleId) !== row.ruleId || match.ruleVersion && row.ruleVersion && value(match.ruleVersion) !== row.ruleVersion) continue;
         if (match.topicVerified !== true) {
           if (!prior) uncertain = true;
@@ -302,6 +309,8 @@
   }
   function finishCounts(counts) {
     counts.coached = counts.onTime + counts.late;
+    counts.scorableDue = counts.due - counts.unverified;
+    counts.completionRate = percentage(counts.coached, counts.scorableDue);
     counts.rate = counts.due && !counts.unverified ? Math.round(100 * counts.onTime / counts.due) : null;
     return counts;
   }
@@ -390,7 +399,48 @@
     for (const row of result) for (const field of ['average','beforeAvg','afterAvg']) row[field] /= row.count;
     return result.sort((a,b) => Number(b.unit==='pp')-Number(a.unit==='pp') || b.count-a.count || compare(a.label,b.label));
   }
-  function summarize(cohort, backlog, uncertain, queue, weeks, threshold) {
+  function percentage(n, d) {
+    return d > 0 ? Math.round(1000 * n / d) / 10 : null;
+  }
+  // The current report asks about each eligible rep/rule once. Repeated
+  // coaching records do not add to this count. Deadline metrics use needs.
+  function summarizeRecent(details, queue = []) {
+    const people = new Map(), starts = new Set();
+    const result = {flags:0,matched:0,scorable:0,unknown:0,rate:null,reps:0,withMatch:0,scorableReps:0,repRate:null,
+      full:0,partial:0,none:0,unverified:0,start:''};
+    for (const r of details) {
+      const rep = get(people,r.repId,()=>({flags:0,matched:0,unknown:0,last:''}));
+      rep.flags++;
+      if (r.lookbackStart) starts.add(r.lookbackStart);
+      if (r.recentStatus === 'Verified coaching') {
+        rep.matched++;
+        if (r.recentMatchedDate > rep.last) rep.last = r.recentMatchedDate;
+      } else if (r.recentStatus !== 'No matching coaching') rep.unknown++;
+    }
+    if (starts.size === 1) result.start = [...starts][0];
+    for (const rep of people.values()) {
+      rep.scorable = rep.flags - rep.unknown;
+      rep.rate = percentage(rep.matched, rep.scorable);
+      // With only matches and unknowns we cannot yet call coverage complete
+      // or partial. Known matches still count in both recent totals.
+      const category = rep.matched === rep.flags ? 'full' :
+        rep.matched && rep.matched < rep.scorable ? 'partial' :
+        rep.unknown ? 'unverified' : 'none';
+      rep.status = {full:'Fully coached',partial:'Partially coached',none:'No matching coaching',unverified:'Unable to verify'}[category];
+      result[category]++;
+      result.reps++;
+      if (rep.matched) result.withMatch++;
+      // One positive match establishes rep coverage even when another flag
+      // is uncertain. A negative needs a definite answer for every flag.
+      if (rep.matched || !rep.unknown) result.scorableReps++;
+      for (const k of ['flags','matched','scorable','unknown']) result[k] += rep[k];
+    }
+    for (const row of queue) row.recent = people.get(row.repId) || null;
+    result.rate = percentage(result.matched, result.scorable);
+    result.repRate = percentage(result.withMatch, result.scorableReps);
+    return result;
+  }
+  function summarize(cohort, backlog, uncertain, queue, weeks, threshold, details) {
     const result = emptyCounts(), categories = new Map(), topics = new Map();
     const weekly = new Map(weeks.map(week => [week, {...emptyCounts(), week}]));
     for (const need of cohort) {
@@ -406,7 +456,15 @@
       get(byBehavior,cell.behaviorId,() => []).push(cell.improvement);
       get(topics,cell.behaviorId,() => ({...emptyCounts(),behavior:cell.behavior,behaviorId:cell.behaviorId}));
     }
-    for (const topic of topics.values()) topic.improvement = summarizeImprovement(byBehavior.get(topic.behaviorId) || []);
+    const flagsByBehavior = new Map();
+    for (const r of details) {
+      get(flagsByBehavior,r.behaviorId,() => []).push(r);
+      get(topics,r.behaviorId,() => ({...emptyCounts(),behavior:r.behavior,behaviorId:r.behaviorId}));
+    }
+    for (const topic of topics.values()) {
+      topic.improvement = summarizeImprovement(byBehavior.get(topic.behaviorId) || []);
+      topic.recent = summarizeRecent(flagsByBehavior.get(topic.behaviorId) || []);
+    }
     const sorted = backlog.slice().sort((a,b) => b.daysOverdue - a.daysOverdue || compare(a.repName,b.repName) || compare(a.behavior,b.behavior));
     const oldestDays = sorted[0]?.daysOverdue || 0;
     const status = oldestDays >= threshold ? 'Behind' : oldestDays ? 'Needs a check' : uncertain.length ? 'Check data' : 'Caught up';
@@ -415,7 +473,8 @@
       olderOpen:sorted.filter(n => n.dueWeek < weeks[0]).length, unknownBacklog:uncertain.length,
       timingUnknown:uncertain.filter(n => n.status === 'timingUnknown').length,
       backlog:sorted, uncertain, queue, weekly:Array.from(weekly.values(),finishCounts),
-      improvement:summarizeImprovement(pairs), categories:sortedGroups(categories,'category'), topics:sortedGroups(topics,'behavior')};
+      recent:summarizeRecent(details,queue), improvement:summarizeImprovement(pairs),
+      categories:sortedGroups(categories,'category'), topics:sortedGroups(topics,'behavior')};
   }
   function build(input) {
     const options = input || {}, settings = options.settings || {}, scope = options.scope || {};
@@ -491,6 +550,17 @@
         if (!sorted.length) continue;
         const last = sorted[sorted.length-1];
         const rules = policy(settings,team,g.behaviorId);
+        const selectedRules = rules.trackedRuleIds;
+        const tracked = !Array.isArray(selectedRules) || !g.ruleIds.size || selectedRules.some(id => g.ruleIds.has(id));
+        // A historical assessment can contain hits for a sibling rule that
+        // has since been deselected. It cannot close a selected rule's need.
+        if (tracked && Array.isArray(selectedRules)) {
+          g.events = g.events.flatMap(event => {
+            if (event.type !== 'coaching' || !event.ruleMatches?.length) return [event];
+            const matches = event.ruleMatches.filter(m => selectedRules.includes(m.ruleId));
+            return matches.length ? [{...event,ruleMatches:matches,topicVerified:matches.some(m=>m.topicVerified===true)}] : [];
+          });
+        }
         g.events.sort((a,b) => compare(a.date,b.date) || Number(b.type === 'coaching') - Number(a.type === 'coaching') || compare(value(a.id),value(b.id)));
         const flags = new Map();
         let cursor = 0, active = null, prior = null, measured = null, recovered = false, streak = 0;
@@ -556,8 +626,6 @@
           allNeeds.push(need);
         }
         if (!visible) continue;
-        const selectedRules = rules.trackedRuleIds;
-        const tracked = !Array.isArray(selectedRules) || !g.ruleIds.size || selectedRules.some(id => g.ruleIds.has(id));
         if (!tracked && (!active || active.coachedDate && !active.nextCheck)) continue;
         const existing = g.weeks.get(week);
         const current = existing && tracked ? existing : {...last, week, measured:false, below:false,
@@ -612,15 +680,16 @@
     const uncertain = needs.filter(n => (n.status === 'timingUnknown' || n.status === 'unverified' && n.dueDate <= cutoff) && isInScope(n.coach,n.team,scope));
     const threshold = Math.max(1,number(settings.behindDays) ?? 14);
     const byCoach = new Map();
-    const forCoach = name => get(byCoach,name,() => ({cohort:[],backlog:[],uncertain:[],queue:[]}));
+    const forCoach = name => get(byCoach,name,() => ({cohort:[],backlog:[],uncertain:[],queue:[],details:[]}));
     for (const name of coachNames) forCoach(name);
     for (const n of cohort) forCoach(n.dueCoach).cohort.push(n);
     for (const n of backlog) forCoach(n.coach).backlog.push(n);
     for (const n of uncertain) forCoach(n.coach).uncertain.push(n);
     for (const r of currentRows) forCoach(r.coach).queue.push(r);
-    const coaches = Array.from(byCoach,([coach,c]) => ({coach,...summarize(c.cohort,c.backlog,c.uncertain,c.queue,weeks,threshold)}))
+    for (const detail of ruleDetails) forCoach(detail.coach).details.push(detail);
+    const coaches = Array.from(byCoach,([coach,c]) => ({coach,...summarize(c.cohort,c.backlog,c.uncertain,c.queue,weeks,threshold,c.details)}))
       .sort((a,b) => b.oldestDays - a.oldestDays || b.overdueNeeds - a.overdueNeeds || b.unknownBacklog - a.unknownBacklog || compare(a.coach,b.coach));
-    const totals = summarize(cohort,backlog,uncertain,currentRows,weeks,threshold);
+    const totals = summarize(cohort,backlog,uncertain,currentRows,weeks,threshold,ruleDetails);
     function filter(query) {
       const q = query || {}, term = value(q.search).toLowerCase();
       return currentRows.filter(r => isInScope(r.coach,r.team,q) && (!q.multiple || r.below >= 2) && (!q.action || r.action === q.action) &&
@@ -644,5 +713,5 @@
     return {week,cutoff,scope,behindDays:threshold,queue:currentRows,behaviors:Array.from(behaviorCatalog.values()).sort((a,b) => compare(a.behavior,b.behavior)),
       needs,coaches,totals,improvementPairs,observations:scopedObservations,ruleDetails,ruleCatalog,filter,history};
   }
-  return {build,eligiblePull,summarizeImprovement};
+  return {build,eligiblePull,summarizeImprovement,summarizeRecent};
 });

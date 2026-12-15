@@ -235,11 +235,12 @@ globalThis.WeeklyFlow = (() => {
       if(key!==signature(read())){out.textContent='Inputs changed. Run the preview again.';return;}
       const model=WeeklyReviewModel.build({...data,week:x.week,scope:{team:x.team},cutoff:x.week<ymd(new Date())?x.week:ymd(new Date())});
       const rows=model.ruleDetails.filter(row=>reportAudienceAllowsCoach(row.coach,x.audience));
-      const count=new Set(rows.map(r=>r.repId)).size;
-      const verified=rows.filter(r=>(r.recentStatus||r.status)==='Verified coaching').length;
+      const recent=WeeklyReviewModel.summarizeRecent(rows),count=recent.reps;
       proof={key,count,rules:new Set(rows.map(r=>r.ruleId))};
-      out.innerHTML='<h3>Selected rules · '+count+' unique reps</h3><p>'+verified+' of '+rows.length+' findings verified</p>'+
-        '<progress value="'+verified+'" max="'+Math.max(1,rows.length)+'"></progress><p>Recent matching coaching · Before team minimums · Current files only</p>';
+      out.innerHTML='<h3>Selected rules · '+count+' unique reps</h3><p>Reps coached '+WeeklyReviewEmails.repText(recent)+
+        ' · Recent coaching by flag '+WeeklyReviewEmails.flagText(recent)+(recent.unknown?' · '+recent.unknown+' to verify':'')+'</p>'+
+        (recent.scorable?'<progress value="'+recent.matched+'" max="'+recent.scorable+'"></progress>':'')+
+        '<p>Recent matching coaching · Before team minimums · Current files only</p>';
       let index=0;
       const more=document.createElement('button');more.className='btn small';more.textContent='Show more';out.append(more);
       more.onclick=()=>{

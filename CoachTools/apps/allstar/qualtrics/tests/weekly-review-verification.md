@@ -17,6 +17,24 @@ The coach email highlights up to three people and groups all eligible names by r
 
 Two Wiper Offer rules pull Kai Chen. His documented session includes "replacement wipers," which verifies one rule. The other requires "blade replacement" or "new blades" and shows no matching coaching. Nell Diaz's ambiguous second topic stays unverified. Morgan Reed's November 7 coaching counts as recent within the 42-day lookback. His November 21 commitment still needs a subsequent matching coaching.
 
+## Recent coaching and five-week completion
+
+Use **Data / Key Files → Report Session** to set the lookback for all rules. The default two-week interval includes both the date 14 days before the report and the full report date. The sample fixture uses a six-week interval.
+
+When no category is required, any dated session for the same representative counts unless a Coaching Impact topic is the only configured match. Type or description criteria apply independently to each saved rule. Two rules can intentionally share the same wording. A unique full name can connect a name-only source to an employee ID. Resolve conflicting identities before assigning a match. The coach on the original record can differ from the current coach.
+
+| Measure | Taylor Brooks | Calculation |
+|---|---|---|
+| Reps coached | 60% (3/5) | At least one matching session per flagged rep. Count each rep once. |
+| Recent coaching by flag | 33.3% (3/9) | One match per rep and rule. One additional flag is unresolved. |
+| Completed over five weeks | 82.6% (19/23) | First coachings completed on time or late, divided by verifiable needs due. |
+| On time over five weeks | 70% (16/23) | First coaching completed by its deadline. |
+| Average improvement | +10.7 pp (14 comparisons) | Average signed change across comparable observations. |
+
+Recent coverage and improvement use current team assignments. Five-week completion and timeliness use ownership when due. Coaching before a flag counts as recent within the selected dates. It cannot meet the deadline for a new need. Exclude uncertain flags from coverage and show a dash for no denominator. A positive match establishes rep coverage even if another flag is unresolved. A rep with no known matches and at least one unresolved flag stays outside the rep denominator.
+
+The executive email summarizes up to four behaviors with the most uncovered flags. With no current flags it falls back to first coachings due. The **Recent coaching** and **Rule detail** sheets provide the full breakdown. Regenerating from the original files applies the new matching logic. Opening a saved revision preserves its recorded assessment.
+
 ## Average improvement after coaching
 
 Count one comparison for the latest verified coaching per currently measured rep and behavior. Use the linked statistic when configured. Otherwise, compare archived weekly results for the same rule, version, unit and direction. Average up to three measured weeks on either side within 84 days of the coaching, through the report cutoff. Skip the coaching week. Each side must have at least one valid measurement.

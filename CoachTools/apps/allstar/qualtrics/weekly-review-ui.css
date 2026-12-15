@@ -54,6 +54,14 @@
 .wr-workspace .wr-comparison h3{font-size:15px;margin:0}
 .wr-comparison strong{color:#123d72;font-variant-numeric:tabular-nums}
 .wr-comparison small{flex-basis:100%;color:var(--wr-muted);font-size:12px}
+.wr-workspace .wr-coverage-note{font-size:13px;color:var(--wr-muted);line-height:1.5;margin:8px 0 12px}
+.wr-workspace .wr-coach-scroll{max-height:24rem;overflow:auto}
+.wr-coach-standings{font-variant-numeric:tabular-nums}
+.qt-flow .wr-workspace .wr-table.wr-coach-standings thead th{position:sticky;top:0;z-index:1}
+.wr-table .wr-recent{display:inline-block;padding:3px 7px;border-radius:5px;background:#eaf0f5;color:#40546b;font-weight:600}
+.wr-table .wr-recent-full{background:#e1f6ec;color:#09624f}
+.wr-table .wr-recent-partial{background:#fff3d9;color:#835312}
+.wr-table .wr-recent-none{background:#ffecec;color:#a52630}
 .wr-workspace .wr-matrix th,.wr-workspace .wr-matrix td{min-width:140px}
 .wr-workspace .wr-matrix th:first-child{position:sticky;left:0;z-index:1;background:#f6f8fa;max-width:190px}
 .wr-workspace .wr-cell{text-align:left;padding:6px;border-width:1px}

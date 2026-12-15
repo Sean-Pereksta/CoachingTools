@@ -121,5 +121,101 @@ run(`
   run("rule.coachingImpact={enabled:true,assignedStatistic:'none'}");
   data=await run('evaluate()');
   assert.ok(!data.observations.some(o=>o.coachingTrend));
-  console.log('Weekly Report eligibility, measured zero, pooled rates, row counts, activity and verified before/after KPI checks passed.');
+  // Exercise the same saved match modes as the original coaching report.
+  run(`
+    state.teamMap.clear();
+    state.weeklyStatsFilter.enabled=false;
+    const name='Morgan Reed';
+    const session=(when,extra={})=>({repKey:repKey(name),key:repKey(name),rawName:name,date:parseDate(when),
+      coach:'Earlier Coach',type:'Practice',desc:'Reviewed caller name',searchText:'Reviewed caller name',...extra});
+    const fileRows=(people=[row(name,'50%',10,5)])=>{
+      state.dashboardFiles=state.rules.map(r=>file(r.id,people));
+    };
+    const sharedType={mode:'type',typeValue:'Practice'};
+    const sharedWords={mode:'descriptionContains',descriptionPhrases:['caller name']};
+    state.rules=[
+      report('default',rate,{coaching:undefined}),
+      report('any',rate,{coaching:{mode:'none',typeValue:'Unused'},coachingImpact:{enabled:false,topicName:'Unused'}}),
+      ...['type1','type2'].map(id=>report(id,rate,{coaching:sharedType})),
+      ...['words1','words2'].map(id=>report(id,rate,{coaching:sharedWords})),
+      report('typeOnly',rate,{coaching:{mode:'type',typeValue:'caller name'}}),
+      report('wordsOnly',rate,{coaching:{mode:'descriptionContains',descriptionPhrases:['Practice']}}),
+      report('missingType',rate,{coaching:{mode:'type',typeValue:''}}),
+      report('either',rate,{coaching:{...sharedWords,mode:'typeOrDescription',typeValue:'Other'}}),
+      report('linked',rate,{coaching:{mode:'none'},coachingImpact:{enabled:true,topicPhrases:['CALLER NAME']}}),
+      report('unrelated',rate,{coaching:{mode:'none'},coachingImpact:{enabled:true,topicName:'Wiper Offer'}}),
+      report('corrective',rate,{ruleType:'coachingCorrective',coachingCorrective:{coachingMatch:'equals',coachingTopic:'Other'}})
+    ];
+    fileRows();
+    state.coachingRows=[session('2026-12-02')];
+  `);
+  const weekly=async()=>Model.build({...await run('evaluate()'),week:'2026-12-12'});
+  let review=await weekly();
+  const detail=id=>review.ruleDetails.find(r=>r.ruleId===id);
+  for(const id of ['default','any','type1','type2','words1','words2','either','linked']) {
+    assert.equal(detail(id).recentMatchedDate,'2026-12-02',id);
+    assert.equal(detail(id).status,'No matching coaching','Recent support must not close a later flag');
+  }
+  assert.match(detail('any').priorMatchedEvidence[0].reason,/No category match/);
+  assert.deepEqual(Array.from(detail('words2').priorMatchedEvidence[0].matchedTerms),['caller name']);
+  for(const id of ['typeOnly','wordsOnly','unrelated']) assert.equal(detail(id).recentStatus,'No matching coaching',id);
+  assert.equal(detail('missingType').recentStatus,'Topic unverified');
+  assert.equal((await run('evaluate()')).events.some(e=>e.ruleMatches.some(m=>m.ruleId==='corrective')),false);
+  run(`
+    const decision=impactRowId(state.coachingRows[0]);
+    state.rules.find(r=>r.id==='any').coachingImpact.manualResolutions[decision]='exclude';
+    state.rules.find(r=>r.id==='unrelated').coachingImpact.manualResolutions[decision]='assign:unrelated';
+  `);
+  review=await weekly();
+  assert.equal(detail('any').recentMatchedDate,'');
+  assert.equal(detail('unrelated').recentMatchedDate,'2026-12-02');
+
+  run(`
+    state.rules=[report('any',rate,{coaching:{mode:'none'},stats:[{metric:'wiperRate'}]})];
+    fileRows();
+    state.coachingRows=[session('2026-11-28T00:00:00'),session('2026-11-27T23:59:59'),session('2026-12-13T00:00:00'),
+      session(null,{date:new Date(NaN)}),session('2026-12-07',{repKey:'different person',rawName:'Different Person'})];
+  `);
+  review=await weekly();
+  assert.equal(detail('any').lookbackStart,'2026-11-28');
+  assert.equal(detail('any').recentMatchedDate,'2026-11-28');
+  run("els.globalCoachLookback={value:'1'}");
+  review=await weekly();
+  assert.equal(detail('any').recentMatchedDate,'');
+  run("state.coachingRows.push(session('2026-12-12T23:59:59.999',{type:'',desc:'',searchText:''}))");
+  review=await weekly();
+  assert.equal(detail('any').recentMatchedDate,'2026-12-12');
+  assert.equal(detail('any').status,'Verified coaching');
+
+  // No team-map row is required to join a unique full name to a stable ID.
+  run(`
+    els.globalCoachLookback.value='2';
+    const identifiedRep=id=>({...row(name,'50%',10,5),'Employee ID':id});
+    fileRows([identifiedRep('A')]);
+    state.coachingRows=[session('2026-12-02'),session('2026-11-28')];
+    state.weeklyStatsRows=[weekly(name,'2026-11-22','50%'),weekly(name,'2026-12-06','70%')];
+  `);
+  review=await weekly();
+  assert.equal(detail('any').repId,'stable:a');
+  assert.equal(detail('any').recentMatchedDate,'2026-12-02');
+  assert.equal(review.improvementPairs[0].date,'2026-12-02');
+  assert.equal(review.improvementPairs[0].average,20);
+  run("fileRows([identifiedRep('A'),identifiedRep('B')])");
+  assert.equal((await run('evaluate()')).events.length,0,'Ambiguous name cannot credit either ID');
+  assert.equal((await weekly()).totals.recent.rate,null,'An unresolved identity is not a coaching miss');
+  run(`
+    const identifiedSession=id=>session('2026-12-02',{repKey:'stable:'+id,raw:{'Employee ID':id}});
+    state.coachingRows=[identifiedSession('b')];
+  `);
+  assert.deepEqual(Array.from((await run('evaluate()')).events,e=>e.repId),['stable:b']);
+  run("state.coachingRows.push({...identifiedSession('a'),repKey:'stable:b'})");
+  assert.deepEqual(Array.from((await run('evaluate()')).events,e=>e.repId).sort(),['stable:a','stable:b'],
+    'A same-name alias must not overwrite two source IDs with identical notes on the same day');
+  run("state.coachingRows.pop(); fileRows()");
+  review=await weekly();
+  assert.equal(detail('any').recentMatchedDate,'2026-12-02');
+  run("state.coachingRows.push(identifiedSession('c'))");
+  assert.equal((await run('evaluate()')).events.length,0,'Two source IDs cannot credit a name-only rep');
+  assert.equal((await weekly()).totals.recent.unknown,1);
+  console.log('Weekly Report eligibility, pooled rates, activity, saved matching modes, date boundaries, identities and verified KPI comparisons passed.');
 })().catch(error=>{console.error(error);process.exitCode=1;});

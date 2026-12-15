@@ -128,3 +128,46 @@ test('recent topic coverage is independent of the first coaching after the flag'
   assert.equal(same.ruleDetails[0].matchedDate,cutoff);
   assert.equal(same.needs[0].status,'onTime');
 });
+
+test('recent rep coverage and flag coverage exclude unknowns, missing samples, repeats and future sessions', () => {
+  const flag = (id,extra={})=>score(id,0,50,{ruleEvidence:[rule()],...extra});
+  const alias = id => flag(id,{ruleId:'second',ruleEvidence:[rule({ruleId:'second'})]});
+  const hit = (id,days) => event(id,days,{ruleMatches:[{ruleId:'caller',topicVerified:true}]});
+  const observations = [flag('Full'),flag('Full'),flag('Partial'),alias('Partial'),flag('None'),
+    flag('Unknown',{historyAvailable:false}),flag('Missing',{denominator:0}),
+    flag('Other',{coach:'Two'}),flag('Other unknown',{coach:'Two',historyAvailable:false})];
+  const events = [hit('Full',-14),hit('Full',-3),hit('Partial',-5),hit('None',-15),hit('None',1),hit('Missing',-5)];
+  const m = report(observations,events);
+  const {recent:r} = m.coaches.find(c=>c.coach==='One');
+  assert.deepEqual([r.reps,r.withMatch,r.scorableReps,r.repRate],[4,2,3,66.7]);
+  assert.deepEqual([r.full,r.partial,r.none,r.unverified],[1,1,1,1]);
+  assert.deepEqual([r.flags,r.matched,r.scorable,r.unknown,r.rate],[5,2,4,1,50]);
+  const byRep=id=>m.queue.find(row=>row.repId===id).recent;
+  assert.equal(byRep('Full').last,date(-3));
+  assert.equal(byRep('Partial').status,'Partially coached');
+  assert.equal(byRep('Unknown').status,'Unable to verify');
+  assert.equal(byRep('Missing'),null);
+  assert.equal(m.totals.recent.rate,40);
+  assert.equal(m.totals.recent.repRate,50);
+  assert.equal(m.coaches.find(c=>c.coach==='Two').recent.rate,0);
+  assert.deepEqual(report(observations,events,{scope:{coach:'One'}}).totals.recent,r);
+  const missing=report([flag('No history',{historyAvailable:false})]).totals.recent;
+  assert.deepEqual([missing.rate,missing.repRate,missing.scorable,missing.scorableReps],[null,null,0,0]);
+  const quiet = report([flag('Pass',{result:95,ruleEvidence:[rule({pulled:false})]})]).totals;
+  assert.deepEqual([quiet.recent.rate,quiet.completionRate],[null,null]);
+});
+
+test('a manually recorded activity verifies its own rule without automatically crediting sibling rules', () => {
+  const row=score('Rep',0,50,{ruleEvidence:[rule()]});
+  const needId=report([row]).needs[0].id;
+  const activity=event('Rep',0,{needId,practice:'Asked for caller name'});
+  assert.equal(report([row],[activity]).totals.recent.rate,100);
+  const sibling={...row,ruleId:'second',ruleEvidence:[rule({ruleId:'second'})]};
+  assert.equal(report([row,sibling],[activity]).totals.recent.rate,null);
+  const assigned={...activity,ruleMatches:[{ruleId:'second',topicVerified:true}]};
+  assert.equal(report([row,sibling],[assigned]).totals.recent.rate,50);
+  const limited = report([row,sibling],[assigned],{settings:{trackedRuleIds:['caller']}});
+  assert.equal(limited.needs[0].coachedDate,'');
+  assert.equal(limited.totals.recent.rate,0);
+  assert.equal(report([row],[{...activity,type:'followup'}]).totals.recent.rate,0);
+});

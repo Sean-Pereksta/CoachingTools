@@ -163,7 +163,7 @@
       if(hooks.manual && (!state.run || !useSources || !hooks.current())) throw Error('Inputs changed. Generate the weekly report again.');
       state.replacing = useSources && weekExists && state.liveOverride === state.week;
       const baseKey = JSON.stringify([state.week,sc,conf,useSources ? [ctx.revision,state.generation] : 'archived',day()]);
-      const persistKey = 'review-v6:' + baseKey;
+      const persistKey = 'review-v7:' + baseKey;
       const headlineKey = 'recent-queue:' + JSON.stringify([state.week,sc]);
       state.useSources = useSources;
       let saved = state.cache.get(baseKey);
@@ -230,7 +230,7 @@
         availableTeams:uniqueText([...all.map(r => r.team),...owners.map(r => r.team)]),
         availableCoaches:uniqueText([...all,...owners].filter(r => !sc.team || r.team === sc.team).map(r => r.coach)),
         legacy:arr(input.legacyAppearances || asSaved?.legacyAppearances),
-        currentEvents:[...new Map([...arr(input.events || asSaved?.events),...storedEvents.filter(e => e.week === state.week && ['coaching','followup'].includes(e.type))]
+        currentEvents:[...new Map([...storedEvents.filter(e => e.week === state.week && ['coaching','followup'].includes(e.type)),...arr(input.events || asSaved?.events)]
           .map(e => [e.id || JSON.stringify(e),e])).values()],
         exclusions:[...arr(input.exclusions || asSaved?.exclusions),...removed], readiness:arr(input.readiness), evaluatedSettings:asSaved?.settings || conf,
         exported:distinctReports([...arr(asSaved?.emails),...emailEvents.filter(e => e.type === 'email-exported' && e.report &&
@@ -269,13 +269,19 @@
     function rowButton(row,cell,labelText,cls='wr-link') {
       return button('person',labelText,cls,target('rep',row.repId) + ' ' + target('behavior',cell?.behaviorId || ''));
     }
+    function recentBadge(r) {
+      if (!r) return '';
+      const kind={'Fully coached':'full','Partially coached':'partial','No matching coaching':'none'}[r.status] || 'unknown';
+      return '<small class="wr-recent wr-recent-'+kind+'">' + h(r.status) + ' · ' + r.matched + '/' + r.flags +
+        (r.unknown ? ' · ' + r.unknown + ' to verify' : '') + (r.last ? ' · ' + h(r.last) : '') + '</small>';
+    }
     function queueBody(rows) {
       if (!rows.length) return empty('No representatives match this view.');
       return '<div class="wr-scroll"><table class="wr-table"><thead><tr><th>Representative</th><th>Behavior and evidence</th><th>Next action</th></tr></thead><tbody>' +
         pageRows(rows,state.page).map(row => {
           const c = row.primary || row.cells[0] || {};
           return '<tr><td>' + rowButton(row,c,row.repName) + '<small>' + h([row.coach,row.team].filter(Boolean).join(' · ')) +
-            '</small><small>' + h(row.below + ' of ' + row.measured + ' measured behaviors below goal') + '</small></td><td><strong>' + h(c.behavior || 'Unattributed behavior') +
+            '</small>' + recentBadge(row.recent) + '<small>' + h(row.below + ' of ' + row.measured + ' measured behaviors below goal') + '</small></td><td><strong>' + h(c.behavior || 'Unattributed behavior') +
             '</strong><small>' + h(resultText(c)) + '</small><small>' + h(arr(row.signals).join(' · ')) + '</small></td><td>' + badge(actionText(c),row.action) +
             '<small>' + h(row.reason || c.reason) + '</small><small>' + h(dateNote(c)) + '</small></td></tr>';
         }).join('') + '</tbody></table></div>' + pager(state.page,rows.length,'page',pageSize);
@@ -290,7 +296,7 @@
       return pager(state.columns,rest.length,'columns',5) + '<div class="wr-scroll"><table class="wr-table wr-matrix"><thead><tr><th>Representative</th>' +
         shown.map(b => '<th><small>' + h((pins.includes(b.behaviorId) ? 'Pinned · ' : '') + (b.category || 'Behavior')) + '</small>' + h(b.behavior) + '</th>').join('') +
         '</tr></thead><tbody>' + pageRows(rows,state.page).map(row => '<tr><th>' + h(row.repName) + '<small>' +
-        h(row.below + ' of ' + row.measured + ' measured behaviors below goal') + '</small></th>' + shown.map(b => {
+        h(row.below + ' of ' + row.measured + ' measured behaviors below goal') + '</small>' + recentBadge(row.recent) + '</th>' + shown.map(b => {
           const c = row.cells.find(cell => cell.behaviorId === b.behaviorId);
           return '<td>' + (c ? rowButton(row,c,resultText(c) + ' · ' + actionText(c),'wr-cell wr-' + tone(c.action)) : '<span class="wr-muted">No evidence</span>') + '</td>';
         }).join('') + '</tr>').join('') + '</tbody></table></div>' + pager(state.page,rows.length,'page',pageSize);
@@ -371,21 +377,32 @@
         ' · ' + improvement([pair]) + '</p>';
     }
     function overview(m) {
-      const people = new Map();
-      for (const row of m.ruleDetails || []) people.set(row.repId,(people.get(row.repId) ?? true) && (row.recentStatus||row.status)==='Verified coaching');
+      const r = m.totals.recent;
       const rate = row => row.rate==null?'—':row.rate+'%';
       const coaches = emails.reportableCoaches(m);
-      const cards = [['Reps flagged',people.size],['All topics verified',[...people.values()].filter(Boolean).length],
-        ['Overdue reps',m.totals.overdueReps],['Repeat concerns',m.queue.filter(r=>r.cells.some(c=>c.measured && c.below && c.signals?.includes('Corrective concern'))).length],
-        ['On time · 5 weeks',rate(m.totals)]];
+      const repeat = m.queue.filter(row=>row.cells.some(c=>c.measured && c.below && c.signals?.includes('Corrective concern'))).length;
+      const tally = t => t ? t.full+' fully coached · '+t.partial+' partially coached · '+t.none+' without a match · '+t.unverified+' unable to verify' : '';
+      const cards = [['Reps flagged',r?.reps ?? new Set(arr(m.ruleDetails).map(x=>x.repId)).size],
+        ['Reps coached',emails.repText(r)],['Recent coaching by flag',emails.flagText(r)],
+        ['Overdue reps',m.totals.overdueReps],['On time · 5 weeks',rate(m.totals)]];
+      const windowLabel = r?.start ? r.start+' through '+m.cutoff : 'Selected coaching window';
+      const note = !r ? 'This saved report predates coverage tracking. Generate from the source files to recalculate.' :
+        windowLabel+' · '+tally(r)+' · '+repeat+' repeat concerns'+(r.unknown?' · '+r.unknown+' flags excluded pending verification':'');
       return '<div class="qt-stats">'+cards.map(([k,v])=>'<div><small>'+h(k)+'</small><strong>'+h(v)+'</strong></div>').join('')+'</div>'+
+        '<p class="wr-coverage-note">'+h(note)+'</p>'+
         '<section class="wr-comparison"><h3>Average improvement after coaching</h3><strong>'+improvement(m.totals.improvement)+'</strong>'+
         '<small>Only comparable results before and after coaching count. Positive values mean improvement. Rates use percentage points (pp).</small></section>'+
-        '<details class="wr-card"><summary>Coach accountability · '+coaches.length+' coaches</summary><div class="wr-scroll"><table class="wr-table">'+
-        '<thead><tr><th>Coach</th><th>On time</th><th>Late</th><th>Overdue needs</th><th>Oldest</th><th>Average improvement</th><th>Last five weeks</th><th>Status</th></tr></thead><tbody>'+
-        coaches.map(c=>'<tr><th>'+h(c.coach)+'</th><td>'+rate(c)+'</td><td>'+c.late+'</td><td>'+c.overdueNeeds+'</td><td>'+(c.oldestDays?c.oldestDays+' days':'—')+'</td><td>'+improvement(c.improvement)+'</td><td>'+
-          c.weekly.map(w=>'<span title="'+h(w.week)+'">'+rate(w)+'</span>').join(' · ')+'</td><td>'+h(c.status)+'</td></tr>').join('')+
-        '</tbody></table></div></details>';
+        '<details class="wr-card" open><summary>Coach accountability · '+coaches.length+(coaches.length===1?' coach':' coaches')+'</summary>'+
+        '<p class="wr-coverage-note">A rep counts once with any recent match. Each flagged rule counts separately. Unverified results are excluded. Coverage and improvement follow the current team. Completion and on-time rates follow the coach responsible when due.</p>'+
+        '<div class="wr-scroll wr-coach-scroll"><table class="wr-table wr-coach-standings">'+
+        '<thead><tr><th>Coach</th><th>Reps coached</th><th>Recent coaching by flag</th><th>Avg. improvement</th><th>Completed · 5 weeks</th><th>On time · 5 weeks</th><th>Overdue</th></tr></thead><tbody>'+
+        coaches.map(c=>'<tr><th scope="row">'+h(c.coach)+'<small>'+h(c.status)+'</small></th>'+
+          '<td title="'+h(tally(c.recent))+'">'+h(emails.repText(c.recent))+'</td>'+
+          '<td>'+h(emails.flagText(c.recent))+(c.recent?.unknown?'<small>'+c.recent.unknown+' to verify</small>':'')+'</td>'+
+          '<td><strong>'+improvement(c.improvement)+'</strong></td><td>'+h(emails.completionText(c))+'<small>'+c.late+' late'+(c.unverified?' · '+c.unverified+' to verify':'')+'</small></td>'+
+          '<td>'+rate(c)+'<small>'+c.weekly.map(w=>'<span title="'+h(w.week)+'">'+rate(w)+'</span>').join(' · ')+'</small></td>'+
+          '<td>'+c.overdueReps+' reps / '+c.overdueNeeds+' needs'+(c.oldestDays?'<small>Oldest '+c.oldestDays+' days</small>':'')+'</td></tr>').join('')+
+          '</tbody></table></div></details>';
     }
     function renderQueue() {
       const m = state.model;
@@ -430,6 +447,7 @@
     }
     function renderHistory() {
       const row = findRow(state.selectedRep), c = findCell(state.selectedRep,state.selectedBehavior), data = state.history;
+      const activityRules = arr(c?.ruleEvidence).filter(r=>r.pulled===true);
       const repOptions = state.model.queue.slice().sort((a,b) => a.repName.localeCompare(b.repName));
       const behaviors = new Map(arr(row?.cells).map(v => [v.behaviorId,v.behavior]));
       for (const o of arr(data?.observations)) if (o.week <= state.week && o.behaviorId) behaviors.set(o.behaviorId,o.behavior);
@@ -461,6 +479,8 @@
             notes.map(e => '<p>' + h(e.date + ' · ' + eventName(e.type)) + ' ' + h(e.practice || e.outcome || '') + '</p>').join('') + '</details>' : '') +
           (state.selectedBehavior && !hooks.archiveOnly ? '<details class="wr-card"><summary>Record coaching or complete a follow-up</summary><form data-form="activity" class="wr-form">' +
             label('Activity','<select name="type">' + option('coaching','Documented coaching','coaching') + option('followup','Follow-up completed','coaching') + '</select>') +
+            (activityRules.length>1 ? label('Rule addressed by this coaching','<select name="addressedRule">'+
+              option('','Choose the rule for a new coaching','')+activityRules.map(r=>option(r.ruleId,r.ruleName || r.ruleId,'')).join('')+'</select>') : '')+
             label('Date','<input type="date" required name="date" max="' + h(day()) + '" value="' + h(state.model.cutoff) + '">') +
             label('Owner','<input name="owner" value="' + h(c?.owner || row?.coach || '') + '">') +
             label('Agreed practice','<input required name="practice" maxlength="1000">') +
@@ -856,9 +876,17 @@
       const fields = Object.fromEntries(new FormData(form)), {date,nextCheck,type} = fields;
       if (nextCheck && nextCheck < date) throw new Error('Choose a next check on or after the activity date.');
       if (type === 'followup' && !fields.outcome.trim()) throw new Error('Enter the follow-up outcome.');
-      const need = findCell(state.selectedRep,state.selectedBehavior)?.need;
+      const cell = findCell(state.selectedRep,state.selectedBehavior), need=cell?.need;
+      const rules = arr(cell?.ruleEvidence).filter(r=>r.pulled===true);
+      const addressed = rules.length===1 ? rules[0] : rules.find(r=>r.ruleId===fields.addressedRule);
+      if (type==='coaching' && rules.length>1 && !addressed) throw Error('Choose which flagged rule this coaching addressed.');
+      delete fields.addressedRule;
       const entry = {...fields,week:state.week,scope:scope(),repId:state.selectedRep,behaviorId:state.selectedBehavior,topicVerified:true,
         ...(need ? {needId:need.id} : {})};
+      if (type==='coaching' && addressed) {
+        entry.ruleMatches=[{ruleId:addressed.ruleId,ruleVersion:addressed.ruleVersion,topicVerified:true,
+          reason:'Recorded for this rule in Weekly Report.',source:'Weekly Report'}];
+      }
       const submit = form.querySelector('button[type="submit"]'); submit.disabled = true;
       try {
         await archive.recordEvent(entry);

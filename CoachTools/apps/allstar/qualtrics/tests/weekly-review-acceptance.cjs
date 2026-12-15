@@ -187,6 +187,19 @@ test('real coach and executive EML writers emit the expected audience, wording a
   assert.doesNotMatch(contents,/Nico Hall|Jules Hart/);
   assert.equal(sheets['Coaching improvement'].length,14);
   assert.ok(sheets['Coaching improvement'].every(row=>row.Coach==='Taylor Brooks' && row.Unit==='pp'));
+  const [standing] = sheets['Coach standings'];
+  assert.deepEqual([standing['Reps coached %'],standing['Recent coaching %'],standing['Flags to verify']],[60,33.3,1]);
+  assert.deepEqual([standing['Completed %'],standing['On time %'],standing['Rate comparisons']],[82.6,70,14]);
+  assert.equal(sheets['Recent coaching'].length,5);
+  assert.equal(sheets['Recent coaching'].filter(r=>r['Recent status']==='Partially coached').length,3);
+  for (const content of [coach.text,coach.html,executive.text,executive.html]) {
+    assert.ok(content.includes('60% (3/5)'));
+    assert.ok(content.includes('33.3% (3/9)'));
+    assert.ok(content.includes('1 flag to verify'));
+  }
+  assert.ok(executive.text.includes('82.6% (19/23)'));
+  assert.ok(executive.text.includes('18.8% (3/16)'));
+  assert.ok(executive.text.includes('37.5% (3/8)'));
   const cases = [['coach-taylor-brooks',coach],['executive-coach-standings',executive],['coach-chris-ellis',Emails.coach(model,'Chris Ellis')]];
   for (const [name,report] of cases) {
     assert.ok(report.html.length>300 && report.text.length>100);
