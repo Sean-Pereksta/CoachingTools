@@ -4,7 +4,7 @@
   "private": true,
   "description": "Portable CoachTools desktop and application suite.",
   "scripts": {
-    "test:stat-shell": "node --test tests/stat-shell.test.cjs",
+    "test:stat-shell": "node --test tests/stat-shell.test.cjs tests/stat-shell-export.test.cjs",
     "test:research-studio": "node --test apps/allstar/tests/research-impact.test.js && node apps/allstar/tests/browser-research-studio.test.js && node tests/research-scope.browser.cjs",
     "manifest": "node build/generate-app-manifest.js",
     "test:excel-forge": "npm --prefix apps/excel-forge test && node --test tests/excel-forge*.test.cjs",

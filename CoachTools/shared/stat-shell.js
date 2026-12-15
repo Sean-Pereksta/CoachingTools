@@ -71,14 +71,17 @@
     style.setProperty('--accent', theme.accent);
     style.setProperty('--position', theme.position * 100 + '%');
     document.querySelectorAll('[data-mode]').forEach(b => b.setAttribute('aria-pressed', b.dataset.mode === mode));
-    for (const b of $('artwork').children) b.setAttribute('aria-pressed', b.textContent === theme.name);
+    for (const b of $('artwork').children) b.setAttribute('aria-pressed', b.dataset.theme === theme.name);
   }
   for (const item of themes) {
     const b = button('', () => { theme = item; paint(); save(); $('themes').close(); });
     const img = node('img');
     img.src = item.url;
     img.alt = '';
-    b.append(img, node('span', item.name));
+    b.dataset.theme = item.name;
+    const caption = node('span', item.name);
+    caption.append(node('small', window.StatShellLayouts[item.name].label));
+    b.append(img, caption);
     $('artwork').append(b);
   }
   $('theme').onclick = () => show('themes');
@@ -494,7 +497,7 @@
   };
 
   function report(format) {
-    const columns = format === 'png' ? current.columns : selected().sort((a,b) => Number(b.rate) - Number(a.rate));
+    const columns = format === 'pdf' ? selected().sort((a,b) => Number(b.rate) - Number(a.rate)) : current.columns;
     const encode = row => ({ name: row.name, coach: row.coach, manager: row.manager,
       values: columns.map(m => measure(row, m, current.ranks.get(m.header))) });
     return {
@@ -508,13 +511,13 @@
     };
   }
   $('export').onclick = () => {
-    $('exportNote').textContent = mode + ' · ' + $('caption').textContent + ' · ' + theme.name + ' background';
+    $('exportNote').textContent = mode + ' · ' + $('caption').textContent + ' · ' + theme.name +
+      ' · ' + window.StatShellLayouts[theme.name].label;
     $('exportStatus').textContent = '';
     show('formats');
   };
   const formats = document.querySelectorAll('[data-format]');
   for (const b of formats) b.onclick = async () => {
-    if (b.dataset.format === 'print') { $('formats').close(); window.print(); return; }
     formats.forEach(btn => btn.disabled = true);
     $('exportStatus').textContent = 'Preparing report…';
     try {
@@ -522,7 +525,7 @@
       $('formats').close();
     } catch (error) {
       $('exportStatus').textContent = error.code === 'STAT_SHELL_FILE_ACCESS'
-        ? 'This browser blocks local artwork. Use Print current columns or open MyOne3.0 from its launcher.'
+        ? 'This browser blocks local artwork. Open the full MyOne3.0 folder or print the table with Ctrl+P.'
         : error.message || 'Could not export this report. Try Print current columns.';
     } finally { formats.forEach(btn => btn.disabled = false); }
   };
