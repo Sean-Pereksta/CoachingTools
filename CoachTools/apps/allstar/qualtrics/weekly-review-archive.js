@@ -266,10 +266,21 @@
   }
 
   function listEvents(filters = {}) {
-    return transaction(['events'], 'readonly', async tx => {
+    return transaction(filters.beforeWeek ? ['events','reports'] : ['events'], 'readonly', async tx => {
       const index = ['repId', 'week'].find(name => filters[name]);
       const records = index ? await by(tx, 'events', index, String(filters[index])) : await all(tx, 'events');
-      return records.map(item => item.value).filter(event => (!filters.through || event.date <= filters.through) &&
+      // A newer upload can contain older coaching dates. When reconstructing a
+      // prior revision, accept only evidence already reported before that week.
+      const prior = filters.beforeWeek && new Set((await all(tx,'reports'))
+        .filter(report => report.week < filters.beforeWeek).map(report => report.id));
+      function asReported(item) {
+        if (!prior) return item.value;
+        const manual = item.manual;
+        if (manual && (manual.week || manual.reportingWeek || manual.date) < filters.beforeWeek) return manual;
+        const sources = (item.sources || []).filter(source => prior.has(source.reportId));
+        return (sources.find(source => source.reportId === item.selected) || sources[0])?.value;
+      }
+      return records.map(asReported).filter(event => event && (!filters.through || event.date <= filters.through) &&
         (!filters.week || (event.week || event.reportingWeek) === filters.week) &&
         (!filters.type || event.type === filters.type)).sort((a, b) => cmp(a.date, b.date) || cmp(a.id, b.id));
     });

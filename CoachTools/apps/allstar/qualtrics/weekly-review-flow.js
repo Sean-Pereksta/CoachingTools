@@ -234,6 +234,14 @@ globalThis.WeeklyFlow = (() => {
     }
     return editions;
   }
+  function emailFormatChanged(format,canEmail){
+    $('qtEmailFormat').value=format;
+    $('generateReportBtn').disabled=!canEmail;
+    const choice=format==='byRule'?'Weekly by rule':'Classic';
+    $('qtRunMessage').textContent='Ready · '+active.week+' · '+active.ids.length+' rules. '+(canEmail
+      ? 'Generate Email Files downloads the '+choice+' coach and executive ZIP. Nothing is sent.'
+      : 'No eligible results for '+choice+'. Choose another format, review Check data or download the workbook.');
+  }
   async function generate(){
     if(running)return;
     const x=read();
@@ -251,14 +259,11 @@ globalThis.WeeklyFlow = (() => {
       update();stage('Checking key files and '+files.length+' worksheets…',10);
       await allStarBridgeYield();
       if(!current())throw Error('Inputs changed. Please regenerate.');
-      const canEmail=await live.generate(run);
+      await live.generate(run);
       if(!current())throw Error('Inputs changed. Please regenerate.');
       $('weeklyReviewRoot').hidden=$('qtDownloads').hidden=false;
       $('generateWeeklyReport').textContent='Regenerate Report';
-      $('generateReportBtn').disabled=!canEmail;
-      $('qtRunMessage').textContent='Ready · '+week+' · '+rules.length+' rules. '+(canEmail
-        ? 'Generate Email Files downloads the coach and executive ZIP. Nothing is sent.'
-        : 'No eligible results or coaching commitments for email. Review Check data or download the full workbook.');
+      live.setEmailFormat($('qtEmailFormat').value);
     }catch(err){invalidate(err.message||String(err));}
     finally{running=false;setProgress(null);update();}
   }
@@ -361,7 +366,7 @@ globalThis.WeeklyFlow = (() => {
     for(const b of document.querySelectorAll('.tabBtn'))b.insertAdjacentHTML('afterbegin',
       '<svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="'+paths[b.dataset.tab]+'"/></svg>');
     const hooks={openIndividual:()=>switchTab('individual'),openTools:()=>switchTab('keyfiles'),invalidate};
-    live=QualtricsWeeklyReviewUI.mount($('weeklyReviewRoot'),{...hooks,manual:true,current,schedule,stage,modelScope,opportunityEmails,
+    live=QualtricsWeeklyReviewUI.mount($('weeklyReviewRoot'),{...hooks,manual:true,current,schedule,stage,modelScope,opportunityEmails,emailFormatChanged,
       tracking(ids){proof=null;$('qtEvidence').replaceChildren();choose(new Set(ids));invalidate('Behavior settings saved. Regenerate the report.');},
       openHistory(s){pendingHistory=s;switchTab('history');}});
     history=QualtricsWeeklyReviewUI.mount($('weeklyArchiveRoot'),{...hooks,archiveOnly:true});
@@ -390,12 +395,13 @@ globalThis.WeeklyFlow = (() => {
     });
     setupEditor();
     $('generateWeeklyReport').onclick=generate;
+    $('qtEmailFormat').onchange=()=>live.setEmailFormat($('qtEmailFormat').value);
     for(const [id,action] of [['generateReportBtn',()=>{live.emails();$('weeklyReviewRoot').querySelector('[data-act="export-all"]').click();}],
       ['qtSave',()=>live.save()],['qtExcel',()=>live.excel()]]){
       $(id).onclick=()=>{if(!current())return invalidate('Inputs changed. Generate the report again.');action();};
     }
     for(const event of ['input','change'])document.addEventListener(event,e=>{
-      if(!e.target.closest('#weeklyReviewRoot,#weeklyArchiveRoot,#view-individual') && e.target.type!=='search')schedule();
+      if(!e.target.closest('#weeklyReviewRoot,#weeklyArchiveRoot,#view-individual,#qtEmailFormat') && e.target.type!=='search')schedule();
     });
     renderKeyFileSlots();renderRules();enter(state.activeTab);
   }

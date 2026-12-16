@@ -1,0 +1,95 @@
+'use strict';
+const test=require('node:test'), assert=require('node:assert/strict');
+const model=require('../qualtrics/weekly-review-model');
+const review=require('../qualtrics/weekly-review-by-rule');
+require('../qualtrics/weekly-review-emails');
+const mail=require('../qualtrics/weekly-review-rule-mail');
+const week='2026-12-12';
+const day=n=>new Date(Date.parse(week)+n*86400000).toISOString().slice(0,10);
+const base={repName:'Sarah Miller',repId:'1',behaviorId:'offers',coach:'Taylor',team:'Retail',goal:50,unit:'%',denominator:20,historyAvailable:true};
+function score(i,result,pulled=result<50,changes={}){
+  return {...base,week:day(i*7),result,below:pulled,ruleId:'wiper',ruleEvidence:[{ruleId:'wiper',ruleName:'Wiper Offers',pulled,
+    canVerify:true,detailsAvailable:true,lookbackDays:21,historyAvailable:true,criteria:['Offer < 50% or explanation < 70%'],...changes}]};
+}
+function coaching(i,props={}){
+  return {date:day(i),repId:'1',behaviorId:'offers',type:'coaching',id:'C'+i,topicVerified:true,
+    ruleMatches:[{topicVerified:true,ruleId:'wiper'}],...props};
+}
+function team(observations,events=[],options={}){
+  const source=model.build({week,observations,events,...options});
+  const before=JSON.stringify(source.observations);
+  const result=review.build(source);
+  assert.equal(JSON.stringify(source.observations),before);
+  return result.teams[0];
+}
+test('First qualified week is new. Only a second consecutive flag creates a gap. Missing and low samples cannot imply a recovery.',()=>{
+  const now=score(0,0);
+  const first=team([now]);
+  assert.equal(first.rules[0].due,0);
+  assert.match(first.rules[0].rows[0].title,/New concern/);
+  assert.match(mail.summary(first),/First report/);
+  const two=team([score(-1,48),now]).rules[0];
+  assert.deepEqual([two.due,two.onTime,two.longest],[1,0,2]);
+  assert.match(two.rows[0].title,/Coach today/);
+  assert.equal(team([score(-1,48),{...now,denominator:0}]),undefined);
+  const gap=team([score(-2,48),score(-1,49,true,{minSample:30}),now]).rules[0];
+  assert.equal(gap.due,0);
+  const unknown=team([score(-1,48),score(0,0,true,{historyAvailable:false})],[coaching(-2,{ruleMatches:[{topicVerified:false,ruleId:'wiper'}]})]);
+  assert.equal(unknown.rules[0].due,0);
+  assert.match(unknown.rules[0].rows[0].title,/Verify/);
+});
+test('Main measure improvement and full recovery are independent. No sibling-rule credit.',()=>{
+  for(const stillFlagged of [true,false]){
+    const now=score(0,55,stillFlagged,{conditionResults:[{header:'Benefit explained',result:58,goal:70,unit:'%',matched:stillFlagged}]});
+    const all=[score(-3,40),score(-2,40),score(-1,45),now];
+    for(const o of all)o.ruleEvidence.push({...o.ruleEvidence[0],ruleId:'other',ruleName:'Other',goal:80,pulled:true,
+      denominator:20,unit:'%',result:23,direction:'higher',historyAvailable:true});
+    const output=team(all,[coaching(-10)]);
+    const group=output.rules.find(g=>g.id==='wiper'),other=output.rules.find(g=>g.id==='other');
+    assert.deepEqual([group.improved,group.cleared,group.changes,group.due,group.onTime],[1,stillFlagged?0:1,[15],1,0]);
+    assert.equal(group.rows[0].recovered,!stillFlagged);
+    if(stillFlagged)assert.match(group.rows[0].detail,/Benefit explained is 58% vs. 70%/);
+    assert.equal(other.changes.length,0);
+    assert.equal(other.rows[0].coaching,'No matching coaching');
+    assert.equal(output.people[0].history.length,2);
+    assert.equal(output.flagged,1);
+    const html=mail.summary(output);
+    assert.match(html,/Wiper Offers/);
+    assert.match(html,/Offer &lt; 50%/);
+    assert.match(html,/href="#Rep1"/);
+    const detail=mail.history(output,'Rep1',{popup:true});
+    assert.match(detail,/Other/);
+    assert.match(detail,/55%/);
+  }
+});
+test('One on-time session, overdue check and worsening across three sessions are distinct',()=>{
+  const data=Array.from({length:7},(_,i)=>score(i-6,49-i*4));
+  const first=team(data,[coaching(-40)]).rules[0];
+  assert.deepEqual([first.due,first.onTime,first.followDue,first.followOnTime],[1,1,1,0]);
+  assert.equal(first.rows[0].title,'Follow-up overdue');
+  const action=team(data,[coaching(-40),coaching(-34),coaching(-12)]).rules[0];
+  assert.equal(action.rows[0].title,'Review potential corrective');
+  assert.equal(action.changes.length,1);
+  assert.equal(action.followOnTime,1);
+  assert.equal(action.improved,0);
+  const incident=team(data,[coaching(-10,{recordKind:'checklist'})]).rules[0];
+  assert.equal(incident.changes.length,0);
+  assert.equal(incident.rows[0].title,'Checklist match');
+});
+test('History is scoped, escaped, limited to ten weeks and carries an older streak as context only',()=>{
+  const output=team([score(-16,40),score(-15,45),score(-14,55),{...score(0,40),repName:'<img onerror=x>'}]);
+  assert.equal(output.dates.length,10);
+  assert.match(output.rules[0].rows[0].detail,/Previous 2-week/);
+  assert.equal(output.rules[0].due,0);
+  assert.doesNotMatch(mail.summary(output),/<img onerror/);
+  assert.doesNotMatch(mail.history(output,'Rep1'),/<img onerror/);
+  const fresh=team([score(-1,35,true,{ruleVersion:'older'}),score(0,40,true,{ruleVersion:'current'})]);
+  assert.equal(fresh.rules[0].due,0);
+});
+test('Only a full measured week after coaching can enter the impact average. Lower-is-better is signed correctly.',()=>{
+  const all=[score(-2,80,true,{direction:'lower'}),score(-1,60,true,{direction:'lower'}),score(0,20,false,{direction:'lower'})];
+  assert.deepEqual(team(all,[coaching(-5)]).rules[0].changes,[]);
+  assert.deepEqual(team(all,[coaching(-10)]).rules[0].changes,[60]);
+  assert.deepEqual(team(all,[coaching(1)]).rules[0].changes,[]);
+});
+

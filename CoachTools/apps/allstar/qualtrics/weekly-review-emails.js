@@ -53,6 +53,31 @@
     return layout('<tr>'+[[rate,color],[100-rate,palette.line]].filter(([n])=>n>0).map(([n,bg])=>
       `<td width="${n}%" bgcolor="${bg}" style="width:${n}%;height:6px;line-height:6px;font-size:1px">&nbsp;</td>`).join('')+'</tr>','margin:5px 0');
   }
+  // Keep the adjacent numeric label independent of image support. A 2x PNG
+  // gives Outlook a crisp arc without remote requests, CSS gradients or SVG.
+  function progressRing(value,total,color=palette.teal){
+    if(!Number.isFinite(value)||!Number.isFinite(total)||total<=0)return '';
+    try{
+      const canvas=root.document?.createElement('canvas');
+      if(!canvas)return '';
+      canvas.width=canvas.height=84;
+      const ctx=canvas.getContext('2d');
+      if(!ctx)return '';
+      const start=-Math.PI/2, fraction=Math.max(0,Math.min(1,value/total));
+      function arc(amount,stroke){
+        ctx.beginPath();
+        ctx.arc(42,42,34,start,start+2*Math.PI*amount);
+        ctx.lineWidth=11;
+        ctx.strokeStyle=stroke;
+        ctx.stroke();
+      }
+      arc(1,'#D1DEE4');
+      if(fraction)arc(fraction,color);
+      const src=canvas.toDataURL('image/png');
+      if(!/^data:image\/png;base64,[A-Za-z0-9+/]+=*$/.test(src))return '';
+      return `<img class="qr-progress-ring" src="${src}" width="42" height="42" alt="" style="width:42px;height:42px;border:0;vertical-align:middle">`;
+    }catch{return '';}
+  }
   const weekResult = w=>w.due ? `${w.onTime}/${w.due}${w.rate==null?' unverified':''}` : '—';
   function weeklyLine(weeks){
     return weeks.map(w=>`${date(w.week)} ${weekResult(w)}`).join(' · ');
@@ -616,10 +641,27 @@
     const lines=['X-Unsent: 1',`Date: ${time.toUTCString()}`,`Subject: ${subjectHeader(report.subject)}`];
     if(report.to)lines.push(`To: ${clean(report.to)}`);
     lines.push('MIME-Version: 1.0',`Content-Type: multipart/alternative; boundary="${boundary}"`,'');
-    for(const [type,content] of [['plain',report.text],['html',report.html]]){
-      const wrapped=(encodedBody(content).match(/.{1,76}/g)||['']).join('\r\n');
-      lines.push(`--${boundary}`,`Content-Type: text/${type}; charset="utf-8"`,'Content-Transfer-Encoding: base64','',wrapped,'');
+    // Put the HTML and its locally generated rings together in the rich
+    // alternative. Do not rewrite the saved report or user-supplied content.
+    const images=[];
+    const html=String(report.html).replace(/<img class="qr-progress-ring" src="data:image\/png;base64,([A-Za-z0-9+/]+=*)"/g,(_,png)=>{
+      const cid=`ring-${images.length+1}-${time.getTime()}-${suffix}@coachtools`;
+      images.push({cid,png});
+      return `<img class="qr-progress-ring" src="cid:${cid}"`;
+    });
+    const wrap=b64=>(b64.match(/.{1,76}/g)||['']).join('\r\n');
+    const addText=(type,content)=>lines.push(`Content-Type: text/${type}; charset="utf-8"`,'Content-Transfer-Encoding: base64','',wrap(encodedBody(content)),'');
+    lines.push(`--${boundary}`);
+    addText('plain',report.text);
+    lines.push(`--${boundary}`);
+    const related=`=_rings_${time.getTime()}_${suffix}`;
+    if(images.length)lines.push(`Content-Type: multipart/related; boundary="${related}"; type="text/html"`,'',`--${related}`);
+    addText('html',html);
+    for(const [index,{cid,png}] of images.entries()){
+      lines.push(`--${related}`,'Content-Type: image/png',`Content-ID: <${cid}>`,
+        `Content-Disposition: inline; filename="progress-${index+1}.png"`,'Content-Transfer-Encoding: base64','',wrap(png),'');
     }
+    if(images.length)lines.push(`--${related}--`,'');
     lines.push(`--${boundary}--`,'');
     return lines.join('\r\n');
   }
@@ -653,7 +695,7 @@
       check();return output;
     }finally{archive?.close();}
   }
-  const api={coach,executive,opportunityText,emailCoachNames,defaultFocus,eligibleFocus,reportableCoaches,improvementText,repText,flagText,completionText,needText,historyText,eml,zip,workbookRows,workbook,ruleGroups,ruleCoverage,guidanceContent};
+  const api={coach,executive,opportunityText,emailCoachNames,defaultFocus,eligibleFocus,reportableCoaches,improvementText,repText,flagText,completionText,needText,historyText,eml,zip,workbookRows,workbook,ruleGroups,ruleCoverage,guidanceContent,progressRing};
   root.WeeklyReviewEmails=api;
   if(typeof module==='object'&&module.exports)module.exports=api;
 })(globalThis);

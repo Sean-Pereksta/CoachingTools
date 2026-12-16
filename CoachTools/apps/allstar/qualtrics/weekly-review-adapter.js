@@ -49,13 +49,14 @@
     const statistic=isStatRule(rule) ? [metricLabel(config.metric,config.customHeader),config.customValueHeader,config.customNumeratorHeader,config.customDenominatorHeader,config.cashNumeratorHeader,config.cashDenominatorHeader].filter(Boolean).join(' ') : '';
     const behaviorId = overrides.behaviorId || normalized(rule.coachingImpact?.topicName || rule.coachingCorrective?.coachingTopic || statistic || fieldName || topic) || rule.id;
     const conf = {...settings.behaviors?.[behaviorId], ...overrides};
-    const inputGoal = isStatRule(rule) ? config.goalRaw : isStatCountRule(rule) ? rule.statCount.minCount : isHeaderCountRule(rule) ? countThreshold(rule) : rule.reviewStat?.threshold ?? threshold?.value;
+    const primary = numeric.find(c => c.header===conf.valueHeader) || threshold;
+    const inputGoal = isStatRule(rule) ? config.goalRaw : isStatCountRule(rule) ? rule.statCount.minCount : isHeaderCountRule(rule) ? countThreshold(rule) : rule.reviewStat?.threshold ?? primary?.value;
     const valueHeader = conf.valueHeader || rule.reviewStat?.source || threshold?.header || (rule.displayColumn?.enabled && rule.displayColumn.header) || '';
     const percentage = !!(isPercentHeader(valueHeader) || hasPercentSign(inputGoal) || (isStatRule(rule) && isPercentHeader(metricLabel(config.metric,config.customHeader))));
     const numericGoal = numberForComparison(inputGoal, valueHeader, percentage);
     const inheritedGoal = Number.isFinite(numericGoal) ? numericGoal * (percentage ? 100 : 1) : null;
     const goal = finite(conf.goal) ? Number(conf.goal) : inheritedGoal;
-    const inheritedDirection = ['gt','gte'].includes(rule.reviewStat?.operator || threshold?.operator) || isStatCountRule(rule) || isHeaderCountRule(rule) ? 'lower' : rule.coachingImpact?.direction || 'higher';
+    const inheritedDirection = ['gt','gte'].includes(rule.reviewStat?.operator || primary?.operator) || isStatCountRule(rule) || isHeaderCountRule(rule) ? 'lower' : rule.coachingImpact?.direction || 'higher';
     const direction = conf.direction || inheritedDirection;
     const overrideGoal = goal != null && (goal !== inheritedGoal || direction !== inheritedDirection);
     return {id:rule.id,name:conf.name || conf.behavior || topic,behaviorId,category:conf.category || ruleCategories(rule)[0] || 'Uncategorized',
@@ -162,6 +163,26 @@
     }
     return '';
   }
+  function secondaryCriteria(rule,d) {
+    const excluded=new Set([d.valueHeader,d.conf.numeratorHeader,d.conf.denominatorHeader,...rateSamples].map(normalized));
+    return (rule.criteria||[]).filter(c=>!excluded.has(normalized(c.header)) && ['lt','lte','gt','gte'].includes(c.operator));
+  }
+  // Multi-row criteria are tested per source row. Showing any one row (or an
+  // average of rows) as the reason for the whole flag would be misleading.
+  function secondaryMeasures(criteria,items) {
+    if (items?.length!==1 || !criteria.length) return [];
+    const {raw}=items[0];
+    const results=[];
+    for (const {header,operator,value} of criteria) {
+      if (!finite(sourceNumber(raw[header])) || !finite(sourceNumber(value))) continue;
+      const pct=isPercentHeader(header) || hasPercentSign(raw[header]) || hasPercentSign(value);
+      const scale=pct ? 100 : 1;
+      results.push({header,operator,unit:pct?'%':'number',direction:operator.startsWith('gt')?'lower':'higher',
+        result:numberForComparison(raw[header],header,pct)*scale,goal:numberForComparison(value,header,pct)*scale,
+        matched:criterionPass(raw,{header,operator,value})});
+    }
+    return results;
+  }
   function dashboardObservation(rule, d, items) {
     if (!items.length) return gap('No row for this representative in the matching workbook and sheet.');
     if (isHeaderCountRule(rule)) {
@@ -174,9 +195,13 @@
     const isRate = !!(d.percentage || d.conf.numeratorHeader || items.some(({raw}) => d.valueHeader && hasPercentSign(raw[d.valueHeader])));
     const samples = isRate ? rateSamples : eligibleHeaders;
     const comparison = conditions.find(c => c.header === d.valueHeader);
+    // A generic "Passed" column cannot be assigned to one of several rates.
+    // Keep an explicit numerator mapping authoritative even for these rules.
+    const multipleRates=d.secondary.some(c=>hasPercentSign(c.value) || isPercentHeader(c.header) ||
+      items.some(({raw})=>hasPercentSign(raw[c.header])));
     for (const {raw,source} of items) {
       const denKey = field(raw,d.conf.denominatorHeader,samples);
-      const numKey = field(raw,d.conf.numeratorHeader,isRate ? successHeaders : []);
+      const numKey = field(raw,d.conf.numeratorHeader,isRate && !multipleRates ? successHeaders : []);
       for (const [wanted,found] of [[d.conf.denominatorHeader,denKey],[d.conf.numeratorHeader,numKey],[d.conf.valueHeader,field(raw,d.conf.valueHeader,[])]]) {
         if (wanted && !found) return gap('Missing configured field “' + wanted + '” in ' + source + '.');
       }
@@ -189,6 +214,9 @@
       const absent = conditions.find(c => !Object.hasOwn(raw,c.header) ||
         (!present(raw[c.header]) && !['blank','notBlank'].includes(c.operator)));
       if (absent) return gap('Missing field or value “' + absent.header + '” in ' + source + '.');
+      // Text such as "N/A" in another rate field cannot prove a recovery.
+      const invalid = conditions.find(c => ['lt','lte','gt','gte','between'].includes(c.operator) && !finite(sourceNumber(raw[c.header])));
+      if (invalid) return gap('Nonnumeric field "' + invalid.header + '" in ' + source + '.');
       if (!denKey && (isRate || numKey)) return gap('Eligible sample field is missing. Select the denominator column for this rate.');
       const value = d.valueHeader && present(raw[d.valueHeader]) && QualtricsIndividualMessages.isNumericField(raw[d.valueHeader])
         ? numberForComparison(raw[d.valueHeader],d.valueHeader,isRate) * (isRate ? 100 : 1) : null;
@@ -523,6 +551,9 @@
       const files=matchedFiles(rule);
       if (tracked ? !tracked.has(rule.id) : !(files.length || state.selectedOtherRuleIds.has(rule.id))) continue;
       const d=descriptor(rule,settings);
+      d.secondary=secondaryCriteria(rule,d);
+      d.measureLabel=isStatRule(rule) ? metricLabel(rule.statRule.metric,rule.statRule.customHeader)
+        : isStatCountRule(rule) ? rule.statCount.label : isHeaderCountRule(rule) ? rule.countRule?.label : d.valueHeader;
       const inputs={rule,d,files,policy:coachingPolicy(rule),selection:selectionCriteria(rule),period:urgencyCoachingPeriod(rule,end,currentCoachLookbackWeeks()),
         ruleVersion:rule.updatedAt || rule.createdAt || QualtricsWorkflow.fingerprint([rule])};
       if (!isCoreDataRule(rule)) inputs.rows=await dashboardRows(rule,files,people,exclusions,rosterIndex,checkpoint);
@@ -591,6 +622,8 @@
       (row,kind)=>kind==='checklist'?identifyChecklist(row):identify(row),checkpoint);
     const byRule=new Map(selected.map(input=>[input.rule.id,input]));
     for (const obs of observations) {
+      const {rule,d,policy,selection,period,rows}=byRule.get(obs.ruleId);
+      const items=rows?.get(obs.repId);
       const repId=canonical(obs.repId);
       if (!repId) Object.assign(obs,gap('Multiple employee identities share this name. Verify the representative ID.'));
       else if (repId!==obs.repId) {
@@ -599,7 +632,6 @@
         if (assigned?.team && assigned.team!=='Unassigned') obs.team=assigned.team;
         obs.repId=repId;
       }
-      const {rule,policy,selection,period}=byRule.get(obs.ruleId);
       const key=repKey(obs.repName);
       const ambiguous=policy.checkCoaching && unresolvedNames.has(key) || policy.checklist.length && checklistNames.has(key);
       const missingDate=policy.checkCoaching && undatedIds.has(obs.repId) || policy.checklist.length && undatedIncidents.has(obs.repId);
@@ -612,7 +644,14 @@
       const checkIssue=ambiguous?'Shared name needs an employee ID.':missingDate?'A record is missing its event date.':
         missingSource?'A required source is unavailable.':!policy.canVerify?'No matching terms configured.':
         !recentRecords?'No dated records linked to this rep in the window.':'';
+      // Preserve each rule's own measure before the model groups shared behaviors.
+      // A measured pass is needed for recovery. Never treat a missing week as zero.
       obs.ruleEvidence=[{ruleId:obs.ruleId,ruleName:rule.title || obs.behavior,ruleVersion:obs.ruleVersion,pulled,recentRecords,checkIssue,
+        valueHeader:d.measureLabel,measured:obs.measured,result:obs.measured && finite(obs.result) ? obs.result : null,
+        conditionResults:obs.measured ? secondaryMeasures(d.secondary,items) : [],
+        goal:obs.goal,direction:obs.direction,unit:obs.unit,displayValue:obs.displayValue,
+        numerator:obs.measured ? obs.numerator ?? null : null,denominator:obs.denominator ?? null,
+        sampleLabel:obs.sampleLabel,minSample:obs.minSample,
         requirements:policy.requirements,criteria:selection,sourceEvidence:[...(obs.evidence||[]),...(obs.gap?[obs.gap]:[])],
         canVerify:policy.canVerify,historyAvailable:obs.historyAvailable,source:obs.source,
         lookbackStart:ymd(period.start),lookbackDays:period.lookbackWeeks*7}];

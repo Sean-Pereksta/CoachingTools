@@ -182,6 +182,55 @@ async function exercise(browser, embedded, portable=false) {
       subjects.add(isCoach ? 'coach' : 'executive');
     }
     assert.deepEqual(subjects,new Set(['coach','executive']));
+    const chooser=frame.locator('#qtEmailFormat');
+    const format=app.locator('[data-field="email-format"]');
+    assert.equal(await chooser.inputValue(),'classic');
+    await chooser.selectOption('byRule');
+    assert.equal(await format.inputValue(),'byRule');
+    const summary=app.locator('.wr-rule-summary');
+    const description=summary.locator('details').filter({hasText:'how the caller is greeted'});
+    assert.equal(await description.count(),1);
+    assert.ok(!await description.evaluate(n=>n.open));
+    await description.locator('summary').click();
+    assert.match(await description.innerText(),/how the caller is greeted/);
+    assert.doesNotMatch(await summary.textContent(),/Hidden guidance|Private instructions|badMarkup|Jo Bell/);
+    const morgan=summary.getByRole('button',{name:'Morgan Reed',exact:true});
+    assert.equal(await morgan.count(),2);
+    await morgan.first().click();
+    const dialog=app.locator('dialog.wr-rule-dialog');
+    await dialog.waitFor();
+    assert.equal(await dialog.locator('thead th').count(),11);
+    assert.match(await dialog.innerText(),/4 prior/);
+    assert.equal(await dialog.locator('tbody tr').count(),2);
+    assert.equal(await dialog.locator('tbody summary').count(),2);
+    const savedGuidance=dialog.locator('details').filter({hasText:'how the caller is greeted'});
+    await savedGuidance.locator('summary').click();
+    assert.match(await dialog.innerText(),/how the caller is greeted/);
+    assert.doesNotMatch(await dialog.textContent(),/Hidden guidance|Private instructions|badMarkup/);
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({state:'detached'});
+    assert.ok(await morgan.first().evaluate(n=>n===document.activeElement));
+    const byRuleZip=page.waitForEvent('download');
+    await frame.locator('#generateReportBtn').click();
+    const byRuleBundle=await JSZip.loadAsync(await fs.readFile(await (await byRuleZip).path()));
+    assert.equal(byRuleBundle.file(/Weekly_by_rule_.*\.eml$/).length,2);
+    let weeklyBodies;
+    for(const file of byRuleBundle.file(/\.eml$/)){
+      const bodies=emailParts(await file.async('string'));
+      if(!file.name.startsWith('Executive'))weeklyBodies=bodies;
+      const html=bodies[1];
+      assert.match(html,/how the caller is greeted/);
+      assert.doesNotMatch(html,/badMarkup|Private instructions|Jo Bell|<script|Review with manager/i);
+      for(const [,id] of html.matchAll(/href="#([^"]+)"/g))
+        assert.ok(html.includes('name="'+id+'"') || html.includes('id="'+id+'"'),id);
+    }
+    assert.ok(weeklyBodies[1].includes('Progress by rule'));
+    assert.match(weeklyBodies[1],/href="#Rep\d+"/);
+    assert.match(weeklyBodies[1],/First report/);
+    await format.selectOption('classic');
+    assert.equal(await chooser.inputValue(),'classic');
+    assert.equal(await summary.count(),0);
+    assert.equal(await frame.evaluate(async()=> (await WeeklyReviewArchive.listWeeks()).length),0);
     await app.locator('[data-act="queue"]').first().click();
     await app.locator('[data-act="email"]').click();
     assert.match(await app.locator('.wr-wording').innerText(),/Overall Coaching Rate/);
@@ -303,6 +352,13 @@ async function exercise(browser, embedded, portable=false) {
     await savedView.locator('[data-act="export-email"]').click();
     assert.deepEqual(emailParts(await fs.readFile(await (await savedDownload).path(),'utf8')),coachBodies,
       'The original coach email survives an archive restore with the source files removed');
+    await savedView.locator('[data-field="email-format"]').selectOption('byRule');
+    await savedView.locator('.wr-rule-summary [data-act="rule-history"]').first().click();
+    await savedView.locator('dialog.wr-rule-dialog button').click();
+    const savedRuleDownload=page.waitForEvent('download');
+    await savedView.locator('[data-act="export-email"]').click();
+    assert.deepEqual(emailParts(await fs.readFile(await (await savedRuleDownload).path(),'utf8')),weeklyBodies,
+      'Both formats use the same saved week, even after a subsequent manual coaching');
     assert.deepEqual(errors, []);
   } catch(error){
     console.error(errors,await frameDebug(page));throw error;

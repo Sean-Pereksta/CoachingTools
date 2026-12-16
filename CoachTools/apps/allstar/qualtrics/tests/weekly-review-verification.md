@@ -1,12 +1,24 @@
 # Weekly Review verification
 
-## Coaching Opportunity Review emails
+## Email formats
 
-Generate Email Files uses the original Coaching Opportunity Review metrics and layout. Overall Coaching Rate counts each identified representative once, with credit for a match on any rule. Individual rule rows still show the separate matches and gaps. The Representatives Identified card includes its five color bands. Priority and success lists contain up to three people each.
+Choose **Classic** or **Weekly by rule** next to **Generate Email Files** or in **Review and generate**. Both use the same report and saved weeks. Changing the choice does not run the rules again or add a history entry.
+
+**Classic** is the default and retains the original Coaching Opportunity Review metrics and layout. Overall Coaching Rate counts each identified representative once, with credit for a match on any rule. Individual rule rows still show the separate matches and gaps. The Representatives Identified card includes its five color bands. Priority and success lists contain up to three people each.
 
 Linked KPIs compare the latest three measured weeks with the preceding three. Each KPI has its own average. The manager dashboard and workbook continue to show weekly needs, coverage by flag, and improvement after coaching.
 
 Run `node ../../tests/browser-qualtrics-classic-email.test.js` to exercise the live ZIP on fictional CSVs. Set `QUALTRICS_SAMPLE_EML_PATH` to save the unsent coach message. The test checks 7 of 10 reps coached, the 10–14 band, three needs, three successes, and all six headers. It verifies the uncoached average, coached average and change for Cash Appointment Rate, Wiper Rate and Call Quality.
+
+### Weekly by rule
+
+Open a coach's review and select a rule name for the Build Rules description enabled for reports, its conditions and goal. Select a rep for up to ten weeks of results by rule. The same descriptions expand inside the dialog. Escape returns focus to the name. The exported coach message uses internal bookmarks and return links. The descriptions and individual histories are readable by scrolling if the mail client ignores bookmarks.
+
+The first card counts unique reps. The three rings show first coaching on time, improvement after coaching, and meeting goal while clearing the full rule. Each figure is readable with images blocked. The timing denominator counts verifiable first deadlines reached on a second consecutive qualified flag. An earlier matching record in the configured lookback can prevent a new need. Missing results break a streak and never count as a recovery.
+
+Each eligible rep and rule contributes at most one comparison. Compare the last measured week before the latest matching coaching to the current full week after it, using the main measure's direction. A standalone checklist incident cannot supply a coaching date for impact. An improvement can still leave another condition flagged. The executive edition separates first coaching, follow-up and average improvement by coach and rule.
+
+Run `node ../../tests/browser-qualtrics-weekly-review.test.js` for both selectors, the saved description and rep dialog, bookmark targets, generation and reopening a week after clearing source files. Run `node --test ../../tests/qualtrics-by-rule.test.js ../../tests/qualtrics-rule-measures.test.js ../../tests/qualtrics-rule-leadership.test.js ../../tests/qualtrics-email-rings.test.js` for the calculations, team scope and embedded images.
 
 ## Manager dashboard and older saved weeks
 

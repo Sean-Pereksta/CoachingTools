@@ -55,7 +55,8 @@
   function compactModel(model) {
     const {week,cutoff,scope,behindDays,queue,behaviors,needs,coaches,totals,ruleDetails,ruleCatalog,improvementPairs} = model;
     return {week,cutoff,scope,behindDays,queue,behaviors,needs,coaches,totals,ruleDetails,ruleCatalog,improvementPairs,
-      coachingSource:model.coachingSource,ruleGuidance:model.ruleGuidance,opportunityEmails:model.opportunityEmails};
+      coachingSource:model.coachingSource,ruleGuidance:model.ruleGuidance,opportunityEmails:model.opportunityEmails,
+      byRuleReview:model.byRuleReview};
   }
   function mount(root, hooks = {}) {
     if (!root) throw new Error('Weekly Review requires a workspace element.');
@@ -71,7 +72,7 @@
       model:null, weeks:[], availableTeams:[], availableCoaches:[], focus:new Map(), recipients:new Map(),
       exported:[], legacy:[], exclusions:[], readiness:[], roster:[], currentRows:null, history:null,
       selectedRep:'', selectedBehavior:'', queueScroll:0, activity:0, generation:0, cache:new Map(),
-      currentArchive:null, currentRevision:null, merge:null, reviewMode:'coach', emailCoach:'', lastNotice:''
+      currentArchive:null, currentRevision:null, merge:null, reviewMode:'coach', emailCoach:'', emailFormat:'classic', lastNotice:''
     };
     const scope = () => ({team:state.team, coach:state.coach,...state.extraScope});
     const teamSettings = team => ({dueDays:7, checkDays:7, repeatThreshold:2, behindDays:14,
@@ -228,6 +229,7 @@
         hooks.stage('Preparing coaching opportunity emails…',85);
         model.opportunityEmails=await hooks.opportunityEmails(state.run,model);
         if(!isCurrent(id)||!hooks.current())return;
+        model.byRuleReview=global.WeeklyRuleReview.build(model,{ids:state.run.ids,settings:conf});
       }
       if(hooks.manual && !model.queue.length && !model.coaches.length)throw Error('No representatives in this scope. Review team, coach and minimum size.');
       const currentRows = all.filter(o => o.week === state.week);
@@ -618,19 +620,67 @@
       }
       return plan;
     }
+    const byRule = () => state.emailFormat === 'byRule' && !!state.model?.byRuleReview;
+    const teamForEmail = () => state.model.byRuleReview.teams.find(team => team.coach === state.emailCoach);
+    function emailCoaches() {
+      return byRule() ? state.model.byRuleReview.teams.map(team => team.coach) : emails.emailCoachNames(state.model);
+    }
+    function setEmailFormat(format) {
+      state.emailFormat = format === 'byRule' ? 'byRule' : 'classic';
+      if (!state.model) return;
+      if (state.view === 'email' && state.tab === 'Weekly Review') renderEmail();
+      hooks.emailFormatChanged?.(state.emailFormat,emailCoaches().length > 0);
+    }
     function report(edition, coach) {
       const to = state.recipients.get(getFocusKey(edition === 'executive' ? 'Leadership' : coach)) || '';
+      if (byRule()) return global.WeeklyRuleMail.report(state.model.byRuleReview,edition === 'executive' ? null : coach,to);
       return edition === 'executive' ? emails.executive(state.model,{to}) : emails.coach(state.model,coach,
         state.model.opportunityEmails ? {to} : {focus:getPlan(coach).filter(Boolean),to});
     }
     function getCurrentReport() { return report(state.reviewMode,state.emailCoach); }
+    function renderCoachSummary(team) {
+      // Always rebuild from the data. Do not inject a saved email's HTML.
+      const content = document.createElement('template');
+      content.innerHTML = global.WeeklyRuleMail.summary(team);
+      for (const anchor of content.content.querySelectorAll('a[href^="#"]')) {
+        const open = document.createElement('button');
+        open.type = 'button';
+        open.className = 'wr-link';
+        open.setAttribute('aria-haspopup','dialog');
+        open.dataset.act = 'rule-history';
+        open.dataset.key = anchor.getAttribute('href').slice(1);
+        open.textContent = anchor.textContent;
+        anchor.replaceWith(open);
+      }
+      q('.wr-rule-summary').replaceChildren(content.content);
+    }
+    function showRuleHistory(opener) {
+      if (!byRule() || state.reviewMode !== 'coach') return;
+      const team = teamForEmail();
+      const person = global.WeeklyRuleMail.people(team).find(p => String(p.key) === opener.dataset.key);
+      if (!person) return;
+      const dialog = document.createElement('dialog');
+      dialog.className = 'wr-rule-dialog';
+      dialog.setAttribute('aria-label',person.name + ' progress by rule');
+      dialog.innerHTML = '<div class="wr-heading"><h2>Progress by rule</h2>' +
+        '<button type="button" autofocus>Close</button></div><div class="wr-scroll">' +
+        global.WeeklyRuleMail.history(team,person.key,{popup:true}) + '</div>';
+      dialog.querySelector('button').onclick = () => dialog.close();
+      dialog.addEventListener('close',() => {
+        dialog.remove();
+        if (opener.isConnected) opener.focus({preventScroll:true});
+      },{once:true});
+      root.append(dialog);
+      dialog.showModal();
+    }
     function renderEmail() {
-      const model = state.model, coaches = emails.emailCoachNames(model);
+      const model = state.model, coaches = emailCoaches();
       if (!coaches.includes(state.emailCoach)) state.emailCoach = coaches.includes(state.coach) ? state.coach : coaches[0] || '';
       const isCoach = state.reviewMode === 'coach';
       const canReport = isCoach ? Boolean(state.emailCoach) : Boolean(coaches.length);
       const r = canReport ? getCurrentReport() : null;
-      const choices = isCoach && !model.opportunityEmails ? model.queue.filter(o => o.coach === state.emailCoach).flatMap(row =>
+      const clickable = canReport && isCoach && byRule();
+      const choices = isCoach && !byRule() && !model.opportunityEmails ? model.queue.filter(o => o.coach === state.emailCoach).flatMap(row =>
         row.cells.filter(c => emails.eligibleFocus(c)).map(c => [JSON.stringify([row.repId,c.behaviorId]),row.repName + ' · ' + (c.uncoveredRule || c.behavior)])) : [];
       const plan = canReport && choices.length ? getPlan(state.emailCoach) : [];
       const focus = isCoach && canReport && choices.length ? '<details class="wr-card" open><summary>Coach focus · up to three representatives</summary><div class="wr-focus">' +
@@ -643,14 +693,20 @@
         }).join('') + '</div></details>' : '';
       shell('<div class="wr-heading"><h2>Review and generate</h2>' + button('queue','Return to queue','wr-link') +
         '</div><p>' + h(scopeLabel(scope()) + ' · Week ending ' + state.week) + '</p><div class="wr-controls">' +
-        label('Email edition','<select data-field="edition">' + option('coach','Coach team email',state.reviewMode) + option('executive',model.opportunityEmails?'Executive coaching opportunity review':'Executive coach standings',state.reviewMode) + '</select>') +
+        (model.byRuleReview ? label('Email format','<select data-field="email-format">' + option('classic','Classic',state.emailFormat) +
+          option('byRule','Weekly by rule',state.emailFormat) + '</select>') : '') +
+        label('Email edition','<select data-field="edition">' + option('coach','Coach team email',state.reviewMode) + option('executive',byRule()?'Executive review by rule':model.opportunityEmails?'Executive coaching opportunity review':'Executive coach standings',state.reviewMode) + '</select>') +
         (isCoach ? label('Coach','<select data-field="email-coach">' + coaches.map(name => option(name,name,state.emailCoach)).join('') + '</select>') : '') +
         label('Recipient (optional)','<input type="email" multiple data-field="recipient" value="' + h(r?.to || '') + '">') + '</div>' + focus +
-        (r ? '<section class="wr-card"><h3>' + h(r.subject) + '</h3><pre class="wr-wording">' + h(r.text) + '</pre></section>' : empty('No coach has eligible results or coaching commitments for email. Review Check data in the queue.')) +
+        (r ? '<section class="wr-card"><h3>' + h(r.subject) + '</h3>' +
+          (clickable ? '<p>Select a rule to read its description or a rep’s name to open ten weeks of history.</p><div class="wr-rule-summary wr-scroll"></div>' :
+            '<pre class="wr-wording">' + h(r.text) + '</pre>') +
+          '</section>' : empty('No eligible coach in this format. Check the report scope or choose another format.')) +
         '<div class="wr-toolbar"><div class="wr-inline">' +
         button('export-email','Generate EML','wr-primary',r ? '' : 'disabled') + button('export-package','Email + workbook ZIP','',r ? '' : 'disabled') +
         button('export-workbook','Full queue workbook') + button('export-all','All coach emails + executive ZIP','',coaches.length ? '' : 'disabled') +
         '</div>' + (hooks.archiveOnly?'':button('archive-review','Save to History')) + '</div>');
+      if (clickable) renderCoachSummary(teamForEmail());
     }
     const safeName = value => String(value || 'All').replace(/[<>:"/\\|?*\u0000-\u001f]/g,'-').slice(0,100);
     const reportKey = r => JSON.stringify([r.audience,r.coach,r.to,r.subject,r.text]);
@@ -664,16 +720,16 @@
         note('Full queue workbook generated.'); return;
       }
       if (q('[data-field="recipient"]')?.reportValidity() === false) return;
-      const coaches = emails.emailCoachNames(m);
+      const coaches = emailCoaches(), format = state.emailFormat;
       if (!coaches.length || (coach && !coaches.includes(coach))) throw Error('No eligible coach in this scope.');
       const reports = all ? [report('executive'),...coaches.map(c => report('coach',c))] : [getCurrentReport()];
       const r = reports[0];
       if (kind === 'export-email') download(r.filename,emails.eml(r,{time:stamp}),'message/rfc822');
       else {
-        const isCurrent = () => state.model === m && state.week === week && (!hooks.manual || hooks.current());
+        const isCurrent = () => state.model === m && state.week === week && state.emailFormat === format && (!hooks.manual || hooks.current());
         const blob = await emails.zip(reports,{model:m,coach,XLSX:global.XLSX,JSZip:global.JSZip,isCurrent});
-        if (!isCurrent()) throw new Error('The selected reporting week changed during export.');
-        download('Coaching-' + safeName(coach || sc.team) + '-' + week + '.zip',blob,'application/zip');
+        if (!isCurrent()) throw new Error('The reporting week or email format changed during export.');
+        download((byRule() ? 'Coaching-by-rule-' : 'Coaching-') + safeName(coach || sc.team) + '-' + week + '.zip',blob,'application/zip');
       }
       if(hooks.archiveOnly){note('Saved report exported.');return;}
       for (const exported of reports) await archive.recordEvent({type:'email-exported',date:day(),at:stamp,week,scope:sc,report:exported});
@@ -780,6 +836,31 @@
           (effective === w.revision || e.type === 'sent'))};
       renderArchive();
     }
+    async function archivedAssessment(s) {
+      const original = s.assessment?.queue ? s.assessment : null;
+      if (original?.byRuleReview) return original;
+      const cutoff = s.cutoff || s.week;
+      const config = s.settings || {}, rows = arr(s.observations);
+      const restored = original || compactModel(engine.build({
+        week:s.week,cutoff,settings:config,scope:s.scope,observations:rows,events:s.events,roster:s.roster
+      }));
+      // Old snapshots retain their original email and dashboard. Build just
+      // the new view, never reading live files or replacing the selected week.
+      const [observations,events] = await Promise.all([
+        archive.listObservations({through:s.week}),
+        archive.listEvents({through:cutoff,beforeWeek:s.week})
+      ]);
+      const people = new Set(rows.map(r => r.repId));
+      const model = engine.build({
+        week:s.week,cutoff,settings:config,scope:restored.scope || s.scope,roster:s.roster,
+        observations:[...observations.filter(r => r.week < s.week && people.has(r.repId)),...rows],
+        events:[...events.filter(e => people.has(e.repId)),...arr(s.events)],
+        ruleGuidance:restored.ruleGuidance,coachingSource:restored.coachingSource,legacyAppearances:s.legacyAppearances
+      });
+      const ids = arr(s.inputs?.rules).length ? s.inputs.rules.map(rule => rule.id) :
+        config.trackedRuleIds || uniq(rows.flatMap(row => [row.ruleId,...arr(row.ruleEvidence).map(rule => rule.ruleId)]));
+      return {...restored,byRuleReview:global.WeeklyRuleReview.build(model,{ids,settings:config})};
+    }
     async function legacyImport() {
       const data = await adapter.legacyHistory(settings());
       const records = [...arr(data.observations),...arr(data.legacyAppearances)];
@@ -830,6 +911,7 @@
       }
       if (a === 'settings') {state.view = 'settings'; renderSettings(); return;}
       if (a === 'email') {state.view = 'email'; renderEmail(); return;}
+      if (a === 'rule-history') return showRuleHistory(b);
       if (a === 'archive-review') {state.view = a; renderArchiveReview(); return;}
       if (a === 'action' || a === 'reset-action') {state.action = a === 'action' && state.action !== b.dataset.value ? b.dataset.value : ''; state.page = 0; renderQueue(); return;}
       if (a === 'page' || a === 'columns') {state[a] = Number(b.dataset.page); renderResults(); return;}
@@ -861,12 +943,13 @@
         if(hooks.archiveOnly || hooks.manual){
           const s=state.currentArchive.snap;
           if(hooks.manual)return hooks.openHistory(s);
-          const restored = s.assessment?.queue ? s.assessment : compactModel(engine.build({
-            week:s.week,cutoff:s.cutoff,settings:s.settings,scope:s.scope,observations:s.observations,events:s.events,roster:s.roster
-          }));
+          const id = activity();
+          const restored = await archivedAssessment(s);
+          if (!isCurrent(id) || state.currentArchive?.snap !== s) return;
           Object.assign(state,{week:s.week,team:s.scope?.team||'',coach:s.scope?.coach||'',extraScope:s.scope,tab:'Weekly Review',view:'queue',
             model:restored,currentRows:s.observations,currentEvents:s.events,evaluatedSettings:s.settings,roster:arr(s.roster),
-            exclusions:arr(s.exclusions),legacy:arr(s.legacyAppearances),page:0,search:'',action:'',needCoach:'',focus:new Map(),recipients:new Map()});
+            exclusions:arr(s.exclusions),legacy:arr(s.legacyAppearances),page:0,search:'',action:'',needCoach:'',focus:new Map(),recipients:new Map(),
+            emailFormat:'classic',reviewMode:'coach',emailCoach:''});
           return renderQueue();
         }
         const s = state.currentArchive.snap; state.week = s.week; Object.assign(state,{team:s.scope?.team || '',coach:s.scope?.coach || '',liveOverride:'',tab:'Weekly Review',view:'queue'});
@@ -903,6 +986,7 @@
       if (field === 'multiple') {state.multiple = el.checked; state.page = 0; renderResults(); return;}
       if (field === 'history-rep') return selectHistory(el.value,'');
       if (field === 'history-behavior') return selectHistory(state.selectedRep,el.value);
+      if (field === 'email-format') return setEmailFormat(el.value);
       if (field === 'edition' || field === 'email-coach') {state[field === 'edition' ? 'reviewMode' : 'emailCoach'] = el.value; renderEmail(); return;}
       if (field === 'recipient') {state.recipients.set(getFocusKey(state.reviewMode === 'executive' ? 'Leadership' : state.emailCoach),el.value.trim()); return;}
       if (field === 'focus') {
@@ -992,13 +1076,14 @@
           state.exported=[];state.exclusions=[];state.legacy=[];state.focus.clear();root.replaceChildren();
         },
         evaluateRules(week,ids){return liveInput(week,sourceSettings(ids));},
+        setEmailFormat,
         async generate(run){
           api.reset();
           Object.assign(state,{run,week:run.week,liveOverride:run.week,team:run.team,coach:run.coach,extraScope:run.extraScope,
           tab:'Weekly Review',view:'queue',page:0,columns:0,action:'',needCoach:'',search:'',multiple:false,lastNotice:'',selectedRep:'',selectedBehavior:'',reviewMode:'coach',emailCoach:''});
           await refresh();
           if(!state.model || !hooks.current())throw Error('Inputs changed. Generate the weekly report again.');
-          return emails.emailCoachNames(state.model).length>0;
+          return emailCoaches().length>0;
         },
         async showArchive(snap){
           const id=activity();
