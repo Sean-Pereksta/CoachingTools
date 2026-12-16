@@ -4126,7 +4126,7 @@ function saveUrgencyCoverageControls(){
   if(state.report) renderReport();
   setStatus('Team urgency coaching-coverage colors updated. Existing report values were not rerun.');
 }
-function buildUrgencyCatalog(selectedCoreRules){
+function buildUrgencyCatalog(selectedCoreRules,files=state.dashboardFiles||[]){
   const out=new Map();
   const custom=state.reportSettings.orderEnabled||state.reportSettings.weightsEnabled;
   const add=function(rule,setting){
@@ -4136,8 +4136,8 @@ function buildUrgencyCatalog(selectedCoreRules){
     const key=item.reportItemKey+'::'+item.ruleId+'::'+item.dataSource;
     if(!out.has(key)) out.set(key,item);
   };
-  (state.dashboardFiles||[]).forEach(function(file,index){ add(state.rules.find(function(r){ return r.id===file.ruleId; })||matchRuleForFile(file.fileName),reportSettingForFile(file,index+1)); });
-  (selectedCoreRules||[]).forEach(function(rule,index){ add(rule,reportSettingForRule(rule,(state.dashboardFiles||[]).length+index+1)); });
+  files.forEach(function(file,index){ add(state.rules.find(function(r){ return r.id===file.ruleId; })||matchRuleForFile(file.fileName),reportSettingForFile(file,index+1)); });
+  (selectedCoreRules||[]).forEach(function(rule,index){ add(rule,reportSettingForRule(rule,files.length+index+1)); });
   return Array.from(out.values());
 }
 function urgencyCatalogKey(item){ return String(item.reportItemKey||'rule:'+String(item.ruleId||''))+'::'+String(item.ruleId||'')+'::'+String(item.dataSource||item.ruleTitle||'Unknown data source'); }
@@ -5816,7 +5816,7 @@ function simpleQualtricsCoachingRequirementsHtml(rule){
 }
 function simpleQualtricsRuleDescription(source){
   const rule=state.rules.find(function(item){ return item.id===(source.ruleId||(source.rows||[])[0]?.ruleId); });
-  const description=sanitizeRichHtml(rule?.guidance?.html||'');
+  const description=rule?.guidance?.enabled===false?'':sanitizeRichHtml(rule?.guidance?.html||'');
   return (description?'<div style="white-space:normal;overflow-wrap:anywhere;line-height:1.4">'+description+'</div>':'<span style="color:#94a3b8">—</span>')+simpleQualtricsCoachingRequirementsHtml(rule);
 }
 function simpleQualtricsAverage(values){
@@ -6058,20 +6058,21 @@ function simpleQualtricsCoachingClarifierHtml(){
   return '<div style="margin:8px 0;padding:9px 11px;border:1px solid #cbd5e1;border-left:4px solid #2563eb;border-radius:8px;background:#f8fafc;color:#334155;font-size:11px;line-height:1.45"><strong>About These Coaching Insights</strong><div>This section is not intended to measure whether coaching is occurring overall. It identifies specific performance areas where representatives are showing lower results so leaders can better focus coaching attention and maximize the impact of their approach.</div></div>';
 }
 function simpleQualtricsIdentifiedLegendHtml(){
-  return '<div style="margin:5px 0 9px;font-size:10px;color:#334155"><strong>Representatives Identified:</strong> '+[0,5,10,15,20].map(function(count){const band=simpleQualtricsIdentifiedMeta(count);return '<span style="display:inline-block;margin:2px;padding:2px 6px;border-radius:4px;background:'+band.background+';color:'+band.color+';border:1px solid '+band.color+'">'+band.label+'</span>';}).join('')+'</div>';
+  return '<div style="margin-top:7px;font-size:10px;color:#334155"><strong>Team strength</strong><br>'+[0,5,10,15,20].map(function(count){const band=simpleQualtricsIdentifiedMeta(count);return '<span style="display:inline-block;white-space:nowrap;margin:2px 3px 2px 0;padding:2px 5px;border-radius:4px;background:'+band.background+';color:'+band.color+';border:1px solid '+band.color+'">'+band.label+'</span>';}).join('')+'</div>';
 }
 function simpleQualtricsCoachOverviewHtml(rows){
   const coverage=urgencyCoachingCoverage(rows||[]), reps=new Set((rows||[]).map(function(row){ return row.repKey; }).filter(Boolean)), needs=simpleQualtricsTopNeeds(rows), stories=simpleQualtricsSuccessStories(rows);
   const meta=simpleQualtricsRateMeta(coverage), identified=simpleQualtricsIdentifiedMeta(reps.size), cards=[];
-  cards.push('<div style="border:1px solid #dbe2ea;border-top:5px solid '+meta.color+';border-radius:10px;padding:10px;background:'+meta.background+'"><div style="font-size:10px;color:#475569;font-weight:1000;text-transform:uppercase">Overall Coaching Rate</div><div style="font-size:26px;font-weight:1000;color:'+meta.color+';margin-top:4px">'+meta.text+'</div></div>');
-  cards.push('<div style="border:1px solid #dbe2ea;border-top:5px solid '+identified.color+';border-radius:10px;padding:10px;background:'+identified.background+'"><div style="font-size:10px;color:#475569;font-weight:1000;text-transform:uppercase">Representatives Identified</div><div style="font-size:26px;font-weight:1000;color:'+identified.color+';margin-top:4px">'+reps.size+'</div></div>');
-  if(needs.length) cards.push('<div style="border:1px solid #fecaca;border-top:5px solid #dc2626;border-radius:10px;padding:10px;background:#fef2f2"><div style="font-size:10px;color:#991b1b;font-weight:1000;text-transform:uppercase">Top '+needs.length+' Needing Coaching</div>'+simpleQualtricsNeedListHtml(needs)+'</div>');
-  if(stories.length) cards.push('<div style="border:1px solid #bbf7d0;border-top:5px solid #16a34a;border-radius:10px;padding:10px;background:#f0fdf4"><div style="font-size:10px;color:#166534;font-weight:1000;text-transform:uppercase">Top '+stories.length+' Success Stories</div>'+simpleQualtricsStoryListHtml(stories)+'</div>');
-  return simpleQualtricsCoachingClarifierHtml()+'<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:8px;margin:10px 0 12px">'+cards.join('')+'</div>'+simpleQualtricsIdentifiedLegendHtml();
+  cards.push('<td valign="top" style="border:1px solid #dbe2ea;border-top:5px solid '+meta.color+';border-radius:10px;padding:10px;background:'+meta.background+'"><div style="font-size:10px;color:#475569;font-weight:1000;text-transform:uppercase">Overall Coaching Rate</div><div style="font-size:26px;font-weight:1000;color:'+meta.color+';margin-top:4px">'+meta.text+'</div></td>');
+  cards.push('<td valign="top" style="border:1px solid #dbe2ea;border-top:5px solid '+identified.color+';border-radius:10px;padding:10px;background:'+identified.background+'"><div style="font-size:10px;color:#475569;font-weight:1000;text-transform:uppercase">Representatives Identified</div><div style="font-size:26px;font-weight:1000;color:'+identified.color+';margin-top:4px">'+reps.size+'</div>'+simpleQualtricsIdentifiedLegendHtml()+'</td>');
+  if(needs.length) cards.push('<td valign="top" style="border:1px solid #fecaca;border-top:5px solid #dc2626;border-radius:10px;padding:10px;background:#fef2f2"><div style="font-size:10px;color:#991b1b;font-weight:1000;text-transform:uppercase">Top '+needs.length+' Needing Coaching</div>'+simpleQualtricsNeedListHtml(needs)+'</td>');
+  if(stories.length) cards.push('<td valign="top" style="border:1px solid #bbf7d0;border-top:5px solid #16a34a;border-radius:10px;padding:10px;background:#f0fdf4"><div style="font-size:10px;color:#166534;font-weight:1000;text-transform:uppercase">Top '+stories.length+' Success Stories</div>'+simpleQualtricsStoryListHtml(stories)+'</td>');
+  // Outlook's desktop renderer needs real cells to keep the cards side by side.
+  return simpleQualtricsCoachingClarifierHtml()+'<table role="presentation" class="opportunity-cards" width="100%" cellspacing="8" cellpadding="0" style="width:100%;table-layout:fixed;border-collapse:separate;border-spacing:8px;margin:2px 0 4px"><tr>'+cards.join('')+'</tr></table>';
 }
 function simpleQualtricsOverallStripHtml(rows){
   const coverage=urgencyCoachingCoverage(rows||[]), reps=new Set((rows||[]).map(function(row){ return row.repKey; }).filter(Boolean)), meta=simpleQualtricsRateMeta(coverage), identified=simpleQualtricsIdentifiedMeta(reps.size);
-  return simpleQualtricsCoachingClarifierHtml()+'<table style="width:100%;border-collapse:separate;border-spacing:8px 0;margin:0 -8px 12px"><tr><td style="width:50%;border:1px solid #dbe2ea;border-left:5px solid '+meta.color+';padding:10px;background:'+meta.background+'"><div style="font-size:10px;color:#475569;font-weight:1000;text-transform:uppercase">Overall Coaching Rate</div><div style="font-size:24px;font-weight:1000;color:'+meta.color+'">'+meta.text+'</div></td><td style="width:50%;border:1px solid #dbe2ea;border-left:5px solid '+identified.color+';padding:10px;background:'+identified.background+'"><div style="font-size:10px;color:#475569;font-weight:1000;text-transform:uppercase">Representatives Identified</div><div style="font-size:24px;font-weight:1000;color:'+identified.color+'">'+reps.size+'</div></td></tr></table>'+simpleQualtricsIdentifiedLegendHtml();
+  return simpleQualtricsCoachingClarifierHtml()+'<table style="width:100%;border-collapse:separate;border-spacing:8px 0;margin:0 -8px 12px"><tr><td style="width:50%;border:1px solid #dbe2ea;border-left:5px solid '+meta.color+';padding:10px;background:'+meta.background+'"><div style="font-size:10px;color:#475569;font-weight:1000;text-transform:uppercase">Overall Coaching Rate</div><div style="font-size:24px;font-weight:1000;color:'+meta.color+'">'+meta.text+'</div></td><td style="width:50%;border:1px solid #dbe2ea;border-left:5px solid '+identified.color+';padding:10px;background:'+identified.background+'"><div style="font-size:10px;color:#475569;font-weight:1000;text-transform:uppercase">Representatives Identified</div><div style="font-size:24px;font-weight:1000;color:'+identified.color+'">'+reps.size+'</div>'+simpleQualtricsIdentifiedLegendHtml()+'</td></tr></table>';
 }
 function simpleQualtricsUrgencyBandMeta(urgency,hasSource){
   if(!hasSource) return null;
@@ -6122,7 +6123,7 @@ renderReport=function(){
 makeEmailHtml=function(title,rows,isExec){
   rows=rows||[];
   const content=isExec?simpleQualtricsOverallStripHtml(rows)+simpleQualtricsExecutiveMatrixHtml(rows)+simpleQualtricsExecutiveCoachTableHtml(rows):simpleQualtricsCoachOverviewHtml(rows)+simpleQualtricsRuleTableHtml(rows)+simpleQualtricsFollowUpHtml(rows);
-  return '<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{font-family:Segoe UI,Arial,sans-serif;color:#0f172a;line-height:1.35}table{max-width:100%}@media(max-width:700px){table{font-size:10px}td,th{padding:5px!important}}@media print{tr{break-inside:avoid;page-break-inside:avoid}}</style></head><body style="margin:0;padding:18px;background:#f8fafc"><div style="max-width:1120px;margin:0 auto;background:#fff;border:1px solid #e5e7eb;padding:18px"><h1 style="margin:0 0 4px;color:#0f172a">'+esc(title)+'</h1><div style="color:#64748b;font-weight:700;margin-bottom:12px">Report date: '+esc(state.report?.reportDate||'')+'</div>'+weeklyStatsFilterNoteHtml()+simpleQualtricsCorrectiveLegendHtml(rows)+content+'</div></body></html>';
+  return '<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{font-family:Segoe UI,Arial,sans-serif;color:#0f172a;line-height:1.35}table{max-width:100%}@media(max-width:700px){.opportunity-cards td{display:block;margin-bottom:8px}table{font-size:10px}td,th{padding:5px!important}}@media print{tr{break-inside:avoid;page-break-inside:avoid}}</style></head><body style="margin:0;padding:18px;background:#f8fafc"><div style="max-width:1120px;margin:0 auto;background:#fff;border:1px solid #e5e7eb;padding:18px"><h1 style="margin:0 0 4px;color:#0f172a">'+esc(title)+'</h1><div style="color:#64748b;font-weight:700;margin-bottom:12px">Report date: '+esc(state.report?.reportDate||'')+'</div>'+weeklyStatsFilterNoteHtml()+simpleQualtricsCorrectiveLegendHtml(rows)+content+'</div></body></html>';
 };
 // Reuse team populations and six-week snapshots across sections of one render.
 const renderReportWithoutCalculationCache=renderReport;
@@ -6136,15 +6137,24 @@ generateReport=async function(){
 };
 
 async function generateReport(){
+  return calculateOpportunityReport();
+}
+// Both email entry points use the original calculations. A weekly run supplies
+// its selected sheets and team and leaves the supporting report untouched.
+async function calculateOpportunityReport(weekly=null){
   await ensureDatedConcernHistory();
   const evaluationRevision=state.evaluationRevision||0, sourceIndexes=state.indexes, initialSignature=emailEvaluationSignature();
   const weeklyFilterRunSignature=JSON.stringify({filter:currentWeeklyStatsFilter(),date:els.reportDate?.value}), weeklyStatsRunIndex=state.indexes?.weeklyByRep, weeklyFilterRunRevision=Number(state.weeklyStatsFilterRevision)||0;
   const coachRenameGeneration=Number(state.allStarCoachRenameGeneration||0);
-  const reportInputsCurrent=()=>evaluationRevision===(state.evaluationRevision||0)&&sourceIndexes===state.indexes&&coachRenameGeneration===Number(state.allStarCoachRenameGeneration||0)&&weeklyFilterRunRevision===(Number(state.weeklyStatsFilterRevision)||0)&&weeklyFilterRunSignature===JSON.stringify({filter:currentWeeklyStatsFilter(),date:els.reportDate?.value})&&weeklyStatsRunIndex===state.indexes?.weeklyByRep;
+  const reportInputsCurrent=()=>evaluationRevision===(state.evaluationRevision||0)&&sourceIndexes===state.indexes&&coachRenameGeneration===Number(state.allStarCoachRenameGeneration||0)&&weeklyFilterRunRevision===(Number(state.weeklyStatsFilterRevision)||0)&&weeklyFilterRunSignature===JSON.stringify({filter:currentWeeklyStatsFilter(),date:els.reportDate?.value})&&weeklyStatsRunIndex===state.indexes?.weeklyByRep&&(!weekly||weekly.current());
   const performanceStarted=performance.now(), performanceTimings={}, performanceMark=(label,started)=>{ performanceTimings[label]=performance.now()-started; };
-  const rulesById=new Map((state.rules||[]).map(rule=>[rule.id,rule])), ruleByFileId=new Map((state.dashboardFiles||[]).map(file=>[file.id,rulesById.get(file.ruleId)||matchRuleForFile(file.fileName)]));
-  const selectedCoreRules=state.rules.filter(r=>isCoreDataRule(r)&&state.selectedOtherRuleIds.has(r.id));
-  if(!state.dashboardFiles.length && !selectedCoreRules.length){ toast('Add dashboard files or select at least one Other Type rule.'); return; }
+  const files=weekly?.files || state.dashboardFiles;
+  const rulesById=new Map(state.rules.map(rule=>[rule.id,rule]));
+  // One sheet can serve multiple selected rules. Keep its original ID for
+  // weights and order, and key the rule lookup by the mapped file object.
+  const ruleByFile=new Map(files.map(file=>[file,rulesById.get(file.ruleId)||matchRuleForFile(file.fileName)]));
+  const selectedCoreRules=state.rules.filter(r=>isCoreDataRule(r)&&(weekly?.ids || state.selectedOtherRuleIds).has(r.id));
+  if(!files.length && !selectedCoreRules.length){ toast('Add dashboard files or select at least one Other Type rule.'); return; }
   const reportDate=parseDate(els.reportDate.value) || new Date(); const globalLookback=currentCoachLookbackWeeks();
   const hireCfg=state.hireDateSettings;
   if(hireCfg.filterEnabled && !hireCfg.sourceKey){ toast('Choose the spreadsheet that contains Date of Hire before generating.'); return; }
@@ -6155,13 +6165,13 @@ async function generateReport(){
   if(hireCfg.filterEnabled&&!state.hireDateLookupCache.has(hireDateMappingSignature(hireCfg))){ requestHireDateMappingData(); toast('The two selected hire-date columns are still connecting. Generate again when the mapped count appears.'); return; }
   rebuildHireDateIndex();
   if(hireCfg.filterEnabled&&!state.hireDateByRep.size){ toast('No valid representative hire dates were found with the selected spreadsheet columns. Check the name and DOH fields.'); return; }
-  const audience=currentReportAudience();
+  const audience=weekly?.audience || currentReportAudience();
   if(audience.scope!=='all'&&!audience.value){ toast(`Choose ${audience.scope==='org'?'an organization':'a coach'} before generating.`); return; }
   const minPeople=audience.minPeople;
   setProgress(1,'Preparing email data'); await allStarBridgeYield();
   let performanceStageStarted=performance.now(); rebuildCoachAliasIndex(); applyCoachAliasesToRows(); rebuildTeamMapFromCoreData(); applyCoachAliasesToTeamMap(); rebuildHireDateIndex(); performanceMark('Identity and team preparation',performanceStageStarted); await new Promise(resolve=>setTimeout(resolve,0));
   const reps=new Map(); const unmatched=[]; const countGroups=new Map(); setProgress(2,'Applying rules');
-  const totalDashboardRows=Math.max(1,(state.dashboardFiles||[]).reduce((sum,file)=>sum+(file.rows?.length||0),0)); let processedDashboardRows=0;
+  const totalDashboardRows=Math.max(1,files.reduce((sum,file)=>sum+(file.rows?.length||0),0)); let processedDashboardRows=0;
   const customReportConfiguration=state.reportSettings.orderEnabled||state.reportSettings.weightsEnabled;
   const addRepRecord=(k, name, coach, team, rule, fileName, rawRow, valueSummary, reportSetting)=>{
     reportSetting=reportSetting||reportSettingForRule(rule,1);
@@ -6171,15 +6181,15 @@ async function generateReport(){
     const rec=reps.get(key); if(fileName) rec.fileNames.add(fileName); if(rawRow) rec.rawRows.push(rawRow); if(valueSummary) rec.dashboardValues.push(valueSummary); return rec;
   };
   performanceStageStarted=performance.now();
-  for(let i=0;i<state.dashboardFiles.length;i++){
-    const f=state.dashboardFiles[i]; const rule=ruleByFileId.get(f.id);
+  for(let i=0;i<files.length;i++){
+    const f=files[i]; const rule=ruleByFile.get(f);
     if(!rule){ unmatched.push(f.fileName); continue; }
     const reportSetting=reportSettingForFile(f,i+1);
     if(isHeaderCountRule(rule)){
       const groupKey=customReportConfiguration?`${rule.id}::${reportSetting.key}`:rule.id;
       if(!countGroups.has(groupKey)) countGroups.set(groupKey,{rule,reportSetting,sources:[]});
       countGroups.get(groupKey).sources.push({name:f.fileName, rows:f.rows||[]});
-      setProgress(5+(i+1)/state.dashboardFiles.length*35,'Collecting count-rule files');
+      setProgress(5+(i+1)/files.length*35,'Collecting count-rule files');
       await new Promise(r=>setTimeout(r,0));
       continue;
     }
@@ -6192,7 +6202,7 @@ async function generateReport(){
       const team=map.team || String(rowVal(raw,['Sheet','Team','Team Name','Coach Team'])||coach).trim() || coach;
       addRepRecord(k, name, coach, team, rule, f.fileName, raw, criteriaValueSummary(raw, rule), reportSetting);
     }
-    setProgress(5+(i+1)/state.dashboardFiles.length*35,'Finding representatives for review');
+    setProgress(5+(i+1)/files.length*35,'Finding representatives for review');
     await new Promise(r=>setTimeout(r,0));
   }
   performanceMark('Report row collection',performanceStageStarted);
@@ -6213,7 +6223,7 @@ async function generateReport(){
   performanceStageStarted=performance.now();
   let coreIndex=0;
   for(const rule of selectedCoreRules){
-    const reportSetting=reportSettingForRule(rule,state.dashboardFiles.length+coreIndex+1);
+    const reportSetting=reportSettingForRule(rule,files.length+coreIndex+1);
     if(isStatRule(rule)){
       for(const base of await runReportSteps(buildStatRuleRecordsSteps(rule,reportDate),reportInputsCurrent)){
         const rec=addRepRecord(base.repKey,base.repName,base.coach,base.team,rule,'4 key files',null,base.matchedValues,reportSetting);
@@ -6235,7 +6245,8 @@ async function generateReport(){
   }
   performanceMark('Four-key-file rules',performanceStageStarted);
   performanceStageStarted=performance.now();
-  const collectedFlagged=[...reps.values()].map(attachHireDateToRecord);
+  const inTeam=row=>!weekly?.team || row.team===weekly.team;
+  const collectedFlagged=[...reps.values()].filter(inTeam).map(attachHireDateToRecord);
   const hireDateExcluded=collectedFlagged.filter(r=>!hireDatePassesReportFilter(r.repKey));
   const hireEligible=collectedFlagged.filter(r=>hireDatePassesReportFilter(r.repKey));
   const weeklyStatsExcluded=hireEligible.filter(r=>!weeklyStatsActivityPasses(r.repKey,reportDate)&&reportAudienceAllowsCoach(r.coach,audience));
@@ -6284,8 +6295,8 @@ async function generateReport(){
   const audienceFlagged=allFlagged.filter(r=>reportAudienceAllowsCoach(r.coach,audience));
   const unresolved=(state.coachAliasIndex?.unresolved||[]).filter(a=>state.coachAliasOverrides?.[a.key]!=='__keep__'&&allFlagged.some(row=>coachNameKey(row.coach)===a.key)&&(audience.scope==='all'||a.options.some(coach=>reportAudienceAllowsCoach(coach,audience))));
   if(unresolved.length){setProgress(null);switchTab('keyfiles');els.coachAliasReview?.scrollIntoView({block:'center'});setStatus('Review these coach matches before generating: '+unresolved.map(a=>a.alias).join(', '));return;}
-  const activeRules=[...new Map([...(state.dashboardFiles||[]).map(file=>ruleByFileId.get(file.id)),...selectedCoreRules].filter(Boolean).map(function(rule){ return [rule.id,rule]; })).values()];
-  const followUpWatchlist=formerCorrectiveWatchlist(reportDate,activeRules,new Set(allFlagged.map(function(record){ return record.repKey+'::'+record.ruleId; }))).filter(item=>weeklyStatsActivityPasses(item.repKey,reportDate));
+  const activeRules=[...new Map([...files.map(file=>ruleByFile.get(file)),...selectedCoreRules].filter(Boolean).map(function(rule){ return [rule.id,rule]; })).values()];
+  const followUpWatchlist=formerCorrectiveWatchlist(reportDate,activeRules,new Set(allFlagged.map(function(record){ return record.repKey+'::'+record.ruleId; }))).filter(item=>inTeam(item)&&weeklyStatsActivityPasses(item.repKey,reportDate));
   const teamPopulationByCoach=reportTeamPopulationForRows(audienceFlagged,reportDate);
   const byCoachAll=new Map();
   for(const r of audienceFlagged){ if(!byCoachAll.has(r.coach)) byCoachAll.set(r.coach,[]); byCoachAll.get(r.coach).push(r); }
@@ -6301,15 +6312,19 @@ async function generateReport(){
   for(const arr of byCoach.values()) arr.sort((a,b)=>b.concernScore-a.concernScore || ((b.history?.dateCount||0)-(a.history?.dateCount||0)));
   const alarmSortedByCoach = new Map([...byCoach.entries()].sort((a,b)=>compareAlarmStats(summaryStats(a[1],reportDate,teamPopulationByCoach),summaryStats(b[1],reportDate,teamPopulationByCoach)) || String(a[0]).localeCompare(String(b[0]))));
   if(weeklyFilterRunRevision!==(Number(state.weeklyStatsFilterRevision)||0)||weeklyFilterRunSignature!==JSON.stringify({filter:currentWeeklyStatsFilter(),date:els.reportDate?.value})||weeklyStatsRunIndex!==state.indexes?.weeklyByRep){ markWeeklyStatsFilterResultsStale(); setProgress(null); toast('Weekly Stats, filter settings, or report date changed. Generate the report again.'); return; }
-  const report={ runId:uid(), reportDate:ymd(reportDate), generatedAt:new Date().toISOString(), unmatched, flagged, allFlagged:audienceFlagged, byCoach:alarmSortedByCoach, byCoachAll, teamPopulationByCoach, followUpWatchlist:followUpWatchlist.filter(function(item){ return reportAudienceAllowsCoach(item.coach,audience); }), excludedCoaches, minPeople, urgencyCatalog:buildUrgencyCatalog(selectedCoreRules), audience:{...audience,label:reportAudienceLabel(audience)}, audienceExcludedRecords:allFlagged.length-audienceFlagged.length, hireDateFilter:normalizeHireDateSettings(hireCfg), hireDateExcludedRecords:hireDateExcluded.length, hireDateExcludedPeople:new Set(hireDateExcluded.map(r=>r.repKey)).size, weeklyStatsFilter:currentWeeklyStatsFilter(), weeklyStatsExcludedPeople:new Set(weeklyStatsExcluded.map(r=>r.repKey)).size };
+  const report={ runId:uid(), reportDate:ymd(reportDate), generatedAt:new Date().toISOString(), unmatched, flagged, allFlagged:audienceFlagged, byCoach:alarmSortedByCoach, byCoachAll, teamPopulationByCoach, followUpWatchlist:followUpWatchlist.filter(function(item){ return reportAudienceAllowsCoach(item.coach,audience); }), excludedCoaches, minPeople, urgencyCatalog:buildUrgencyCatalog(selectedCoreRules,files), audience:{...audience,label:reportAudienceLabel(audience)}, audienceExcludedRecords:allFlagged.length-audienceFlagged.length, hireDateFilter:normalizeHireDateSettings(hireCfg), hireDateExcludedRecords:hireDateExcluded.length, hireDateExcludedPeople:new Set(hireDateExcluded.map(r=>r.repKey)).size, weeklyStatsFilter:currentWeeklyStatsFilter(), weeklyStatsExcludedPeople:new Set(weeklyStatsExcluded.map(r=>r.repKey)).size };
   if(coachRenameGeneration!==Number(state.allStarCoachRenameGeneration||0)){setProgress(null);return;}
+  if(weekly){
+    if(!reportInputsCurrent()||initialSignature!==emailEvaluationSignature())throw Error('The source files changed. Generate the weekly report again.');
+    return report;
+  }
   performanceStageStarted=performance.now();
   await runReportSteps(impactBuildAnalysisSteps(report),reportInputsCurrent);
   performanceMark('Coaching impact',performanceStageStarted);
   setProgress(96,'Building previews');await allStarBridgeYield();
   if(!reportInputsCurrent()||initialSignature!==emailEvaluationSignature()){setProgress(null);toast('Report inputs changed. Review again to use current inputs.');return;}
   report.evaluationSignature=initialSignature;report.evaluationRevision=evaluationRevision;
-  report.inputContext={sources:{...state.masterFileNames},scope:state.allStarScope||'all',rules:[...new Set([...selectedCoreRules,...ruleByFileId.values()].filter(Boolean).map(r=>r.title))]};
+  report.inputContext={sources:{...state.masterFileNames},scope:state.allStarScope||'all',rules:[...new Set([...selectedCoreRules,...ruleByFile.values()].filter(Boolean).map(r=>r.title))]};
   state.report=report;refreshReportConcernHistory(false);
   performanceStageStarted=performance.now();renderReport();performanceMark('Report render',performanceStageStarted);switchTab('report');setProgress(null);
   performanceTimings.Total=performance.now()-performanceStarted; state.reportPerformance={timings:performanceTimings,generatedAt:new Date().toISOString()};

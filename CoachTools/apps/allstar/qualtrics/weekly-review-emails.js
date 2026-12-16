@@ -301,7 +301,38 @@
     return {html:`<tr><td style="padding:9px 0;border-bottom:1px solid ${palette.line}">${strong(row.repName)} &nbsp; ${esc(behavior)}${badge} &nbsp; ${strong(urgency,palette.open)}<br>${esc(body)}</td></tr>`,
       text:title+'\n'+body};
   }
+  function opportunityText(html){
+    // Build the review text and plain MIME alternative from the very same
+    // ranked names, linked metrics and colored table as the rich edition.
+    const template=root.document.createElement('template');
+    template.innerHTML=html;
+    const body=template.content;
+    body.querySelectorAll('style,script,meta,title').forEach(node=>node.remove());
+    body.querySelectorAll('br').forEach(node=>node.replaceWith('\n'));
+    body.querySelectorAll('li').forEach(node=>node.prepend('• '));
+    body.querySelectorAll('span').forEach(node=>node.after(' '));
+    body.querySelectorAll('div,h1,h2,h3,p,li,ol,ul,tr').forEach(node=>{node.before('\n');node.after('\n');});
+    body.querySelectorAll('table').forEach(table=>{
+      const headings=Array.from(table.tHead?.rows[0]?.cells || [],cell=>cell.textContent.trim());
+      if(headings.length)table.tHead.remove();
+      for(const row of table.rows)for(const cell of row.cells){
+        if(headings[cell.cellIndex])cell.prepend(headings[cell.cellIndex]+'\n');
+        cell.append('\n');
+      }
+    });
+    return body.textContent.replace(/[ \t]+/g,' ').replace(/ *\n */g,'\n').replace(/\n{3,}/g,'\n\n').trim();
+  }
+  function emailCoachNames(model){
+    return model.opportunityEmails ? model.opportunityEmails.filter(r=>r.audience==='coach').map(r=>r.coach) :
+      reportableCoaches(model).map(c=>c.coach);
+  }
+  function opportunityEdition(model,coach,to){
+    const report=model.opportunityEmails.find(r=>coach==null ? r.audience==='executive' : r.audience==='coach' && r.coach===coach);
+    if(!report)throw Error('No opportunity email for the selected scope.');
+    return {...report,to:clean(to)};
+  }
   function coach(model,coachName,options={}){
+    if(model.opportunityEmails)return opportunityEdition(model,coachName,options.to);
     const item=findCoach(model,coachName);
     const groups=ruleGroups(model,coachName);
     const sections=[], included=[], candidatesNow=candidates(item), focus=selectedFocus(model,item,options);
@@ -425,6 +456,7 @@
     return section('Coaching coverage by behavior',smallText(annotation)+table(['Coach',...topics.map(t=>t.behavior)],rows.join(''),[25]),lines.join('\n'));
   }
   function executive(model,options={}){
+    if(model.opportunityEmails)return opportunityEdition(model,null,options.to);
     const coaches=reportableCoaches(model), totals=model.totals, sections=[], included=[];
     const statuses=['Behind','Needs a check','Coaching needed','Caught up','Check data'].map(status=>{
       const n=coaches.filter(c=>c.status===status).length;
@@ -621,7 +653,7 @@
       check();return output;
     }finally{archive?.close();}
   }
-  const api={coach,executive,defaultFocus,eligibleFocus,reportableCoaches,improvementText,repText,flagText,completionText,needText,historyText,eml,zip,workbookRows,workbook,ruleGroups,ruleCoverage,guidanceContent};
+  const api={coach,executive,opportunityText,emailCoachNames,defaultFocus,eligibleFocus,reportableCoaches,improvementText,repText,flagText,completionText,needText,historyText,eml,zip,workbookRows,workbook,ruleGroups,ruleCoverage,guidanceContent};
   root.WeeklyReviewEmails=api;
   if(typeof module==='object'&&module.exports)module.exports=api;
 })(globalThis);

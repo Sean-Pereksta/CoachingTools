@@ -26,7 +26,7 @@ check('Qualtrics carrier load is cache-busted and has standalone recovery',['val
 const generatorHtml=read('qualtrics/generator.html');
 const standaloneVendorPaths=['../../../vendor/xlsx.full.min.js','../../../vendor/jszip.min.js'];
 check('Standalone Qualtrics vendor paths resolve from generator.html',standaloneVendorPaths.every(value=>generatorHtml.includes(value)&&fs.existsSync(path.resolve(root,'qualtrics',value))));
-check('Qualtrics Generate Report yields within large files and reuses run-local rule indexes',['rulesById','ruleByFileId','processedDashboardRows%500','reportPerformance','Qualtrics Generate Report Performance'].every(x=>generator.includes(x)));
+check('Qualtrics Generate Report yields within large files and reuses run-local rule indexes',['rulesById','ruleByFile=new Map','ruleByFile.get(f)','processedDashboardRows%500','reportPerformance','Qualtrics Generate Report Performance'].every(x=>generator.includes(x)));
 check('Qualtrics concern history counts representative cycles and remains portable',['concernOccurrenceKey','classifyConcernHistory','canonicalConcernNames','commitConcernHistory','incrementConcernAppearances','queueConcernHistory','Appearance History','Concern Counts','coachMatch(rec,rule,reportDate,3)','Review Option</strong> = repeated concern despite related coaching'].every(x=>(generator+'\n'+read('qualtrics/insights.js')+'\n'+read('js/qualtrics-bridge.js')).includes(x))&&portable.includes('qualtrics_concern_history_'));
 check('Documented Coaching direct counts are person-first and diagnose unusable dates',read('js/calculations.js').includes("source==='documented_coaching') return true")&&workflow.includes('documentedCoachingDiagnostics')&&workflow.includes('no usable coaching date column was detected'));
 const coachingDiagnostics=read('js/coaching-diagnostics.js');
@@ -70,3 +70,4 @@ try{ const carrierWindow={}; new Function('window',carrier)(carrierWindow); cons
 try{ const scripts=[...generator.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/gi)].map(match=>match[1]).filter(source=>source.trim()); scripts.forEach(source=>new Function(source)); check('Qualtrics generator inline JavaScript parses',true,`${scripts.length} script(s)`); }catch(error){ check('Qualtrics generator inline JavaScript parses',false,error.message); }
 try{ new Function(read('tests/regression-tests.js')); check('regression JavaScript parses',true); }catch(error){ check('regression JavaScript parses',false,error.message); }
 if(failed) process.exit(1);
+

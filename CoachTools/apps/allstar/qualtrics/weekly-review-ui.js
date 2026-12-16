@@ -55,7 +55,7 @@
   function compactModel(model) {
     const {week,cutoff,scope,behindDays,queue,behaviors,needs,coaches,totals,ruleDetails,ruleCatalog,improvementPairs} = model;
     return {week,cutoff,scope,behindDays,queue,behaviors,needs,coaches,totals,ruleDetails,ruleCatalog,improvementPairs,
-      coachingSource:model.coachingSource,ruleGuidance:model.ruleGuidance};
+      coachingSource:model.coachingSource,ruleGuidance:model.ruleGuidance,opportunityEmails:model.opportunityEmails};
   }
   function mount(root, hooks = {}) {
     if (!root) throw new Error('Weekly Review requires a workspace element.');
@@ -224,7 +224,11 @@
       const model = engine.build({week:state.week,cutoff,scope:modelScope,settings:asSaved?.settings || conf,observations:all,events,roster,
         priorConcerns:input.priorConcerns,legacyAppearances:input.legacyAppearances || asSaved?.legacyAppearances,
         coachingSource:input.coachingSource || asSaved?.assessment?.coachingSource,ruleGuidance:input.ruleGuidance || asSaved?.assessment?.ruleGuidance});
-      if(hooks.manual)hooks.stage('Preparing coach and executive results…',94);
+      if(hooks.manual && hooks.opportunityEmails){
+        hooks.stage('Preparing coaching opportunity emails…',85);
+        model.opportunityEmails=await hooks.opportunityEmails(state.run,model);
+        if(!isCurrent(id)||!hooks.current())return;
+      }
       if(hooks.manual && !model.queue.length && !model.coaches.length)throw Error('No representatives in this scope. Review team, coach and minimum size.');
       const currentRows = all.filter(o => o.week === state.week);
       const owners = [...currentRows,...roster,...model.queue];
@@ -616,18 +620,19 @@
     }
     function report(edition, coach) {
       const to = state.recipients.get(getFocusKey(edition === 'executive' ? 'Leadership' : coach)) || '';
-      return edition === 'executive' ? emails.executive(state.model,{to}) : emails.coach(state.model,coach,{focus:getPlan(coach).filter(Boolean),to});
+      return edition === 'executive' ? emails.executive(state.model,{to}) : emails.coach(state.model,coach,
+        state.model.opportunityEmails ? {to} : {focus:getPlan(coach).filter(Boolean),to});
     }
     function getCurrentReport() { return report(state.reviewMode,state.emailCoach); }
     function renderEmail() {
-      const model = state.model, coaches = emails.reportableCoaches(model).map(c => c.coach);
+      const model = state.model, coaches = emails.emailCoachNames(model);
       if (!coaches.includes(state.emailCoach)) state.emailCoach = coaches.includes(state.coach) ? state.coach : coaches[0] || '';
       const isCoach = state.reviewMode === 'coach';
       const canReport = isCoach ? Boolean(state.emailCoach) : Boolean(coaches.length);
       const r = canReport ? getCurrentReport() : null;
-      const choices = isCoach ? model.queue.filter(o => o.coach === state.emailCoach).flatMap(row =>
+      const choices = isCoach && !model.opportunityEmails ? model.queue.filter(o => o.coach === state.emailCoach).flatMap(row =>
         row.cells.filter(c => emails.eligibleFocus(c)).map(c => [JSON.stringify([row.repId,c.behaviorId]),row.repName + ' · ' + (c.uncoveredRule || c.behavior)])) : [];
-      const plan = canReport && isCoach ? getPlan(state.emailCoach) : [];
+      const plan = canReport && choices.length ? getPlan(state.emailCoach) : [];
       const focus = isCoach && canReport && choices.length ? '<details class="wr-card" open><summary>Coach focus · up to three representatives</summary><div class="wr-focus">' +
         [0,1,2].map(i => {
           const selected = plan[i] || {};
@@ -638,7 +643,7 @@
         }).join('') + '</div></details>' : '';
       shell('<div class="wr-heading"><h2>Review and generate</h2>' + button('queue','Return to queue','wr-link') +
         '</div><p>' + h(scopeLabel(scope()) + ' · Week ending ' + state.week) + '</p><div class="wr-controls">' +
-        label('Email edition','<select data-field="edition">' + option('coach','Coach team email',state.reviewMode) + option('executive','Executive coach standings',state.reviewMode) + '</select>') +
+        label('Email edition','<select data-field="edition">' + option('coach','Coach team email',state.reviewMode) + option('executive',model.opportunityEmails?'Executive coaching opportunity review':'Executive coach standings',state.reviewMode) + '</select>') +
         (isCoach ? label('Coach','<select data-field="email-coach">' + coaches.map(name => option(name,name,state.emailCoach)).join('') + '</select>') : '') +
         label('Recipient (optional)','<input type="email" multiple data-field="recipient" value="' + h(r?.to || '') + '">') + '</div>' + focus +
         (r ? '<section class="wr-card"><h3>' + h(r.subject) + '</h3><pre class="wr-wording">' + h(r.text) + '</pre></section>' : empty('No coach has eligible results or coaching commitments for email. Review Check data in the queue.')) +
@@ -659,9 +664,9 @@
         note('Full queue workbook generated.'); return;
       }
       if (q('[data-field="recipient"]')?.reportValidity() === false) return;
-      const coaches = emails.reportableCoaches(m);
-      if (!coaches.length || (coach && !coaches.some(c=>c.coach===coach))) throw Error('No eligible coach in this scope.');
-      const reports = all ? [...coaches.map(c => report('coach',c.coach)),report('executive')] : [getCurrentReport()];
+      const coaches = emails.emailCoachNames(m);
+      if (!coaches.length || (coach && !coaches.includes(coach))) throw Error('No eligible coach in this scope.');
+      const reports = all ? [report('executive'),...coaches.map(c => report('coach',c))] : [getCurrentReport()];
       const r = reports[0];
       if (kind === 'export-email') download(r.filename,emails.eml(r,{time:stamp}),'message/rfc822');
       else {
@@ -993,7 +998,7 @@
           tab:'Weekly Review',view:'queue',page:0,columns:0,action:'',needCoach:'',search:'',multiple:false,lastNotice:'',selectedRep:'',selectedBehavior:'',reviewMode:'coach',emailCoach:''});
           await refresh();
           if(!state.model || !hooks.current())throw Error('Inputs changed. Generate the weekly report again.');
-          return emails.reportableCoaches(state.model).length>0;
+          return emails.emailCoachNames(state.model).length>0;
         },
         async showArchive(snap){
           const id=activity();

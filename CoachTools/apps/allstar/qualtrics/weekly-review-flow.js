@@ -196,6 +196,44 @@ globalThis.WeeklyFlow = (() => {
     }
     return {...sc,allowedCoaches:[...pulled.keys()].filter(c=>pulled.get(c).size>=audience.minPeople)};
   }
+  // Resolve the same checked rule/sheet pairs as Step 3. The original
+  // opportunity report owns all email metrics, grouping and ranking.
+  async function opportunityEmails(run,model){
+    const ids=new Set(run.ids), files=[], map=fileMap();
+    for(const file of tables()){
+      for(const id of ids)if(map.get(id)?.includes(file)){
+        files.push(file.ruleId===id ? file : {...file,ruleId:id});
+      }
+    }
+    const valid=()=>active===run && current();
+    const report=await calculateOpportunityReport({files,ids,team:run.team,audience:run.audience,current:valid});
+    if(!valid())throw Error('Inputs changed. Generate the weekly report again.');
+    if(!report)throw Error('Check the selected rules and source settings before generating emails.');
+    const editions=[];
+    if(!report.flagged.length)return editions;
+    function render(coach,rows){
+      const executive=coach==null, name=executive?'Executive':coach;
+      const title=name+' Coaching Opportunity Review';
+      // The classic renderer reads state.report synchronously for the date,
+      // population and rule catalog. Never leave it set across a yield.
+      const previous=state.report;
+      let html;
+      try{
+        state.report=report;
+        html=makeEmailHtml(title,rows,executive);
+      }finally{state.report=previous;}
+      editions.push({audience:executive?'executive':'coach',coach,week:run.week,cutoff:model.cutoff,
+        filename:sanitizeFile(name)+'_'+run.week+'.eml',subject:name+' - Coaching Opportunity Review - '+run.week,
+        html,text:WeeklyReviewEmails.opportunityText(html),included:rows.map(r=>({repId:r.repKey,ruleId:r.ruleId,coach:r.coach}))});
+    }
+    render(null,report.flagged);
+    for(const [coach,rows] of report.byCoach){
+      await allStarBridgeYield();
+      if(!valid())throw Error('Inputs changed. Generate the weekly report again.');
+      render(coach,rows);
+    }
+    return editions;
+  }
   async function generate(){
     if(running)return;
     const x=read();
@@ -323,7 +361,7 @@ globalThis.WeeklyFlow = (() => {
     for(const b of document.querySelectorAll('.tabBtn'))b.insertAdjacentHTML('afterbegin',
       '<svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="'+paths[b.dataset.tab]+'"/></svg>');
     const hooks={openIndividual:()=>switchTab('individual'),openTools:()=>switchTab('keyfiles'),invalidate};
-    live=QualtricsWeeklyReviewUI.mount($('weeklyReviewRoot'),{...hooks,manual:true,current,schedule,stage,modelScope,
+    live=QualtricsWeeklyReviewUI.mount($('weeklyReviewRoot'),{...hooks,manual:true,current,schedule,stage,modelScope,opportunityEmails,
       tracking(ids){proof=null;$('qtEvidence').replaceChildren();choose(new Set(ids));invalidate('Behavior settings saved. Regenerate the report.');},
       openHistory(s){pendingHistory=s;switchTab('history');}});
     history=QualtricsWeeklyReviewUI.mount($('weeklyArchiveRoot'),{...hooks,archiveOnly:true});

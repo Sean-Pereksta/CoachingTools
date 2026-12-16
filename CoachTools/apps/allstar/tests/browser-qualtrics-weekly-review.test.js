@@ -154,9 +154,12 @@ async function exercise(browser, embedded, portable=false) {
     const [managerWorkbook] = bundle.file(/\.xlsx$/);
     assertStandings(XLSX.read(await managerWorkbook.async('nodebuffer'), {type:'buffer'}));
     const subjects = new Set();
+    let coachBodies;
     for (const file of messages) {
       const bodies = emailParts(await file.async('string'));
-      if(/This week by rule/i.test(bodies[0])){
+      const isCoach=bodies[0].includes('Taylor Brooks Coaching Opportunity Review');
+      if(isCoach){
+        coachBodies=bodies;
         for(const body of bodies){
           assert.equal(body.split('how the caller is greeted').length,2);
           assert.doesNotMatch(body,/badMarkup|Private instructions|Hidden guidance/);
@@ -165,26 +168,24 @@ async function exercise(browser, embedded, portable=false) {
       }
       for (const body of bodies) {
         assert.doesNotMatch(body,/caught up|No needs due/i);
-        assert.match(body,/1 rep · 1 need/);
-        assert.match(body,/average improvement after coaching/i);
-        assert.match(body,gain);
-        if (/Coaching coverage by behavior/i.test(bodies[0])) {
-          const text = body.replace(/<[^>]+>/g,' ');
-          assert.match(text,/recent coaching/i);
-          assert.match(text,/\b50(?:\.0)?%/);
-          assert.match(text,/\b1\s*\/\s*2\b/);
-        }
+        // One person with one of two flags covered = 100% on the original
+        // rep metric. The manager workbook still shows 50% by flag.
+        assert.match(body,/Overall Coaching Rate[\s\S]*?100\.0%/i);
+        assert.match(body,/Representatives Identified[\s\S]*?Team strength/);
+        assert.doesNotMatch(body,/This week by rule|5-week completion|Average improvement after coaching/i);
+        if(isCoach){
+          assert.match(body,/Reps Needing Coaching[\s\S]*?Average of Reps Not Coached[\s\S]*?Has Been Coached[\s\S]*?Coached Average/);
+          assert.match(body,/Latest matching coaching/);
+        }else assert.match(body,/Executive Coaching Opportunity Review[\s\S]*?Coach Summary/);
         assert.doesNotMatch(body,/Jo Bell|Pull evidence:|Name Audit\.csv|Caller Name\.csv|Rule version /i);
       }
-      subjects.add(/This week by rule/i.test(bodies[0]) ? 'coach' :
-        /Coaching coverage by behavior/i.test(bodies[0]) ? 'executive' : 'unknown');
+      subjects.add(isCoach ? 'coach' : 'executive');
     }
     assert.deepEqual(subjects,new Set(['coach','executive']));
     await app.locator('[data-act="queue"]').first().click();
     await app.locator('[data-act="email"]').click();
-    assert.match(await app.locator('.wr-wording').innerText(),/\+20(?:\.0)?\s*pp/i);
-    assert.deepEqual(await app.locator('[data-field="focus"]').first().locator('option:not([value=""])').allTextContents(),
-      ['Morgan Reed · Name below target'],'Only the uncovered rule qualifies, despite a shared behavior with a monitored rule');
+    assert.match(await app.locator('.wr-wording').innerText(),/Overall Coaching Rate/);
+    assert.equal(await app.locator('[data-field="focus"]').count(),0,'The original ranking chooses the top three');
     const download = page.waitForEvent('download');
     await app.locator('[data-act="export-package"]').click();
     const archive = await JSZip.loadAsync(await fs.readFile(await (await download).path()));
@@ -192,6 +193,7 @@ async function exercise(browser, embedded, portable=false) {
     const eml = names.find(name => name.endsWith('.eml')), excel = names.find(name => name.endsWith('.xlsx'));
     assert.ok(eml && excel, 'The coach package includes a message and its offline workbook');
     assert.match(await archive.file(eml).async('string'), /multipart\/alternative/i);
+    assert.deepEqual(emailParts(await archive.file(eml).async('string')),coachBodies);
     const wb = XLSX.read(await archive.file(excel).async('nodebuffer'), {type:'buffer'});
     assertStandings(wb);
     assert.ok(wb.SheetNames.some(name => XLSX.utils.sheet_to_csv(wb.Sheets[name]).includes('Morgan Reed')));
@@ -249,6 +251,10 @@ async function exercise(browser, embedded, portable=false) {
     await app.locator('[data-act="email"]').waitFor();
     assert.equal(await app.locator('[data-rule-group]').count(),1);
     await assertManagerTable(app,true);
+    await app.locator('[data-act="email"]').click();
+    assert.match(await app.locator('.wr-wording').innerText(),/Overall Coaching Rate\s+0\.0%/);
+    assert.doesNotMatch(await app.locator('.wr-wording').innerText(),/how the caller is greeted/);
+    await app.locator('[data-act="queue"]').first().click();
     assert.match(await app.innerText(),/No record met the saved matching conditions/);
     // Recording a session for one rule must update the generated report,
     // without replacing the archived two-rule assessment.
@@ -291,6 +297,12 @@ async function exercise(browser, embedded, portable=false) {
     await frame.locator('#weeklyArchiveRoot').getByRole('button',{name:'Morgan Reed',exact:true}).waitFor();
     assert.match(await frame.locator('#weeklyArchiveRoot section.wr-comparison').innerText(),/\+20(?:\.0)?\s*pp/i);
     await assertManagerTable(frame.locator('#weeklyArchiveRoot'));
+    const savedView=frame.locator('#weeklyArchiveRoot');
+    await savedView.locator('[data-act="email"]').click();
+    const savedDownload=page.waitForEvent('download');
+    await savedView.locator('[data-act="export-email"]').click();
+    assert.deepEqual(emailParts(await fs.readFile(await (await savedDownload).path(),'utf8')),coachBodies,
+      'The original coach email survives an archive restore with the source files removed');
     assert.deepEqual(errors, []);
   } catch(error){
     console.error(errors,await frameDebug(page));throw error;

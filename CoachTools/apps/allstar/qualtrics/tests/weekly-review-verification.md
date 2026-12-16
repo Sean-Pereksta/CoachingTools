@@ -1,6 +1,16 @@
 # Weekly Review verification
 
-The Saturday, December 12 fixture uses fictional representatives and coaches. Each email in `../samples/` comes from the same renderer and MIME encoder used by Weekly Review.
+## Coaching Opportunity Review emails
+
+Generate Email Files uses the original Coaching Opportunity Review metrics and layout. Overall Coaching Rate counts each identified representative once, with credit for a match on any rule. Individual rule rows still show the separate matches and gaps. The Representatives Identified card includes its five color bands. Priority and success lists contain up to three people each.
+
+Linked KPIs compare the latest three measured weeks with the preceding three. Each KPI has its own average. The manager dashboard and workbook continue to show weekly needs, coverage by flag, and improvement after coaching.
+
+Run `node ../../tests/browser-qualtrics-classic-email.test.js` to exercise the live ZIP on fictional CSVs. Set `QUALTRICS_SAMPLE_EML_PATH` to save the unsent coach message. The test checks 7 of 10 reps coached, the 10–14 band, three needs, three successes, and all six headers. It verifies the uncoached average, coached average and change for Cash Appointment Rate, Wiper Rate and Call Quality.
+
+## Manager dashboard and older saved weeks
+
+The Saturday, December 12 fixture uses fictional representatives and coaches. The messages in `../samples/` are regression fixtures for saved assessments that predate the return to Coaching Opportunity Review.
 
 | Coach | On time / due | Late | Open in five weeks | Overdue reps | Overdue needs | Oldest |
 |---|---:|---:|---:|---:|---:|---:|

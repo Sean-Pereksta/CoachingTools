@@ -70,15 +70,16 @@ if(process.argv.includes('--benchmark')){
   process.exit(0);
 }
 if(baselineMode){console.log(JSON.stringify({hashes,bytes:outputs.map(value=>Buffer.byteLength(value)),elapsedMs:Math.round(performance.now()-started)},null,2));process.exit(0);}
-// Captured from the unchanged generator at e317d2162dfe3a0a67a05a107c37928a524e2075.
+// Baseline with the color key inside the identified count. The classic
+// six-column tables remain byte-identical to the e317d2162dfe fixture.
 const expectedHashes=[
-  'f562fb4a401206d86c1fda281a15e260c405029673811b0e9b4f709086d16c51',
-  '1c3fb5f6fcc492d05159f3d8665763799d62341e2207705e6ba86562aa30533c',
-  'a891410637588b3b04fbb0811c7cad5ca62f9daf937b098468ae529fa43a522f',
-  'aa018430a38c5776fce6609370cf3660c66a58644da7aa6585be21a177d9f516',
-  '40bd9683fd82651284998d518d01ea5ba140a8c63bbf2e551e8d7b8efae10fa6',
-  '6426fa9a4f35ce250f55f663f1c87e0626d10e9b84d2965dea657bae37b13acf',
-  'e76a21abf61fd64622d8a60d0154a7c39497b3605388a1062051d0d9671e4b6f'
+  'd3cf22f5188046ad82ba2426ed8e24efc83147a7814dd3b44db307e5c0e21339',
+  '54c610341184d67432bfcada71d021bc56dde80f20fbf0d5227357b123741a13',
+  '9e27e7ffb5014c5da35a367e968cc67c75120e2bb2dfcc44cbd82e75133eda92',
+  '7837aed353dfb0f67dd03a871d42045fa3ed4fc0be3c50a713b3375822a6aaae',
+  'af61afbe2e36037d2cbab137eda191109cdaecef1aae63c2348cb172e0766256',
+  'f57ca08824f38a6ba12f20f72a3bcd8e1542473310366dcffb4dbd489a000e0f',
+  'f40dee072eb2809196c55dc6164e6fecc0e023b0ce999d2feb2b26f2fa9809aa'
 ];
 assert.deepEqual(hashes,expectedHashes,'The executive and every coach email must remain byte-identical after performance changes.');
 assert.match(outputs[0],/Quality &lt;Assurance&gt;/,'real report labels are escaped');
