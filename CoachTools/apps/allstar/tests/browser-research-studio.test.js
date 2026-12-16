@@ -54,8 +54,8 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
   await click('run');
   assert.match(await p.locator('#ri-finding').innerText(),/1 eligible/);
   await field('keys.0').selectOption('coach');
-  assert.match(await p.locator('#ri-chart-fields').innerText(),/Coach on activity[\s\S]*Example point/);
-  assert.match(await p.locator('#ri [data-k=chartSeries] option:checked').innerText(),/Coach on activity/);
+  assert.match(await p.locator('#ri-chart-fields').innerText(),/Most recent coach[\s\S]*Example point/);
+  assert.match(await p.locator('#ri [data-k=chartSeries] option:checked').innerText(),/Most recent coach/);
   assert.match(await p.locator('#ri-data').innerText(),/\+3\.2 pp/);
   await click('save');await p.waitForFunction(()=>document.querySelector('#ri [role=status]').textContent.startsWith('Saved'));
   await click('detail','0');assert.match(await p.locator('#ri dialog').innerText(),/2 gaps/);await click('dismiss');
@@ -933,6 +933,28 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
  await applyNumber();await p.locator('#ri h1').filter({hasText:'No groups match'}).waitFor();
  await click('clearValues');assert.match(await gridText(),/Alex Cole/);
  }
+ // A transfer after the matching session should survive a separate ID collision.
+ await p.reload();await p.waitForFunction(()=>state.startup.completed);await loadWeeklyData();
+ await p.evaluate(()=>{
+   const {headers,rows}=state.data.documented_coaching;
+   headers.push('Employee ID');
+   rows[0]['Employee ID']=42;
+   Object.assign(rows[1],{'Employee ID':' 42 ',Coach:'New Team','Coaching Date':'2026-11-30'});
+   rows[2]['Employee ID']='101';
+   rows.push({...rows[2],'Employee ID':'102','Session ID':'other'});
+   bumpVersion('data');
+ });
+ await p.locator('[data-as-section="Research"]').first().click();
+ await click('start','impact');await click('newType');await field('draft.name').fill('Transfer check');
+ await field('draft.terms').fill('Appointment Rate');await click('saveType');
+ await p.locator('[data-find="0"]').fill('Cash');await p.locator('#ri .ri-options button').filter({hasText:'Cash / Consumer Appointment Rate'}).first().click();
+ await field('start').fill('2026-11-01');await field('end').fill('2026-11-30');
+ await field('controls').check();await field('complete').check();await click('run');
+ await p.locator('#ri-data').waitFor();
+ assert.match(await p.locator('#ri-finding').innerText(),/1 eligible/);
+ await field('keys.0').selectOption('coach');
+ assert.match(await p.locator('#ri-data').innerText(),/New Team/);
+ await click('exclusions');assert.match(await p.locator('#ri dialog').innerText(),/Jane Smith[\s\S]*Employee ID/);
  assert.deepEqual(errors,[]);console.log('Research studio browser checks passed.');
  }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});
