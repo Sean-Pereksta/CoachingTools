@@ -128,7 +128,7 @@ function browser(config = fixture(), savedReports = config ? [config] : []) {
     Object.defineProperty(get(id), 'files', { configurable: true, value: files });
     event(id, 'change');
   }
-  return { document, get, event, upload, storage, downloads, exports, window, resumeChecklist };
+  return { document, get, event, upload, storage, downloads, exports, window, resumeChecklist, books };
 }
 
 async function waitFor(condition, reason) {
@@ -191,6 +191,23 @@ test('runs routed workbooks and dated shared stats after approving a suggested m
   assert.match(app.get('rankings').textContent, /\+500 pts/);
   assert.match(app.get('issues').textContent, /outside its date range/);
 
+  const find = () => app.get('rankings').querySelector('[aria-label*="Able, Ada · Correctives"]');
+  find().click();
+  const search = app.document.querySelector('dialog input');
+  search.value = 'Cato';
+  search.dispatchEvent(new app.window.Event('input'));
+  assert.match(app.document.querySelector('dialog').textContent, /No matching names/);
+  search.value = 'bender';
+  search.dispatchEvent(new app.window.Event('input'));
+  app.document.querySelector('dialog button').click();
+  assert.match(find().textContent, /Bran Bender/);
+  assert.doesNotMatch(app.get('winners').textContent, /Able, Ada/);
+  app.event('export-results', 'click');
+  assert.ok(app.downloads.pop().book['Stat Detail'].rows.some(row => row[1] === 'Able, Ada'
+    && row[2] === 'Correctives' && row[3] === 1 && row[7] === 'Bran Bender'));
+  find().click();
+  [...app.document.querySelectorAll('dialog button')].find(button => button.textContent === 'Undo match').click();
+  assert.match(find().textContent, /Missing/);
   app.event('export-results', 'click');
   assert.equal(app.downloads[0].filename, 'back-office-service.xlsx');
   assert.equal(app.downloads[0].book.Winners.rows.length, 3);
@@ -200,6 +217,32 @@ test('runs routed workbooks and dated shared stats after approving a suggested m
   assert.equal(app.get('results').hidden, true);
   app.event('nav-run', 'click');
   assert.equal(app.get('results').hidden, false);
+});
+
+test('workbook dropdown limits sheets to the chosen sample in both editors', async () => {
+  const app = browser();
+  app.books[1].SheetNames.push('Another sheet');
+  app.books[1].Sheets['Another sheet'] = app.books[1].Sheets.Results;
+  app.event('open-build', 'click');
+  app.upload('files', [sample('Rosters.xlsx', 0), sample('Metrics.xlsx', 1)]);
+  await waitFor(() => !app.get('add-files').disabled, 'samples ready');
+  const field = name => [...app.get('editor').querySelectorAll('label')]
+    .find(label => label.firstChild.textContent === name).querySelector('select');
+  function choose(name, value) {
+    const control = field(name);
+    control.value = value;
+    control.dispatchEvent(new app.window.Event('change'));
+  }
+  for (const step of ['teams', 'scoring']) {
+    if (step === 'scoring') app.event('editor-scoring', 'click');
+    choose('Sample workbook', 'Metrics.xlsx');
+    assert.deepEqual([...field('Worksheet').children].map(opt => opt.value), ['', 'Results', 'Another sheet']);
+    choose('Worksheet', 'Another sheet');
+    assert.equal(field('Worksheet').value, 'Another sheet');
+    choose('Sample workbook', 'Rosters.xlsx');
+    assert.deepEqual([...field('Worksheet').children].map(opt => opt.value), ['', 'Service November']);
+    assert.equal(field('Worksheet').value, '');
+  }
 });
 
 test('picks an actual roster cell, persists its mapping, and round-trips report JSON', async () => {
@@ -357,4 +400,26 @@ test('keeps dates for latest values and preserves stored headings while switchin
     assert.equal(rule.contains(heading), true);
     assert.equal(!!heading.closest('[hidden]'), value === 'none');
   }
+});
+
+test('a source outside matching tolerance can fill one team cell without changing the other team', () => {
+  const config = fixture();
+  config.teams[0].statIds = ['cash'];
+  config.teams.push({ ...config.teams[0], id: 'other', name: 'Other' });
+  config.stats[0].aggregate = 'average';
+  const prepared = core.prepareRun(config, {
+    rosters: { service: ['Ada Able'], other: ['Ada Able'] },
+    rows: { cash: [
+      { name: 'Unrelated Person', numerator: 3, denominator: 4 },
+      { name: 'Unrelated Person', numerator: 1, denominator: 4 },
+      { name: 'Invalid Ratio', numerator: 1, denominator: 0 }
+    ] }
+  });
+  const scores = prepared.scoreSources.get('cash');
+  assert.equal(scores.size, 1);
+  const key = core.scoreCellKey('service', prepared.people[0].id, 'cash');
+  const report = core.buildReport(prepared, {}, new Map([[key, scores.keys().next().value]]));
+  assert.equal(report.teams[0].rows[0].metrics.cash.value, 0.5);
+  assert.equal(report.teams[1].rows[0].metrics.cash.missing, true);
+  assert.equal(core.buildReport(prepared).teams[0].rows[0].metrics.cash.missing, true);
 });

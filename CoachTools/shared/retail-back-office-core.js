@@ -367,6 +367,7 @@
 
     const people = [...byKey.values()];
     const statRows = new Map();
+    const scoreSources = new Map();
     for (const stat of stats) {
       const rows = getRows(input.rows, stat.id);
       if (!Array.isArray(rows)) throw new Error('The source for ' + stat.name + ' could not be loaded.');
@@ -409,9 +410,15 @@
         }
         addGroup(groups, key, name, { ...row, date, order });
       }
+      // Keep compact, date-filtered scores even for names outside matching tolerance.
+      const scores = new Map();
+      scoreSources.set(stat.id, scores);
+      const phrases = parsePhrases(stat.phrases);
       const matches = [];
       let unmatched = 0;
       for (const [key, group] of groups) {
+        const value = measure(stat, group.rows, phrases);
+        if (value != null) scores.set(key, { name: group.first, value, count: group.rows.length });
         const person = byKey.get(key);
         if (person && exactIds.has(person.id)) {
           matches.push({ personId: person.id, rows: group.rows });
@@ -431,7 +438,7 @@
       if (unmatched) diagnostics.push(stat.name + ' skipped ' + unmatched + ' name(s) outside the matching tolerance.');
       statRows.set(stat.id, matches);
     }
-    return { config, teams, stats, statRows, people, reviews, diagnostics };
+    return { config, teams, stats, statRows, scoreSources, people, reviews, diagnostics };
   }
 
   function numericValue(value) {
@@ -507,7 +514,11 @@
     return sorted;
   }
 
-  function buildReport(prepared, decisions = {}) {
+  function scoreCellKey(teamId, personId, statId) {
+    return JSON.stringify([teamId, personId, statId]);
+  }
+
+  function buildReport(prepared, decisions = {}, corrections = new Map()) {
     const { teams, stats, statRows, reviews, people } = prepared;
     const diagnostics = [...prepared.diagnostics];
     const selected = new Map();
@@ -556,7 +567,10 @@
         for (const stat of assigned) {
           const values = measures.get(stat.id);
           for (const row of rows) {
-            const value = values.get(row.id) ?? null;
+            const original = values.get(row.id);
+          const key = corrections.get(scoreCellKey(team.id, row.id, stat.id));
+          const source = original == null && key ? prepared.scoreSources.get(stat.id)?.get(key) : null;
+          const value = original ?? source?.value ?? null;
             const missing = value == null;
             let points = 0;
             if (missing && stat.missing === 'penalty') points = stat.missingPoints;
@@ -564,7 +578,8 @@
               points = stat.awardEffect === 'penalty' ? stat.awardPoints : -stat.awardPoints;
             }
             row.metrics[stat.id] = { value, rank: null, points, missing };
-            if (!missing) row.observed += 1;
+            if (source) row.metrics[stat.id].sourceName = source.name;
+          if (!missing) row.observed += 1;
           }
           if (stat.scoring === 'rank') {
             rankRows(rows.filter(row => !row.metrics[stat.id].missing), row => row.metrics[stat.id].value,
@@ -595,7 +610,7 @@
 
   const api = {
     VERSION, createConfig, createTeam, createStat, normalizeConfig, validateConfig,
-    normalizeName, normalizeDate, parsePhrases, prepareRun, buildReport, findChoices
+    normalizeName, normalizeDate, parsePhrases, prepareRun, buildReport, scoreCellKey, findChoices
   };
   root.RetailBackOfficeCore = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

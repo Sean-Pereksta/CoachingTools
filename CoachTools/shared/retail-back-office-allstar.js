@@ -54,6 +54,7 @@
     busy: false,
     dirty: false,
     prepared: null,
+    corrections: new Map(),
     report: null,
     reviewPage: 0,
     decisions: new Map(),
@@ -259,6 +260,7 @@
   function clearOutcome() {
     status('run', '');
     state.prepared = null;
+    state.corrections.clear();
     state.report = null;
     state.runConfig = null;
     $('review').hidden = true;
@@ -693,6 +695,81 @@
     return card;
   }
 
+  function lookupScore(team, rep, stat, trigger) {
+    const dialog = element('dialog', null, 'rbo-picker');
+    dialog.setAttribute('aria-label', 'Find a score for ' + rep.name);
+    dialog.style.cssText = 'width:min(540px,92vw);height:auto;max-height:85vh;padding:20px;overflow:auto';
+    const key = core.scoreCellKey(team.id, rep.id, stat.id);
+    const scores = state.prepared.scoreSources.get(stat.id);
+    const source = stat.source;
+    const dataset = source.kind === 'stored' ? choiceLabel(source.dataset) : source.workbookContains || 'Uploaded workbooks';
+    const search = element('input');
+    search.type = 'search';
+    search.placeholder = 'Search by first or last name';
+    search.setAttribute('aria-label', 'Search source names');
+    const list = element('div');
+    list.style.cssText = 'display:grid;gap:6px;max-height:42vh;overflow:auto';
+    const note = element('p', '', 'rbo-muted');
+    note.setAttribute('role', 'status');
+    function action(label, handler) {
+      const button = element('button', label, 'rbo-secondary');
+      button.type = 'button';
+      button.addEventListener('click', handler);
+      return button;
+    }
+    function apply(selected) {
+      const next = new Map(state.corrections);
+      if (selected == null) next.delete(key);
+      else next.set(key, selected);
+      try {
+        const report = core.buildReport(state.prepared, Object.fromEntries(state.decisions), next);
+        state.corrections = next;
+        state.report = report;
+        dialog.close();
+        renderResults(report);
+        status('run', 'Rankings updated for ' + team.name + '.');
+        const target = Array.from($('rankings').querySelectorAll('[data-score-cell]'))
+          .find(button => button.dataset.scoreCell === key);
+        target?.focus();
+      } catch (error) {
+        note.textContent = error.message;
+      }
+    }
+    function filter() {
+      const terms = search.value.toLowerCase().split(/[\s,]+/).filter(Boolean);
+      const options = [];
+      let count = 0;
+      for (const [id, item] of scores) {
+        const name = item.name.toLowerCase();
+        if (!terms.every(term => name.includes(term))) continue;
+        count++;
+        if (options.length < 50) options.push(action(item.name + ' · ' + displayValue(item, stat)
+          + ' · ' + item.count + (item.count === 1 ? ' row' : ' rows'), () => apply(id)));
+      }
+      note.textContent = !scores.size ? 'No usable scores for this rule and date range.'
+        : !count ? 'No matching names.' : count > 50 ? 'Showing 50 of ' + count + '. Type more to narrow the list.'
+        : 'Select a score to apply it to this cell for this run only.';
+      list.replaceChildren(...options);
+      list.scrollTop = 0;
+    }
+    const label = element('label', 'Source name', 'rbo-field');
+    label.append(search);
+    dialog.append(element('h3', rep.name + ' · ' + stat.name),
+      element('p', [team.name, dataset, source.sheetName].filter(Boolean).join(' · '), 'rbo-muted'),
+      label, note, list);
+    if (state.corrections.has(key)) dialog.append(action('Undo match', () => apply(null)));
+    dialog.append(action('Cancel', () => dialog.close()));
+    dialog.addEventListener('close', () => {
+      dialog.remove();
+      if (trigger.isConnected) trigger.focus();
+    });
+    search.addEventListener('input', filter);
+    $('results').append(dialog);
+    filter();
+    dialog.showModal();
+    search.focus();
+  }
+
   function teamRanking(team) {
     const section = element('section', null, 'rbo-ranking');
     section.append(element('h3', team.name + ' rankings'));
@@ -721,7 +798,16 @@
         const cell = element('td', displayValue(metric, stat), 'rbo-number');
         if (metric) {
           const parts = [];
-          if (metric.missing) parts.push('Missing');
+          if (metric.missing || metric.sourceName) {
+            const find = element('button', metric.missing ? 'Missing · Find score' : 'Matched · ' + metric.sourceName, 'rbo-secondary');
+            find.type = 'button';
+            find.dataset.scoreCell = core.scoreCellKey(team.id, rep.id, stat.id);
+            find.setAttribute('aria-label', find.textContent + ' for ' + rep.name + ' · ' + stat.name);
+            find.addEventListener('click', () => lookupScore(team, rep, stat, find));
+            if (metric.missing) cell.textContent = '';
+            else cell.append(element('br'));
+            cell.append(find);
+          }
           if (metric.rank != null) parts.push('Rank ' + metric.rank);
           parts.push(displayPoints(metric.points) + ' pts');
           cell.append(element('small', parts.join(' · '), 'rbo-muted'));
@@ -758,7 +844,7 @@
       if (!xlsx) throw Error('The Excel reader could not load.');
       const winners = [['Team', 'Winner', 'Total points', 'Tie']];
       const rankings = [['Team', 'Place', 'Representative', 'Total points', 'Winner', 'Stats with a value']];
-      const detail = [['Team', 'Representative', 'Stat', 'Value', 'Stat rank', 'Points applied', 'Missing']];
+      const detail = [['Team', 'Representative', 'Stat', 'Value', 'Stat rank', 'Points applied', 'Missing', 'Manual source name']];
       const percentRows = [];
       for (const team of report.teams) {
         for (const rep of team.winners) winners.push([team.name, rep.name, rep.total, team.winners.length > 1 ? 'Yes' : 'No']);
@@ -768,7 +854,7 @@
             const metric = rep.metrics[stat.id];
             if (!metric) continue;
             if (!metric.missing && percentStat(stat)) percentRows.push(detail.length + 1);
-            detail.push([team.name, rep.name, stat.name, metric.value, metric.rank, metric.points, metric.missing ? 'Yes' : 'No']);
+            detail.push([team.name, rep.name, stat.name, metric.value, metric.rank, metric.points, metric.missing ? 'Yes' : 'No', metric.sourceName || '']);
           }
         }
       }

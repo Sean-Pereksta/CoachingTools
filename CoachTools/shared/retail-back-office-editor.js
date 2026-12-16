@@ -479,15 +479,47 @@
     }
 
     function workbookControls(source, stat, id) {
-      const matchedBooks = usableBooks.filter(book => matchesWorkbook(book, source));
-      const examples = (matchedBooks.length ? matchedBooks : usableBooks).flatMap(book => book.sheets.map(sheet => sheet.name));
-      const basename = withSuggestions(input(source.workbookContains,
-        value => patch(source, 'workbookContains', value), { placeholder: 'Retail Roster' }),
-      usableBooks.map(book => filenameStem(book.name)));
-      const sheetName = withSuggestions(input(source.sheetName, value => patch(source, 'sheetName', value),
-        { placeholder: 'Roster' }), examples);
-
+      const basename = input(source.workbookContains, value => {
+        patch(source, 'workbookContains', value);
+        syncSamples();
+      }, { placeholder: 'Retail Roster' });
+      const sheetName = input(source.sheetName, value => {
+        patch(source, 'sheetName', value);
+        sheets.value = sheetsList().includes(value) ? value : '';
+      }, { placeholder: 'Roster' });
+      const books = choices([['', 'Choose a sample workbook'], ...usableBooks.map(book => [book.name, book.name])],
+        '', value => {
+          if (!value) return syncSamples();
+          source.workbookContains = value;
+          const book = usableBooks.find(item => item.name === value);
+          if (!book.sheets.some(sheet => matchesSheet(sheet, source))) source.sheetName = '';
+          notify();
+          render(id + '-sample-sheet');
+        });
+      const sheets = focusKey(choices([], '', value => {
+        if (!value) return syncSamples();
+        source.sheetName = value;
+        source.sheetMode = 'exact';
+        notify();
+        render(id + '-sample-sheet');
+      }), id + '-sample-sheet');
+      function sheetsList() {
+        return usableBooks.find(book => book.name === books.value)?.sheets.map(sheet => sheet.name) || [];
+      }
+      function syncSamples() {
+        const matches = usableBooks.filter(book => matchesWorkbook(book, source));
+        const exact = matches.find(book => fold(book.name) === fold(source.workbookContains));
+        books.value = exact?.name || (source.workbookContains && matches.length === 1 ? matches[0].name : '');
+        const names = sheetsList();
+        sheets.disabled = !names.length;
+        sheets.replaceChildren(node('option', { value: '', textContent: names.length ? 'Choose a worksheet' : 'Select a workbook first' }),
+          ...names.map(name => node('option', { value: name, textContent: name })));
+        sheets.value = names.includes(source.sheetName) ? source.sheetName : '';
+      }
+      syncSamples();
       return [
+        ...(usableBooks.length ? [node('div', { className: 'rbo-grid' },
+          field('Sample workbook', books), field('Worksheet', sheets))] : []),
         node('div', { className: 'rbo-grid' },
           field('Workbook name contains', basename, 'Use a part of the file name that stays the same each period.'),
           field('Match the worksheet name', choices([['exact', 'Exactly'], ['contains', 'If it contains this text']],
