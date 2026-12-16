@@ -50,6 +50,31 @@
     return /^\d{4}-\d{2}-\d{2}$/.test(event.nextCheck||'') && event.nextCheck>event.date ? event.nextCheck :
       num(days) && days>=0 ? shift(event.date,Math.floor(days)) : '';
   }
+  const coachingTitle=(thisWeek,date)=>thisWeek?'Coaching due this week':'Coach this week · Overdue since '+date;
+  const followTitle='Follow-up due this week';
+
+  // Saved reviews contain the original action text in both views. Refresh only
+  // the display copy, without reassessing the saved week against newer records.
+  function forDisplay(review){
+    const oldFirst='Coach today · Due ';
+    const dates=new Set(Array.from({length:7},(_,i)=>shortDate(shift(review.week,-i))));
+    function update(row){
+      if(row.title?.startsWith(oldFirst)){
+        const date=row.title.slice(oldFirst.length);
+        return {...row,title:coachingTitle(row.streak===2 || row.days?.at(-1)?.due,date)};
+      }
+      if(row.title==='Follow up today' || row.title==='Follow-up overdue'){
+        const due=row.detail?.match(/ Follow-up due ([A-Za-z]+ \d{1,2})\.$/);
+        if(due && dates.has(due[1]))return {...row,title:followTitle,detail:row.detail.slice(0,due.index)};
+        if(row.title==='Follow up today')return {...row,title:'Follow up this week'};
+      }
+      return row;
+    }
+    return {...review,teams:review.teams.map(team=>({...team,
+      rules:team.rules.map(rule=>({...rule,rows:rule.rows.map(update)})),
+      people:team.people.map(person=>({...person,history:person.history.map(update)}))
+    }))};
+  }
   function assess({points,events,unknown},current,group,person,dates,cutoff,prior,settings){
     const week=dates.at(-1), firstWeek=dates[0];
     const flags=runs(points), lastRun=flags.at(-1)||[];
@@ -160,7 +185,7 @@
     }else if(!last && responseUnknown){
       action(4,'info','Verify the record',current.checkIssue || 'Confirm the coaching source before assigning a gap.');
     }else if(!last && firstDue){
-      action(change<0?0:1,'urgent','Coach today · Due '+shortDate(firstDue),
+      action(change<0?0:1,'urgent',coachingTitle(firstDue===week,shortDate(firstDue)),
         change<0?'Results worsened. Practice this behavior on two calls.':'This concern repeated without a matching session.');
     }else if(!last){
       action(4,'info',repeat?'Returning concern':'New concern',repeat || 'Cover this now. The first week carries no coaching gap.');
@@ -169,11 +194,12 @@
     }else if(realSessions.length>=3 && delta<0){
       action(1,'review','Review potential corrective','Results declined after repeated coaching. Review the plan and documentation.');
     }else if(pending && pending<=cutoff && !responseUnknown){
-      action(2,'urgent',pending===cutoff?'Follow up today':'Follow-up overdue',
-        (delta>0?'Improving, still flagged. ':delta<0?'Results worsened. ':'Check a new call. ')+
-        (extra || metGoal ? other+' ' : '')+'Follow-up due '+shortDate(pending)+'.');
+      const overdue=pending<shift(week,-6);
+      action(2,'urgent',overdue?'Follow-up overdue':followTitle,
+        (delta>0?'Improving, still flagged.':delta<0?'Results worsened.':'Check a new call.')+
+        (extra || metGoal ? ' '+other : '')+(overdue?' Follow-up due '+shortDate(pending)+'.':''));
     }else if(last.date<recentStart && !lastCheck && firstDue && !responseUnknown){
-      action(2,'urgent','Follow up today','The last match predates this run. Check the continued concern.');
+      action(2,'urgent','Follow up this week','The last match predates this run. Check the continued concern.');
     }else if(delta<0){
       action(3,'review','Revisit the approach','The measure fell after coaching. Observe another call and adjust the plan.');
     }else if(delta>0 || change>0){
@@ -237,7 +263,7 @@
     }
     return {week,cutoff,teams:reviews.sort((a,b)=>a.coach.localeCompare(b.coach))};
   }
-  const api={build};
+  const api={build,forDisplay};
   root.WeeklyRuleReview=api;
   if(typeof module==='object'&&module.exports)module.exports=api;
 })(globalThis);

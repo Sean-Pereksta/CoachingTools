@@ -838,7 +838,7 @@
     }
     async function archivedAssessment(s) {
       const original = s.assessment?.queue ? s.assessment : null;
-      if (original?.byRuleReview) return original;
+      if (original?.byRuleReview) return {...original,byRuleReview:global.WeeklyRuleReview.forDisplay(original.byRuleReview)};
       const cutoff = s.cutoff || s.week;
       const config = s.settings || {}, rows = arr(s.observations);
       const restored = original || compactModel(engine.build({

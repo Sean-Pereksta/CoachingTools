@@ -4,6 +4,7 @@ const model=require('../qualtrics/weekly-review-model');
 const review=require('../qualtrics/weekly-review-by-rule');
 require('../qualtrics/weekly-review-emails');
 const mail=require('../qualtrics/weekly-review-rule-mail');
+const leadership=require('../qualtrics/weekly-review-leadership');
 const week='2026-12-12';
 const day=n=>new Date(Date.parse(week)+n*86400000).toISOString().slice(0,10);
 const base={repName:'Sarah Miller',repId:'1',behaviorId:'offers',coach:'Taylor',team:'Retail',goal:50,unit:'%',denominator:20,historyAvailable:true};
@@ -30,13 +31,49 @@ test('First qualified week is new. Only a second consecutive flag creates a gap.
   assert.match(mail.summary(first),/First report/);
   const two=team([score(-1,48),now]).rules[0];
   assert.deepEqual([two.due,two.onTime,two.longest],[1,0,2]);
-  assert.match(two.rows[0].title,/Coach today/);
+  assert.equal(two.rows[0].title,'Coaching due this week');
   assert.equal(team([score(-1,48),{...now,denominator:0}]),undefined);
   const gap=team([score(-2,48),score(-1,49,true,{minSample:30}),now]).rules[0];
   assert.equal(gap.due,0);
   const unknown=team([score(-1,48),score(0,0,true,{historyAvailable:false})],[coaching(-2,{ruleMatches:[{topicVerified:false,ruleId:'wiper'}]})]);
   assert.equal(unknown.rules[0].due,0);
   assert.match(unknown.rules[0].rows[0].title,/Verify/);
+});
+test('Coach, executive and rep history use the report week and preserve genuinely overdue dates',()=>{
+  const data=[score(-2,49),score(-1,47),score(0,45)];
+  const current=team(data.slice(1));
+  const late=team(data);
+  for(const [t,expected] of [[current,'Coaching due this week'],[late,'Coach this week · Overdue since Dec 5']]){
+    for(const html of [mail.summary(t),mail.history(t,'Rep1',{popup:true}),leadership.render({week,teams:[t]})]){
+      assert.ok(html.includes(expected));
+      assert.doesNotMatch(html,/today/i);
+    }
+  }
+  for(const offset of [-6,-3,0]){
+    const r=team(data,[coaching(-13,{nextCheck:day(offset)})]).rules[0];
+    assert.equal(r.rows[0].title,'Follow-up due this week');
+    assert.equal(r.followDue,1);
+  }
+  const future=team(data,[coaching(-13,{nextCheck:day(1)})]).rules[0];
+  assert.equal(future.followDue,0);
+  assert.doesNotMatch(future.rows[0].title,/due this week|overdue/i);
+  const earlier=team(data,[coaching(-14,{nextCheck:day(-7)})]).rules[0];
+  assert.equal(earlier.rows[0].title,'Follow-up overdue');
+  assert.match(earlier.rows[0].detail,/Follow-up due Dec 5/);
+});
+test('Opening older summaries updates both views without rewriting the saved record',()=>{
+  const t=team([score(-1,48),score(0,45)]);
+  const snapshot={week,teams:[t]};
+  const row=t.rules[0].rows[0], history=t.people[0].history[0];
+  for(const [old,title] of [['Coach today · Due Dec 12','Coaching due this week'],['Follow up today','Follow-up due this week'],['Follow-up overdue','Follow-up due this week']]){
+    row.title=history.title=old;
+    row.detail=history.detail='Check a new call. Follow-up due Dec 12.';
+    const before=JSON.stringify(snapshot);
+    const updated=review.forDisplay(snapshot).teams[0];
+    assert.equal(updated.rules[0].rows[0].title,title);
+    assert.equal(updated.people[0].history[0].title,title);
+    assert.equal(JSON.stringify(snapshot),before);
+  }
 });
 test('Main measure improvement and full recovery are independent. No sibling-rule credit.',()=>{
   for(const stillFlagged of [true,false]){
