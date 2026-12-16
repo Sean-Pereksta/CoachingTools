@@ -17,6 +17,14 @@ The coach email highlights up to three people and groups all eligible names by r
 
 Two Wiper Offer rules pull Kai Chen. His documented session includes "replacement wipers," which verifies one rule. The other requires "blade replacement" or "new blades" and shows no matching coaching. Nell Diaz's ambiguous second topic stays unverified. Morgan Reed's November 7 coaching counts as recent within the 42-day lookback. His November 21 commitment still needs a subsequent matching coaching.
 
+## This week and saved history
+
+The manager table counts distinct representatives and distinct representative/behavior pairs. Select a count to filter the queue. Two rules about the same behavior create one need. If one rule has a match and a second still needs coaching, the missing rule stays visible. Reps with only missing statistics and old commitments without a current measured miss stay out of this total. Overdue work appears separately and can overlap with this week's needs.
+
+On the first run the coach shows **First report**. History uses that coach's last earlier week with measured results in scope. Saving and regenerating the same week cannot create a prior week. A transfer leaves the previous week's history with the original coach. Incoming documented sessions can provide recent coverage or paired results on the first run.
+
+The fixture has eight people and ten current needs. Dana Ortiz has two people across four needs. Taylor Brooks has five people with five needs, including one unresolved rule for Kai Chen. Cameron Mills has one person with one need. Chris Ellis has earlier history and no pending work.
+
 ## Recent coaching and five-week completion
 
 Use **Data / Key Files → Report Session** to set the lookback for all rules. The default two-week interval includes both the date 14 days before the report and the full report date. The sample fixture uses a six-week interval.
@@ -61,6 +69,8 @@ Run from this directory using Node 24. `fake-indexeddb` is a test dependency for
 
 ```sh
 node --test weekly-coaching-impact.cjs weekly-review-acceptance.cjs weekly-review-archive.cjs
+node ../../tests/browser-qualtrics-weekly-review.test.js
+node ../../tests/browser-qualtrics-message-editors.test.js
 node weekly-review-benchmark.cjs
 ```
 

@@ -440,7 +440,7 @@
     result.repRate = percentage(result.withMatch, result.scorableReps);
     return result;
   }
-  function summarize(cohort, backlog, uncertain, queue, weeks, threshold, details) {
+  function summarize(cohort, backlog, uncertain, queue, weeks, threshold, details, lastSavedWeek) {
     const result = emptyCounts(), categories = new Map(), topics = new Map();
     const weekly = new Map(weeks.map(week => [week, {...emptyCounts(), week}]));
     for (const need of cohort) {
@@ -467,13 +467,23 @@
     }
     const sorted = backlog.slice().sort((a,b) => b.daysOverdue - a.daysOverdue || compare(a.repName,b.repName) || compare(a.behavior,b.behavior));
     const oldestDays = sorted[0]?.daysOverdue || 0;
-    const status = oldestDays >= threshold ? 'Behind' : oldestDays ? 'Needs a check' : uncertain.length ? 'Check data' : 'Caught up';
+    const weeklyNeed = {reps:0, needs:0, urgentReps:0};
+    for (const row of queue) {
+      if (!row.weeklyNeeds) continue;
+      weeklyNeed.reps++;
+      weeklyNeed.needs += row.weeklyNeeds;
+      if (row.cells.some(c=>c.weeklyNeed && c.action==='Act today')) weeklyNeed.urgentReps++;
+    }
+    const recent = summarizeRecent(details,queue);
+    const status = oldestDays >= threshold ? 'Behind' : oldestDays ? 'Needs a check' :
+      !lastSavedWeek ? 'First report' : uncertain.length || recent.unknown ? 'Check data' :
+      weeklyNeed.reps ? 'Coaching needed' : 'Caught up';
     const sortedGroups = (map, label) => Array.from(map.values(), finishCounts).sort((a,b) => b.due-a.due || compare(a[label],b[label]));
     return {...finishCounts(result), status, oldestDays, overdueNeeds:sorted.length, overdueReps:new Set(sorted.map(n => n.repId)).size,
       olderOpen:sorted.filter(n => n.dueWeek < weeks[0]).length, unknownBacklog:uncertain.length,
       timingUnknown:uncertain.filter(n => n.status === 'timingUnknown').length,
       backlog:sorted, uncertain, queue, weekly:Array.from(weekly.values(),finishCounts),
-      recent:summarizeRecent(details,queue), improvement:summarizeImprovement(pairs),
+      recent, weeklyNeed, lastSavedWeek, improvement:summarizeImprovement(pairs),
       categories:sortedGroups(categories,'category'), topics:sortedGroups(topics,'behavior')};
   }
   function build(input) {
@@ -483,6 +493,8 @@
     const cutoff = day(options.cutoff) || week;
     const weeks = Array.from({length:5}, (_,i) => offset(week,(i - 4) * 7));
     const groups = new Map(), people = new Map(), roster = new Map(), coachNames = new Set(), behaviorCatalog = new Map();
+    const historyByCoach = new Map();
+    let latestHistory = '';
     function person(id) {
       return get(people, id, () => ({repId:id, latest:null, cells:[], groups:new Map(), uncertainEvents:[]}));
     }
@@ -508,6 +520,13 @@
       if (!raw || value(raw.week).slice(0,10) > week || value(raw.week).slice(0,10) > cutoff) continue;
       const obs = normalize(raw,settings);
       if (!obs || obs.week > week || obs.week > cutoff) continue;
+      // Only earlier measured snapshots count. A report cannot become its own
+      // history on regeneration, and a transferred rep keeps the original owner.
+      if (obs.week < week && !obs.legacy && obs.measured && obs.coach !== 'Unassigned' &&
+          isInScope(obs.coach,obs.team,scope) && obs.week > (historyByCoach.get(obs.coach) || '')) {
+        historyByCoach.set(obs.coach,obs.week);
+        if (obs.week > latestHistory) latestHistory = obs.week;
+      }
       const g = group(obs.repId,obs.behaviorId);
       const evidence = savedRuleEvidence(obs);
       for (const row of evidence) g.ruleIds.add(row.ruleId);
@@ -656,6 +675,7 @@
         if (tracked) behaviorCatalog.set(g.behaviorId,{behaviorId:g.behaviorId,behavior:last.behavior,category:last.category});
       }
       if (!visible || !p.cells.length) continue;
+      const uncovered = new Map();
       for (const {rule,assessed,detail} of repRules.values()) {
         const record = get(catalog,key(rule.ruleId,coach,team), () => ({ruleId:rule.ruleId,ruleName:rule.ruleName,
           coach,team,people:0,assessed:0,pulled:0,unknown:0}));
@@ -663,11 +683,29 @@
         if (assessed) record.assessed++;
         else record.unknown++;
         if (detail) { ruleDetails.push(detail); record.pulled++; }
+        if (detail?.recentStatus==='No matching coaching' && !uncovered.has(detail.behaviorId)) {
+          uncovered.set(detail.behaviorId,detail);
+        }
+      }
+      // Each measured rep/behavior is one action, even with several failed
+      // rules. A matched sibling cannot hide another unaddressed rule.
+      let weeklyNeeds=0;
+      for (const cell of p.cells) {
+        const missing=uncovered.get(cell.behaviorId);
+        const actionable=cell.below && !cell.warning && ['Act today','Coach this week'].includes(cell.action);
+        cell.weeklyNeed=!!(cell.measured && !cell.gap && (missing || actionable));
+        if (!cell.weeklyNeed) continue;
+        weeklyNeeds++;
+        if (missing && !actionable) {
+          cell.action='Coach this week';
+          cell.uncoveredRule=missing.ruleName;
+          cell.reason='Review '+missing.ruleName+'. No recent matching coaching was found for this rule.';
+        }
       }
       const sorted = p.cells.sort((a,b) => Number(b.measured)-Number(a.measured) || compareCells(a,b));
       const primary = sorted[0], signals = new Set(sorted.flatMap(c => c.signals));
       if (sorted.filter(c => c.unresolved).length >= 2) signals.add('General concern');
-      currentRows.push({repId:p.repId,repName,coach,team,primary,action:primary.action,reason:primary.reason,
+      currentRows.push({repId:p.repId,repName,coach,team,primary,weeklyNeeds,action:primary.action,reason:primary.reason,
         signals:Array.from(signals),measured:sorted.filter(c => c.measured).length,below:sorted.filter(c => c.below).length,cells:sorted});
       coachNames.add(coach);
     }
@@ -687,9 +725,9 @@
     for (const n of uncertain) forCoach(n.coach).uncertain.push(n);
     for (const r of currentRows) forCoach(r.coach).queue.push(r);
     for (const detail of ruleDetails) forCoach(detail.coach).details.push(detail);
-    const coaches = Array.from(byCoach,([coach,c]) => ({coach,...summarize(c.cohort,c.backlog,c.uncertain,c.queue,weeks,threshold,c.details)}))
-      .sort((a,b) => b.oldestDays - a.oldestDays || b.overdueNeeds - a.overdueNeeds || b.unknownBacklog - a.unknownBacklog || compare(a.coach,b.coach));
-    const totals = summarize(cohort,backlog,uncertain,currentRows,weeks,threshold,ruleDetails);
+    const coaches = Array.from(byCoach,([coach,c]) => ({coach,...summarize(c.cohort,c.backlog,c.uncertain,c.queue,weeks,threshold,c.details,historyByCoach.get(coach) || '')}))
+      .sort((a,b) => b.oldestDays - a.oldestDays || b.overdueNeeds - a.overdueNeeds || b.weeklyNeed.needs - a.weeklyNeed.needs || b.unknownBacklog - a.unknownBacklog || compare(a.coach,b.coach));
+    const totals = summarize(cohort,backlog,uncertain,currentRows,weeks,threshold,ruleDetails,latestHistory);
     function filter(query) {
       const q = query || {}, term = value(q.search).toLowerCase();
       return currentRows.filter(r => isInScope(r.coach,r.team,q) && (!q.multiple || r.below >= 2) && (!q.action || r.action === q.action) &&

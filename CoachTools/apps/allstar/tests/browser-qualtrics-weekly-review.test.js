@@ -22,6 +22,9 @@ async function assertManagerTable(root, onlyUnmatched=false) {
   const row = table.locator('tbody tr').filter({hasText:'Taylor Brooks'});
   assert.equal(await row.count(),1);
   const cells = await row.locator('th,td').allTextContents();
+  assert.match(cells[0],/First report/);
+  assert.doesNotMatch(cells[0],/Caught up/i);
+  assert.match(cells[headers.findIndex(h=>/this week/i.test(h))],/1 rep · 1 need/);
   const recent = cells[headers.findIndex(h=>/recent coaching/i.test(h))];
   assert.match(recent, onlyUnmatched ? /\b0(?:\.0)?%/ : /\b50(?:\.0)?%/);
   assert.match(recent, onlyUnmatched ? /\b0\s*\/\s*1\b/ : /\b1\s*\/\s*2\b/);
@@ -32,6 +35,7 @@ function assertStandings(book) {
   const rows = XLSX.utils.sheet_to_json(book.Sheets['Coach standings']);
   const coach = rows.find(r=>r.Coach==='Taylor Brooks');
   assert.ok(coach, 'Taylor is included in the coach standings');
+  assert.deepEqual([coach.Status,coach['Reps needing coaching this week'],coach['Needs this week']],['First report',1,1]);
   assert.deepEqual([coach['Recent matches'],coach['Scorable flags'],coach['Recent coaching %']],[1,2,50]);
   assert.match(coach['Average improvement'],gain);
 }
@@ -120,6 +124,13 @@ async function exercise(browser, embedded, portable=false) {
     await app.getByRole('button', {name:'Morgan Reed',exact:true}).waitFor();
     assert.match(await app.locator('section.wr-comparison').innerText(),/average improvement after coaching[\s\S]*\+20(?:\.0)?\s*pp/i);
     await assertManagerTable(app);
+    await app.locator('[data-act="need-coach"]').click();
+    const work=await app.locator('[data-slot="results"]').innerText();
+    assert.match(work,/Morgan Reed/);
+    assert.match(work,/Coach this week/);
+    assert.doesNotMatch(work,/Jo Bell|Avery Cole/);
+    await app.locator('[data-act="clear-need-coach"]').click();
+    assert.match(await app.locator('[data-slot="results"]').innerText(),/Avery Cole/);
     await app.locator('[data-act="toggle-matrix"]').click();
     await app.getByRole('button', {name:/0%.*0\/12/}).first().click();
     assert.match(await app.innerText(), /Morgan Reed/);
@@ -135,6 +146,8 @@ async function exercise(browser, embedded, portable=false) {
     for (const file of messages) {
       const bodies = emailParts(await file.async('string'));
       for (const body of bodies) {
+        assert.doesNotMatch(body,/caught up|No needs due/i);
+        assert.match(body,/1 rep · 1 need/);
         assert.match(body,/average improvement after coaching/i);
         assert.match(body,gain);
         if (/Coaching coverage by behavior/i.test(bodies[0])) {
@@ -152,7 +165,8 @@ async function exercise(browser, embedded, portable=false) {
     await app.locator('[data-act="queue"]').first().click();
     await app.locator('[data-act="email"]').click();
     assert.match(await app.locator('.wr-wording').innerText(),/\+20(?:\.0)?\s*pp/i);
-    assert.equal(await app.locator('[data-field="focus"]').count(),0,'No focus slots for data gaps, passing or monitored results');
+    assert.deepEqual(await app.locator('[data-field="focus"]').first().locator('option:not([value=""])').allTextContents(),
+      ['Morgan Reed · Name below target'],'Only the uncovered rule qualifies, despite a shared behavior with a monitored rule');
     const download = page.waitForEvent('download');
     await app.locator('[data-act="export-package"]').click();
     const archive = await JSZip.loadAsync(await fs.readFile(await (await download).path()));
@@ -226,6 +240,11 @@ async function exercise(browser, embedded, portable=false) {
     await app.locator('[data-act="email"]').waitFor();
     assert.match(await app.locator('.wr-coach-standings tbody').innerText(),/100% \(1\/1\)/);
     assert.match(await app.locator('.wr-recent-full').first().innerText(),/Fully coached/);
+    assert.match(await app.locator('.wr-coach-standings tbody').innerText(),/0 reps · 0 needs/);
+    assert.doesNotMatch(await app.locator('.wr-coach-standings tbody').innerText(),/Caught up/i);
+    await app.locator('[data-act="email"]').click();
+    assert.equal(await app.locator('[data-field="focus"]').count(),0,'No focus slots for covered, passing or unmeasured results');
+    await app.locator('[data-act="queue"]').first().click();
     await frame.locator('.tabBtn[data-tab="individual"]').click();
     assert.equal(await frame.locator('#view-individual').isVisible(), true);
     await frame.evaluate(async () => {

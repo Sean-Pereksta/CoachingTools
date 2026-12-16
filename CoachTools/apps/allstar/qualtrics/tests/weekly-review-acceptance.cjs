@@ -29,6 +29,55 @@ test('five-week standings, historical carryover and every subtotal reconcile', (
   assert.ok(historical.needs.every(n => !n.coachedDate || n.coachedDate <= '2026-11-14'));
 });
 
+test('first report shows open work before the seven-day deadline, without inventing a history', () => {
+  const coach='Taylor Brooks';
+  const current=(rep,topic,edits)=>observation(rep,coach,topic,cutoff,edits);
+  const rows=[current('Jo Bell','caller'),current('Jo Bell','caller',{ruleId:'alias'}),
+    current('Jo Bell','next'),current('Kai Chen','caller',{numerator:0,result:0}),
+    current('No Sample','caller',{denominator:0}),current('At Goal','next',{result:100,numerator:12})];
+  const first=Model.build({week:cutoff,observations:rows});
+  const [team]=first.coaches;
+  assert.equal(team.status,'First report');
+  assert.equal(team.lastSavedWeek,'');
+  assert.equal(team.due,0);
+  assert.equal(team.overdueNeeds,0);
+  assert.deepEqual(team.weeklyNeed,{reps:2,needs:3,urgentReps:0});
+  const leadership=Emails.executive(first), personal=Emails.coach(first,coach);
+  for (const report of [leadership,personal]) for(const content of [report.text,report.html]){
+    assert.match(content,/2 reps · 3 needs/);
+    assert.doesNotMatch(content,/caught up|no needs due|No reps require action/i);
+  }
+  assert.match(leadership.text,/First report/);
+  assert.match(leadership.text,/Start with Jo Bell/);
+  const sheet=Emails.workbookRows(first);
+  assert.equal(sheet['Coach standings'][0]['Needs this week'],3);
+  assert.equal(sheet['Full queue'].filter(row=>row['Needs coaching this week']==='Yes').length,3);
+  const quiet=Model.build({week:cutoff,observations:[rows.at(-1)]});
+  assert.doesNotMatch(Emails.executive(quiet).text,/caught up/i);
+  assert.equal(quiet.coaches[0].weeklyNeed.reps,0);
+});
+
+test('history belongs to the earlier coach in scope, not the current owner of a transfer', () => {
+  const old=shift(cutoff,-7);
+  const atGoal=(name,coach,day,extra={})=>observation(name,coach,'caller',day,{result:100,numerator:12,...extra});
+  const rows=[atGoal('Jo Bell','Former',old),atGoal('Jo Bell','New',cutoff),atGoal('Avery Cole','Former',cutoff),
+    atGoal('Nell Diaz','New',old,{denominator:0}),atGoal('Nell Diaz','New',old,{legacy:true}),
+    atGoal('Nell Diaz','New',shift(cutoff,7)),atGoal('Sam Jones','New',old,{team:'Referral'})];
+  const m=Model.build({week:cutoff,observations:rows,scope:{team:'Retail'}});
+  const prior=m.coaches.find(c=>c.coach==='Former'), fresh=m.coaches.find(c=>c.coach==='New');
+  assert.deepEqual([prior.status,prior.lastSavedWeek],['Caught up',old]);
+  assert.deepEqual([fresh.status,fresh.lastSavedWeek],['First report','']);
+  const executive=Emails.executive(m);
+  assert.match(executive.text,/Former · Caught up · Last saved Dec 5/);
+  assert.match(executive.text,/New · First report/);
+  assert.match(executive.subject,/1 caught up/);
+  const freshOnly=Model.build({week:cutoff,observations:rows,scope:{team:'Retail',coach:'New'}});
+  assert.doesNotMatch(Emails.executive(freshOnly).text,/caught up/i);
+  const assigned=Model.build({week:cutoff,observations:[rows[0],observation('Avery Cole','Former','next',cutoff)]});
+  assert.equal(assigned.coaches[0].status,'Coaching needed');
+  assert.equal(assigned.coaches[0].weeklyNeed.reps,1);
+});
+
 test('same-behavior alias, repeats, gaps, 0/12 and distinct verified concerns', () => {
   const make = (topic, week, edits) => observation('River Cole','Rory Lake',topic,week,edits);
   const original = make('caller', shift(cutoff,-14), {dueDate:shift(cutoff,-7)});
@@ -188,6 +237,9 @@ test('real coach and executive EML writers emit the expected audience, wording a
   assert.equal(sheets['Coaching improvement'].length,14);
   assert.ok(sheets['Coaching improvement'].every(row=>row.Coach==='Taylor Brooks' && row.Unit==='pp'));
   const [standing] = sheets['Coach standings'];
+  assert.deepEqual([standing['Reps needing coaching this week'],standing['Needs this week'],standing['Urgent reps this week']],[5,5,4]);
+  assert.deepEqual(model.totals.weeklyNeed,{reps:8,needs:10,urgentReps:7});
+  assert.equal(standing['Last saved week'],'2026-12-05');
   assert.deepEqual([standing['Reps coached %'],standing['Recent coaching %'],standing['Flags to verify']],[60,33.3,1]);
   assert.deepEqual([standing['Completed %'],standing['On time %'],standing['Rate comparisons']],[82.6,70,14]);
   assert.equal(sheets['Recent coaching'].length,5);
