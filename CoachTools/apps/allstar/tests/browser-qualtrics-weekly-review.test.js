@@ -69,6 +69,7 @@ async function exercise(browser, embedded, portable=false) {
       await saveRuleObj(normalizeRule({id:'caller-name',title:'Caller Name',baseName:'Caller Name',agentHeader:'Agent Name',
         criteria:[{header:'Caller Name %',operator:'lt',value:'85%'}],
         coachingImpact:{enabled:true,assignedStatistic:'cashAppointmentRate',direction:'higher'},
+        guidance:{enabled:true,title:'What to listen for',html:'Listen for <b>how the caller is greeted</b>.<script>badMarkup()</script>'},
         coaching:{mode:'descriptionContains',descriptionPhrases:['Caller Name']}}), {fullRender:false});
       await loadCoaching({name:'Documented coaching.csv',__allStarRows:[
         {'Associate Name':'Avery Cole','Job Coach':'Taylor Brooks','Coaching Date':els.reportDate.value,Description:'Caller Name practice'},
@@ -82,6 +83,7 @@ async function exercise(browser, embedded, portable=false) {
       ].join('\r\n');
       await addDashboardFiles([new File([csv], 'Caller Name.csv', {type:'text/csv'})]);
       await saveRuleObj(normalizeRule({id:'name-below-target',title:'Name below target',baseName:'Name Audit',agentHeader:'Agent Name',
+        guidance:{enabled:false,title:'Hidden guidance',html:'Private instructions'},
         criteria:[{header:'Caller Name %',operator:'lt',value:'85%'}],
         coaching:{mode:'descriptionContains',descriptionPhrases:['confirm how to address']}}), {fullRender:false});
       await addDashboardFiles([new File([csv], 'Name Audit.csv', {type:'text/csv'})]);
@@ -100,7 +102,7 @@ async function exercise(browser, embedded, portable=false) {
       ['QA','Agent Name,Team,Coach,Interaction Start Time,Score %','Morgan Reed,Retail,Taylor Brooks,'+date+',95%'],
       ['Checklist','Associate Name,Job Coach,Incident Date,Incident','Morgan Reed,Taylor Brooks,'+date+',Attendance'],
       ['Weekly Stats','Agent Name,Team,Coach,Date Column,Consumer Appointments,Consumer Opportunities',weekly],
-      ['Coaching','Associate Name,Job Coach,Coaching Date,Description','Morgan Reed,Taylor Brooks,'+date+',Caller Name practice\r\nAvery Cole,Taylor Brooks,'+offset(-21)+',Caller Name practice']
+      ['Coaching','Associate Name,Job Coach,Coached Date,Description','Morgan Reed,Taylor Brooks,'+offset(-16)+',Caller Name practice\r\nAvery Cole,Taylor Brooks,'+offset(-21)+',Caller Name practice']
     ].map(([name,headers,row])=>({name:name+'.csv',mimeType:'text/csv',buffer:Buffer.from(headers+'\r\n'+row)}));
     await frame.locator('#keyBatchPicker').setInputFiles(files);
     page.on('dialog',d=>d.accept());
@@ -109,6 +111,11 @@ async function exercise(browser, embedded, portable=false) {
     assert.deepEqual(issues,[]);
     await frame.locator('#applyKeyBatch').click();
     await frame.locator('#keyBatchTools').waitFor({state:'hidden'});
+    await frame.evaluate(dates=>{
+      state.historyDeferred=false;
+      state.history=dates.map(reportDate=>({reportDate,repKey:'morgan reed',repName:'Morgan Reed',ruleId:'caller-name'}));
+      rebuildConcernHistoryIndex();
+    },[-28,-21,-14,-7,-7,0].map(offset));
     await frame.locator('[data-tab="rules"]').click();
     assert.equal(await frame.locator('[data-weekly-rule]:checked').count(),2);
     await frame.locator('#qtPreview').click();
@@ -120,10 +127,14 @@ async function exercise(browser, embedded, portable=false) {
     assert.equal(await frame.locator('[data-weekly-rule]:checked').count(),2);
     await frame.locator('[data-tab="report"]').click();
     assert.equal(await app.isVisible(),false);
+    assert.equal(await frame.locator('#qtLookback').inputValue(),'3');
+    assert.ok((await frame.locator('#qtDateRange').innerText()).includes(offset(-21)));
     await frame.locator('#generateWeeklyReport').click();
     await app.getByRole('button', {name:'Morgan Reed',exact:true}).waitFor();
     assert.match(await app.locator('section.wr-comparison').innerText(),/average improvement after coaching[\s\S]*\+20(?:\.0)?\s*pp/i);
     await assertManagerTable(app);
+    assert.match(await app.locator('[data-slot="results"]').innerText(),/Prior concerns · 4×/);
+    assert.match(await app.innerText(),/Coaching match check · 1 of 1/);
     await app.locator('[data-act="need-coach"]').click();
     const work=await app.locator('[data-slot="results"]').innerText();
     assert.match(work,/Morgan Reed/);
@@ -145,6 +156,13 @@ async function exercise(browser, embedded, portable=false) {
     const subjects = new Set();
     for (const file of messages) {
       const bodies = emailParts(await file.async('string'));
+      if(/This week by rule/i.test(bodies[0])){
+        for(const body of bodies){
+          assert.equal(body.split('how the caller is greeted').length,2);
+          assert.doesNotMatch(body,/badMarkup|Private instructions|Hidden guidance/);
+        }
+        assert.match(bodies[1],/<b>how the caller is greeted<\/b>/);
+      }
       for (const body of bodies) {
         assert.doesNotMatch(body,/caught up|No needs due/i);
         assert.match(body,/1 rep · 1 need/);
@@ -189,10 +207,13 @@ async function exercise(browser, embedded, portable=false) {
     assert.ok(ruleRows.every(r => r.Representative === 'Morgan Reed'));
     const matched = ruleRows.find(r => r['Rule ID'] === 'caller-name');
     const unmatched = ruleRows.find(r => r['Rule ID'] === 'name-below-target');
-    assert.equal(matched['Coaching status'], 'Verified coaching');
+    assert.equal(matched['Coaching status'], 'No matching coaching','A recent earlier conversation does not satisfy a later deadline');
+    assert.equal(matched['Prior concern weeks'],4);
+    assert.equal(matched['Matched phrases'],'Caller Name');
+    assert.match(matched['Rule instructions'],/how the caller is greeted/);
     assert.equal(unmatched['Coaching status'], 'No matching coaching');
     assert.equal(matched['Recent status'], 'Verified coaching');
-    assert.equal(matched['Recent coaching date'],date);
+    assert.equal(matched['Recent coaching date'],offset(-16));
     assert.equal(unmatched['Recent status'], 'No matching coaching');
     assert.match(unmatched['Matching coaching must document'], /confirm how to address/i);
     await frame.waitForFunction(async () => (await WeeklyReviewArchive.listEvents({})).some(e => e.type === 'email-exported'));
@@ -228,9 +249,12 @@ async function exercise(browser, embedded, portable=false) {
     await app.locator('[data-act="email"]').waitFor();
     assert.equal(await app.locator('[data-rule-group]').count(),1);
     await assertManagerTable(app,true);
+    assert.match(await app.innerText(),/No record met the saved matching conditions/);
     // Recording a session for one rule must update the generated report,
     // without replacing the archived two-rule assessment.
     await app.getByRole('button',{name:'Morgan Reed',exact:true}).click();
+    await app.getByText('Prior concerns · 4× across saved weeks',{exact:true}).click();
+    assert.ok((await app.innerText()).includes(offset(-28)));
     await app.getByText('Record coaching or complete a follow-up',{exact:true}).click();
     await app.locator('[name="practice"]').fill('Reviewed how to confirm the form of address.');
     await app.getByRole('button',{name:'Save dated activity'}).click();

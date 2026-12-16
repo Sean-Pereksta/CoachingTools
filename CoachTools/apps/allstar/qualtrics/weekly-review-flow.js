@@ -131,6 +131,10 @@ globalThis.WeeklyFlow = (() => {
     const x=read();library=x;
     const {map,files,errors,rules,checks}=x;
     $('qtWeek').value=els.reportDate.value;
+    const weeks=currentCoachLookbackWeeks(), date=parseDate(x.week);
+    if(document.activeElement!==$('qtLookback'))$('qtLookback').value=String(weeks);
+    $('qtDateRange').textContent=date ? ymd(coachingDateRange(date,weeks).start)+' through '+x.week+
+      ' · Includes matches before the flag and configured checklist incidents.' : '';
     if(active && (!x.ok || signature(x)!==active.signature))invalidate('Report out of date. Regenerate before saving or exporting.');
     if(proof&&proof.key!==signature(x)){proof=null;$('qtEvidence').replaceChildren();}
     const ready=checks.slice(0,4).filter(c=>c[1]).length;
@@ -240,14 +244,15 @@ globalThis.WeeklyFlow = (() => {
       out.innerHTML='<h3>Selected rules · '+count+' unique reps</h3><p>Reps coached '+WeeklyReviewEmails.repText(recent)+
         ' · Recent coaching by flag '+WeeklyReviewEmails.flagText(recent)+(recent.unknown?' · '+recent.unknown+' to verify':'')+'</p>'+
         (recent.scorable?'<progress value="'+recent.matched+'" max="'+recent.scorable+'"></progress>':'')+
-        '<p>Recent matching coaching · Before team minimums · Current files only</p>';
+        '<p>'+esc((recent.start?recent.start+' through '+model.cutoff+' · ':'')+'Before team minimums · Current files only')+'</p>';
       let index=0;
       const more=document.createElement('button');more.className='btn small';more.textContent='Show more';out.append(more);
       more.onclick=()=>{
         const chunk=rows.slice(index,index+40);
         for(const r of chunk){
           const details=document.createElement('details');
-          const lines=[r.ruleName,r.source,...(r.criteria||[]),...(r.sourceEvidence||[]),...(r.requirements||[]),r.recentMatchedDate||r.matchedDate,
+          const lines=[r.ruleName,model.ruleGuidance?.[r.ruleId] && WeeklyReviewEmails.guidanceContent(model.ruleGuidance[r.ruleId])?.text,r.source,
+            ...(r.criteria||[]),...(r.sourceEvidence||[]),...(r.requirements||[]),r.recentMatchedDate||r.recentReason,
             ...[...(r.matchedEvidence||[]),...(r.priorMatchedEvidence||[])].map(e=>[e.date,e.reason,...(e.matchedTerms||[])].filter(Boolean).join(' · '))];
           details.innerHTML='<summary>'+esc(r.repName)+' · '+esc(r.recentStatus||r.status)+'</summary><p>'+esc([...new Set(lines.filter(Boolean))].join(' · '))+'</p>';
           more.before(details);
@@ -327,6 +332,12 @@ globalThis.WeeklyFlow = (() => {
     $('qtWeek').oninput=()=>{els.reportDate.value=$('qtWeek').value;};
     $('qtWeek').onchange=()=>{els.reportDate.value=$('qtWeek').value;els.reportDate.dispatchEvent(new Event('change',{bubbles:true}));update();};
     $('qtTeam').onchange=update;
+    $('qtLookback').onchange=()=>{
+      els.globalCoachLookback.value=String(normalizeCoachLookbackWeeks($('qtLookback').value));
+      $('qtLookback').value=els.globalCoachLookback.value;
+      els.globalCoachLookback.dispatchEvent(new Event('change',{bubbles:true}));
+      update();
+    };
     $('qtChecks').onclick=e=>{
       const go=e.target.closest('[data-go]')?.dataset.go;if(!go)return;
       if($(go)){if(go==='hireDateSource')$('qtExtras').open=true;$(go).focus();}

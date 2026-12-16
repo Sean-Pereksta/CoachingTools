@@ -6,8 +6,8 @@
     const names=['Agent Name','Associate Name','Representative Name','Representative','Rep Name','Rep','Agent','CSR Name','SSR Name','Name'];
     const slots={
       qa:{label:'90 Day Evals / QA',hint:/\bqa\b|90.day|evaluation/i,fields:['Score %','Score Pct','QA Score','Call Quality','Average Score','Score']},
-      coaching:{label:'Documented Coaching',hint:/documented|coaching/i,fields:['Coaching Date','Documented Coaching Date','Coaching Type','Coaching Type-Multi']},
-      checklist:{label:'Checklist / Correctives',hint:/checklist|corrective/i,fields:['Incident','Incident Type','Incident Date','Corrective Type','Corrective Action','Discipline Type']},
+      coaching:{label:'Documented Coaching',hint:/documented|coaching/i,fields:['Coached Date','Coaching Date','Documented Coaching Date','Date Coached','Date of Coaching','Coaching Date Time','Documented Coaching Date Time','Documented Date','Coaching Type','Coaching Type-Multi']},
+      checklist:{label:'Checklist / Correctives',hint:/checklist|corrective/i,fields:['Incident','Incident Type','Incident Category','Incident Date','Date of Incident','Incident Date Time','Date of Occurrence','Occurrence Date','Corrective Type','Corrective Action','Discipline Type']},
       weeklyStats:{label:'Weekly Stats',hint:/weekly|stats/i,fields:['Date Column','Weekly Stats Date','Week Start Date','Week Starting','Week Start','Week Ending','Week End','Week Of','Week','Consumer Appointments','Consumer Opportunities','Cash Appointment Rate']}
     };
     function inspect(rows,name,fileName){

@@ -27,9 +27,18 @@ The fixture has eight people and ten current needs. Dana Ortiz has two people ac
 
 ## Recent coaching and five-week completion
 
-Use **Data / Key Files → Report Session** to set the lookback for all rules. The default two-week interval includes both the date 14 days before the report and the full report date. The sample fixture uses a six-week interval.
+Set **Recent coaching (weeks)** in Weekly Report or in Data / Key Files. Both settings use the same value. The three-week default includes the date 21 days before the report through the full report day. For a December 12 report this means November 21 through December 12. The sample fixture uses a six-week interval.
 
-When no category is required, any dated session for the same representative counts unless a Coaching Impact topic is the only configured match. Type or description criteria apply independently to each saved rule. Two rules can intentionally share the same wording. A unique full name can connect a name-only source to an employee ID. Resolve conflicting identities before assigning a match. The coach on the original record can differ from the current coach.
+Weekly Report checks each flagged rep against the saved rule. A matching session before the first flag counts toward recent coverage and can prevent a new coaching request. The report keeps existing deadlines separate. The same representative can meet two rules with one conversation if both sets of terms match.
+
+- Description rules use the coaching notes. Type or description rules also check both coaching type columns. Any listed phrase can match.
+- When the rule names a checklist incident, a matching incident also counts on its incident date. An incident alone never supplies the coaching date for an improvement calculation. A checklist-only rule ignores unrelated coaching.
+- An explicit coaching or incident date takes priority over creation dates. If the event column exists but the date is unusable, check the source. Older files without that column can use their fallback date.
+- Without a category, checklist phrase or enabled impact topic, any dated coaching for the same rep counts. A unique full name can connect a name-only source to an employee ID. The coach on the original record can differ from the current coach.
+
+**Coaching match check** opens automatically for a report with flags and zero matches. Expand a rule to see dates, saved terms and match evidence. **Show in reports** displays the rule’s formatted instructions once in the coach email. These instructions explain the rule and do not change its matching criteria.
+
+Select a rep to see prior concerns. Dated history counts distinct earlier reporting weeks. The same week in multiple files counts once. A name-only Concern History total appears separately because it may overlap those weeks.
 
 | Measure | Taylor Brooks | Calculation |
 |---|---|---|

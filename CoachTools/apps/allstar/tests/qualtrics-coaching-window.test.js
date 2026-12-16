@@ -36,17 +36,30 @@ const rule={id:'sales',title:'Sales',coachLookbackWeeks:2,coaching:{mode:'descri
 const rep={repKey:'representative',repName:'Representative',coach:'Current Coach',team:'Current Team'};
 const row=(id,date,overrides={})=>({id,date,key:rep.repKey,repKey:rep.repKey,coach:'Former Coach',type:'Other Topic',desc:'Discussed SAVE THE SALE with the representative.',...overrides});
 
-assert.equal(context.normalizeCoachLookbackWeeks(''),2);
-assert.equal(context.normalizeCoachLookbackWeeks('invalid'),2);
+assert.equal(context.normalizeCoachLookbackWeeks(''),3);
+assert.equal(context.normalizeCoachLookbackWeeks('invalid'),3);
+assert.equal(context.normalizeCoachLookbackWeeks(53),52);
+assert.equal(context.normalizeWeeklyStatsFilter().weeks,2,'the Weekly Stats filter keeps its separate default');
 for(const weeks of [1,2,3,52])assert.equal(context.normalizeCoachLookbackWeeks(String(weeks)),weeks);
 delete els.globalCoachLookback;state.coachLookbackWeeks=3;
 assert.equal(context.currentCoachLookbackWeeks(),3,'saved weeks are used when the control is unavailable');
 els.globalCoachLookback={value:'2'};state.coachLookbackWeeks=2;
-context.loadCoachLookbackWeeks();assert.equal(els.globalCoachLookback.value,'2','a new workspace starts at two weeks');
-els.globalCoachLookback.value='3';context.saveCoachLookbackWeeks();
+context.loadCoachLookbackWeeks();assert.equal(els.globalCoachLookback.value,'3','a new workspace starts at three weeks');
+const storageKey='coachingEmailGeneratorCoachLookbackWeeks.v1';
+savedSettings.clear();savedSettings.set(storageKey,'5');context.loadCoachLookbackWeeks();
+assert.equal(context.currentCoachLookbackWeeks(),5,'existing custom windows are preserved');
+savedSettings.clear();savedSettings.set(storageKey,'2');context.loadCoachLookbackWeeks();
+assert.equal(savedSettings.get(storageKey),'3','the old saved two-week default migrates to three');
+assert.equal(context.currentCoachLookbackWeeks(),3);
+const asOf=local(2026,11,3),cutoff=local(2026,10,13);
+assert.equal(+context.coachingDateRange(asOf).start,+cutoff,'three calendar weeks span the DST change');
+byRep.set(rep.repKey,[row('before-flag',cutoff),row('too-old',new Date(+cutoff-1))]);
+const defaultMatch=context.coachMatch(rep,rule,asOf);
+assert.deepEqual(Array.from(defaultMatch.recentMatched,event=>event.id),['before-flag'],'matching coaching exactly 21 days earlier counts despite a legacy two-week rule');
+els.globalCoachLookback.value='2';context.saveCoachLookbackWeeks();
 els.globalCoachLookback.value='1';state.coachLookbackWeeks=1;context.loadCoachLookbackWeeks();
-assert.equal(els.globalCoachLookback.value,'3','the shared weeks survive reopening');
-assert.equal(state.coachLookbackWeeks,3);els.globalCoachLookback.value='2';state.coachLookbackWeeks=2;
+assert.equal(els.globalCoachLookback.value,'2','choosing two weeks after migration survives reopening');
+assert.equal(state.coachLookbackWeeks,2);
 
 for(const reportDate of [local(2026,10,27),local(2026,11,3)]){
   const original=reportDate.getTime(),range=context.coachingDateRange(reportDate,2);

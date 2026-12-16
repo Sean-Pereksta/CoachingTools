@@ -129,6 +129,101 @@ test('recent topic coverage is independent of the first coaching after the flag'
   assert.equal(same.needs[0].status,'onTime');
 });
 
+test('a recent session before a first flag prevents a new deadline, including on replay', () => {
+  const flag = (days,lookbackDays=21) => score('A',days,60,{ruleEvidence:[rule({lookbackDays})]});
+  const conversation = days => event('A',days,{ruleMatches:[{ruleId:'caller',ruleVersion:'1',topicVerified:true}]});
+  for (const d of [-21,-17,-7,-1]) {
+    const m = report([flag(0)],[conversation(d)]);
+    assert.equal(m.totals.recent.repRate,100);
+    assert.equal(m.ruleDetails[0].recentMatchedDate,date(d));
+    assert.equal(m.ruleDetails[0].matchedDate,'');
+    assert.equal(m.queue[0].action,'Monitor');
+    assert.ok(m.queue[0].reason.includes(date(d)));
+    assert.deepEqual(m.totals.weeklyNeed,{reps:0,needs:0,urgentReps:0});
+    assert.deepEqual(m.needs,[]);
+  }
+  const replay = report([flag(-14),flag(-7),flag(0)],[conversation(-21)]);
+  assert.deepEqual(replay.needs,[]);
+  assert.equal(replay.totals.overdueNeeds,0);
+  const expired = report([flag(-14),flag(-7),flag(0)],[conversation(-22),conversation(1)]);
+  assert.equal(expired.needs.length,1);
+  assert.equal(expired.needs[0].firstWeek,cutoff);
+  assert.equal(expired.queue[0].action,'Coach this week');
+  assert.equal(expired.totals.weeklyNeed.needs,1);
+  const old = score('A',0,60,{ruleEvidence:[rule({lookbackDays:undefined})]});
+  assert.equal(report([old],[conversation(-21)]).totals.recent.rate,100);
+  assert.equal(report([flag(0,14)],[conversation(-21)]).totals.recent.rate,0);
+});
+
+test('recent coverage does not rewrite an earlier deadline or credit an unrelated need as on time', () => {
+  const flags = [-28,0].map(d=>score('A',d,50,{ruleEvidence:[rule({lookbackDays:21})]}));
+  const explicit = {ruleMatches:[{ruleId:'caller',ruleVersion:'1',topicVerified:true}]};
+  const completed = report(flags,[event('A',-15,explicit)]);
+  assert.equal(completed.needs[0].status,'late');
+  assert.equal(completed.totals.late,1);
+  assert.equal(completed.totals.weeklyNeed.needs,0);
+  assert.equal(completed.queue[0].action,'Monitor');
+  const other = event('A',0,{...explicit,needId:'a different commitment'});
+  const m = report(flags,[other]);
+  assert.equal(m.totals.recent.rate,100);
+  assert.equal(m.ruleDetails[0].matchedDate,'');
+  assert.equal(m.needs[0].status,'open');
+  assert.equal(m.totals.overdueNeeds,1);
+  assert.equal(m.totals.onTime,0);
+  assert.equal(m.totals.weeklyNeed.needs,0);
+  const first = report([flags[1]],[other]);
+  assert.equal(first.totals.recent.rate,100);
+  assert.equal(first.needs.length,0);
+  assert.equal(first.queue[0].action,'Monitor');
+  for (const change of [{ruleMatches:undefined},{ruleMatches:[{ruleId:'caller',ruleVersion:'2',topicVerified:true}]},
+    {ruleMatches:[{ruleId:'wrong',topicVerified:true}]},{type:'followup'}]) {
+    const rejected = report([flags[1]],[{...other,...change}]);
+    assert.equal(rejected.totals.recent.rate,0);
+    assert.equal(rejected.totals.weeklyNeed.needs,1);
+    if (change.ruleMatches) {
+      const unrelated = report([flags[1]],[event('A',0,change)]);
+      assert.equal(unrelated.needs[0].status,'open');
+      assert.equal(unrelated.totals.weeklyNeed.needs,1);
+    }
+  }
+});
+
+test('a qualifying checklist covers the flag but never becomes the coaching improvement date', () => {
+  const rows = [score('A',-14,90),score('A',0,60,{ruleEvidence:[rule()]})];
+  const ruleMatches = [{ruleId:'caller',topicVerified:true}];
+  const checklist = event('A',-2,{recordKind:'checklist',ruleMatches});
+  const alone = report(rows,[checklist]);
+  assert.equal(alone.totals.recent.repRate,100);
+  assert.equal(alone.totals.weeklyNeed.needs,0);
+  assert.deepEqual(alone.improvementPairs,[]);
+  const coaching = event('A',-11,{ruleMatches});
+  const combined = report(rows,[coaching,checklist]);
+  assert.equal(combined.ruleDetails[0].recentMatchedDate,checklist.date);
+  assert.equal(combined.improvementPairs[0].date,coaching.date);
+  assert.equal(combined.improvementPairs[0].average,-30);
+});
+
+test('same-day evidence covers only the matched rules, even with repeats or missing IDs', () => {
+  const flags = ['caller','confirm'].map(id=>score('A',0,60,{ruleId:id,ruleEvidence:[rule({ruleId:id,ruleName:id})]}));
+  const session = id => event('A',-4,{ruleMatches:[{ruleId:id,topicVerified:true}]});
+  const first = session('caller'), second = session('confirm');
+  const m = report(flags,[first,second,first]);
+  assert.equal(m.totals.recent.matched,2);
+  assert.equal(m.totals.recent.rate,100);
+  assert.equal(m.totals.weeklyNeed.needs,0);
+  assert.equal(m.needs.length,0);
+  assert.equal(m.history('A','name').flatMap(row=>row.events).length,2);
+  const partial = report(flags,[first]);
+  assert.equal(partial.totals.recent.rate,50);
+  assert.equal(partial.totals.weeklyNeed.needs,1);
+  assert.equal(partial.queue[0].primary.uncoveredRule,'confirm');
+  assert.equal(partial.queue[0].action,'Coach this week');
+  const unknown = report(flags,[first,{...second,topicVerified:false,ruleMatches:[{ruleId:'confirm',topicVerified:false}]}]);
+  assert.equal(unknown.queue[0].action,'Check data');
+  assert.equal(unknown.totals.weeklyNeed.needs,0);
+  assert.equal(unknown.totals.recent.unknown,1);
+});
+
 test('recent rep coverage and flag coverage exclude unknowns, missing samples, repeats and future sessions', () => {
   const flag = (id,extra={})=>score(id,0,50,{ruleEvidence:[rule()],...extra});
   const alias = id => flag(id,{ruleId:'second',ruleEvidence:[rule({ruleId:'second'})]});

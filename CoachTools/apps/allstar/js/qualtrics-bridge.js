@@ -23,18 +23,33 @@ function qualtricsStatRows(selection){
 }
 function bridgeValue(v){ if(v instanceof Date) return isNaN(v)?'':ymd(v); if(typeof v==='number') return Number.isFinite(v)?v:''; if(typeof v==='string'||typeof v==='boolean') return v; if(v==null) return ''; if(Array.isArray(v)) return v.join('; '); return ''; }
 function qualtricsBridgeRow(row,kind,sourceLabel=''){
-  const out={}; Object.entries(row||{}).forEach(([k,v])=>{ if(k.startsWith('_')) return; const val=bridgeValue(v); if(val!==''||v===0||v===false) out[k]=val; });
+  const out={};
+  const eventHeader=kind==='coaching' ? /^(?:coacheddate|coachingdate|documentedcoachingdate|datecoached|dateofcoaching|coachingdatetime|documentedcoachingdatetime|documenteddate)$/ :
+    kind==='checklist' ? /^(?:incidentdate|dateofincident|incidentdatetime|dateofoccurrence|occurrencedate)$/ : null;
+  let hasEventColumn=false;
+  for(const [k,v] of Object.entries(row||{})){
+    if(k.startsWith('_'))continue;
+    // A blank event column must not turn into a match on the entry date.
+    const event=eventHeader && /date/i.test(k) && eventHeader.test(k.replace(/\s*\(\d+\)$/,'').toLowerCase().replace(/[^a-z0-9]/g,''));
+    if(event)hasEventColumn=true;
+    const val=bridgeValue(v);
+    if(val!==''||event)out[k]=val;
+  }
   const rep=row?._rep||row?.Representative||row?.['Agent Name']||row?.['Associate Name']||'', team=row?._team||row?.Team||row?.['Team Name']||'', date=row?._date||row?._interactionDate||row?.Date||'';
-  const stableRepKey=row?._rosterId||row?._stableRepKey||row?._employeeId||row?._email||'';
+  // safeFallbackRosterIdentity and deterministicRosterId include the source,
+  // coach or workbook. One person can have different keys across these files.
+  // Leave those rows to the generator's employee ID and unique-name checks.
+  const rosterId=row?._rosterId||'';
+  const generated=/^(?:(?:unknown|global|retail|referral)\|[^|]*\|[^|]*|roster(?:\|[^|]*){5})$/i.test(rosterId);
+  const stableRepKey=(generated?'':rosterId)||row?._stableRepKey||row?._employeeId||row?._email||'';
   if(stableRepKey&&!out['All-Star Representative Key']) out['All-Star Representative Key']=bridgeValue(stableRepKey);
   if(kind==='qa'){ if(!out['Agent Name']&&rep) out['Agent Name']=rep; if(!out.Team&&team) out.Team=team; if(!out.Coach&&team) out.Coach=team; if(!out['Interaction Start Time']&&date) out['Interaction Start Time']=bridgeValue(date); if(!out['Score %']&&Number.isFinite(row?._score)) out['Score %']=row._score; }
   if(kind==='coaching'){
     if(!out['Associate Name']&&rep) out['Associate Name']=rep; if(!out['Job Coach']&&team) out['Job Coach']=team;
-    // The normalized bridge Date always represents the coaching event date.
-    const coachingDate=row?.['Coaching Date']||row?.['Documented Coaching Date']||date;
+    const coachingDate=row?.['Coached Date']||row?.['Coaching Date']||row?.['Documented Coaching Date']||(!hasEventColumn&&date);
     if(!out.Date&&coachingDate) out.Date=bridgeValue(coachingDate);
   }
-  if(kind==='checklist'){ if(!out['Associate Name']&&rep) out['Associate Name']=rep; if(!out['Job Coach']&&team) out['Job Coach']=team; if(!out['Incident Date']&&date) out['Incident Date']=bridgeValue(date); }
+  if(kind==='checklist'){ if(!out['Associate Name']&&rep) out['Associate Name']=rep; if(!out['Job Coach']&&team) out['Job Coach']=team; if(!hasEventColumn&&date) out['Incident Date']=bridgeValue(date); }
   if(kind==='stats'){ if(!out['Agent Name']&&rep) out['Agent Name']=rep; if(!out.Team&&team) out.Team=team; if(!out.Coach&&team) out.Coach=team; if(!out['Date Column']&&date) out['Date Column']=bridgeValue(date); if(sourceLabel) out['All-Star Source']=sourceLabel; }
   return out;
 }

@@ -99,14 +99,15 @@
   function coachingRecord(row) {
     // An imported name alias can mask a source ID. Keep distinct IDs in both
     // rule decisions and archived event keys without changing imported rows.
-    const explicit=stableRepresentativeKey(row.raw);
+    const explicit=row.sourceRepId ?? stableRepresentativeKey(row.raw);
     return explicit && explicit!==row.repKey ? {...row,repKey:explicit} : row;
   }
-  function coachingIdentity(people,canonical,unresolvedNames,end) {
+  function coachingIdentity(people,canonical,unresolvedNames,end,records) {
     // If only the coaching file supplies IDs, a name-only report can still
     // match one distinct ID. Never join two IDs on a common display name.
     const byName=new Map();
-    for (const row of state.coachingRows) {
+    for (const row of records) {
+      if (row.date>end) continue;
       const name=repKey(row.rawName || row.name);
       if (!people.has(name) || canonical(name)!==name || !isLikelyFullName(name)) continue;
       const id=coachingRecord(row).repKey || row.key;
@@ -114,17 +115,17 @@
       if (!byName.has(name)) byName.set(name,id);
       else if (byName.get(name)!==id) byName.set(name,null);
     }
-    for (const row of state.coachingRows) {
+    for (const row of records) {
       if (row.date>end) continue;
       const name=repKey(row.rawName || row.name);
-      if (byName.get(name)===null || canonical(name)===null && !stableRepresentativeKey(row.raw)) {
+      if (byName.get(name)===null || canonical(name)===null && !(row.sourceRepId ?? stableRepresentativeKey(row.raw))) {
         unresolvedNames.add(name);
       }
     }
     return row=>{
       const id=row.repKey || row.key;
       const name=repKey(row.rawName || row.name);
-      if (name && canonical(name)===null && row.raw && !stableRepresentativeKey(row.raw)) return null;
+      if (name && canonical(name)===null && row.raw && !(row.sourceRepId ?? stableRepresentativeKey(row.raw))) return null;
       if (id && byName.get(name)===id) return name;
       return canonical(id);
     };
@@ -324,7 +325,9 @@
     // infer a topic from a title, a hidden field or a disabled configuration.
     const impact=mode==='none' && rule.coachingImpact?.enabled ?
       impactUniqueStrings([rule.coachingImpact.topicName,...(rule.coachingImpact.topicPhrases || [])].filter(p=>cleanTextForSearch(p))) : [];
-    const anyCoaching=!corrective && mode==='none' && !impact.length;
+    const checklist=splitListInput(corrective ? rule.coachingCorrective?.checklistPhrase : rule.coaching?.checklistIncident)
+      .filter(term=>cleanTextForSearch(term));
+    const anyCoaching=!corrective && mode==='none' && !impact.length && !checklist.length;
     let c=null;
     if (corrective) {
       c=ccNormalizeCorrectiveConfig(rule.coachingCorrective,false);
@@ -335,14 +338,21 @@
       requirements.push('Any documented coaching for this representative counts. No category match required.');
     } else {
       if (types.length) requirements.push('Coaching type contains any of '+termsText(types)+'.');
-      if (phrases.length) requirements.push('Coaching description contains any of '+termsText(phrases)+'.');
+      if (phrases.length) requirements.push((mode==='typeOrDescription'?'Coaching type or description':'Coaching description')+' contains any of '+termsText(phrases)+'.');
       if (impact.length) requirements.push('Coaching impact topic or keyword in the record: '+termsText(impact)+'.');
-      if (requirements.length>1) requirements.unshift('Any of these saved matching conditions qualifies.');
     }
+    const checkCoaching=requirements.length>0 || mode!=='none' || corrective;
+    if (checklist.length) {
+      const field=c?.checklistField || 'incident';
+      const label=({incident:'incident',corrective:'corrective action',coachingTypeMulti:'coaching type',incidentOrCorrective:'incident or corrective action',all:'record'})[field] || 'record';
+      requirements.push('Checklist '+label+(c?.checklistMatch==='equals'?' equals one of ':' contains any of ')+termsText(checklist)+'.');
+    }
+    if (requirements.length>1) requirements.unshift('Any of these saved matching conditions qualifies.');
     const canVerify=requirements.length>0;
     if (!canVerify) requirements.push('No topic phrase or type configured for this rule.');
-    if (Object.keys(rule.coachingImpact?.manualResolutions || {}).length) requirements.push('An explicit coaching impact assignment or exclusion overrides the text match for that record.');
-    return {requirements,canVerify,mode,types,phrases,impact,c,anyCoaching};
+    const hasOverrides=Object.keys(rule.coachingImpact?.manualResolutions || {}).length>0;
+    if (hasOverrides) requirements.push('An explicit coaching impact assignment or exclusion overrides the text match for that record.');
+    return {requirements,canVerify,mode,types,phrases,impact,c,anyCoaching,checklist,checkCoaching,hasOverrides};
   }
   function selectionCriteria(rule) {
     if (isHeaderCountRule(rule)) return ['At least '+countThreshold(rule)+' source rows in “'+(rule.countRule?.nameHeader || rule.agentHeader)+'”.'];
@@ -357,10 +367,17 @@
     if (rule.reviewStat) values.push(rule.reviewStat.source+' '+(operators[rule.reviewStat.operator]||rule.reviewStat.operator)+' '+rule.reviewStat.threshold);
     return values.length ? [values.join(rule.criteriaLogic==='or'?' OR ':' AND ')] : [];
   }
-  function matchTopic(row,rule,policy) {
+  function matchTopic(row,rule,policy,kind) {
     const verified=(terms,reason)=>({topicVerified:true,matchedTerms:terms,reason});
     const unknown=()=>({topicVerified:false,matchedTerms:[],reason:'Topic unverified'});
-    const resolution=rule.coachingImpact?.manualResolutions?.[impactRowId(row)];
+    if (kind==='checklist') {
+      const content=cleanTextForSearch(checklistTextForScope(row,policy.c?.checklistField || 'incident'));
+      if (!content) return unknown();
+      const hits=policy.checklist.filter(term=>policy.c?.checklistMatch==='equals' ?
+        content===cleanTextForSearch(term) : content.includes(cleanTextForSearch(term)));
+      return hits.length ? verified(hits,'Checklist: '+termsText(hits)) : null;
+    }
+    const resolution=policy.hasOverrides && rule.coachingImpact.manualResolutions[impactRowId(row)];
     if (resolution) return resolution==='assign:'+rule.id ? verified([],'Manually assigned to this rule in coaching impact review.') : null;
     if (policy.anyCoaching) return verified([],'Documented coaching. No category match required.');
     const joined=[row.type,row.searchText].filter(Boolean).join(' | ');
@@ -376,7 +393,7 @@
       if (info.matches) {
         const typeHits=policy.types.length ? info.typeHits || [] : [], phraseHits=policy.phrases.length ? info.phraseHits || [] : [];
         const terms=[...new Set([...typeHits,...phraseHits])];
-        if (terms.length) return verified(terms,[typeHits.length && 'Coaching type: '+termsText(typeHits),phraseHits.length && 'Description: '+termsText(phraseHits)].filter(Boolean).join(' · '));
+        if (terms.length) return verified(terms,[typeHits.length && 'Coaching type: '+termsText(typeHits),phraseHits.length && (policy.mode==='typeOrDescription'?'Type or description: ':'Description: ')+termsText(phraseHits)].filter(Boolean).join(' · '));
       }
     }
     if (policy.impact.length) {
@@ -390,34 +407,51 @@
   }
   async function coachingEvents(selected,end,people,identify,checkpoint) {
     let scanned=0;
-    const events=new Map();
-    for (const imported of state.coachingRows) {
-      if(++scanned%100===0)await checkpoint();
-      const row=coachingRecord(imported);
-      const repId=identify(row), date=ymd(row.date);
-      if (!people.has(repId) || !date || row.date>end) continue;
-      const matches=new Map();
-      const source=state.masterFileNames?.coaching || 'Documented Coaching';
-      // Each rule gets its own decision. Two behaviors can intentionally use
-      // the same phrase or coaching type, as in the original report.
-      for (const {rule,d,policy,ruleVersion} of selected) {
-        const match=matchTopic(row,rule,policy);
-        if (!match) continue;
-        if (!matches.has(d.behaviorId)) matches.set(d.behaviorId,{behaviorId:d.behaviorId,behavior:d.name,ruleMatches:[]});
-        matches.get(d.behaviorId).ruleMatches.push({...match,ruleId:rule.id,ruleName:rule.title,ruleVersion,source});
-      }
-      for (const match of matches.values()) {
-        const verified=match.ruleMatches.filter(item=>item.topicVerified);
-        match.topicVerified=verified.length>0;
-        match.evidence=[...new Set((verified.length ? verified : match.ruleMatches).map(item=>item.reason))].join(' · ');
-        const id=JSON.stringify(['documented coaching',impactRowId(row),match.behaviorId]);
-        events.set(id,{id,repId,type:'coaching',date,...match,coach:row.coach || '',source:state.masterFileNames?.coaching || 'Documented Coaching',
-          practice:text(rowVal(row.raw || {},['Agreed Practice','Agreed Action','Practice'])),
-          nextCheck:ymd(parseDate(rowVal(row.raw || {},['Next Check','Next Check Date','Follow-Up Date']))),
-          owner:text(rowVal(row.raw || {},['Action Owner','Owner']))});
+    const events=new Map(), checked=new Map(), coachingSource={};
+    const start=selected[0]?.period.start;
+    for (const kind of ['coaching','checklist']) {
+      const applicable=selected.filter(({policy})=>kind==='coaching'?policy.checkCoaching:policy.checklist.length);
+      if (!applicable.length) continue;
+      const rows=kind==='coaching'?state.coachingRows:state.checklistRows;
+      const source=state.masterFileNames?.[kind] || (kind==='coaching'?'Documented Coaching':'Checklist');
+      const totals=coachingSource[kind]={loaded:state.masterRows?.[kind]?.length || rows.length,inWindow:0};
+      for (const imported of rows) {
+        if(++scanned%100===0)await checkpoint();
+        const row=coachingRecord(imported);
+        const repId=identify(row,kind), date=ymd(row.date);
+        if (!date || row.date>end) continue;
+        const recent=row.date>=start;
+        if (recent) totals.inWindow++;
+        if (!people.has(repId)) continue;
+        if (recent) {
+          if (!checked.has(repId)) checked.set(repId,{coaching:0,checklist:0});
+          checked.get(repId)[kind]++;
+        }
+        const matches=new Map();
+        // Each rule gets its own decision. Two behaviors can intentionally use
+        // the same phrase or coaching type, as in the original report.
+        for (const {rule,d,policy,ruleVersion} of applicable) {
+          const match=matchTopic(row,rule,policy,kind);
+          if (!match) continue;
+          if (!matches.has(d.behaviorId)) matches.set(d.behaviorId,{behaviorId:d.behaviorId,behavior:d.name,ruleMatches:[]});
+          matches.get(d.behaviorId).ruleMatches.push({...match,ruleId:rule.id,ruleName:rule.title,ruleVersion,source});
+        }
+        if (!matches.size) continue;
+        const recordId=QualtricsWorkflow.fingerprint([{type:row.type,text:row.searchText || row.desc,incident:row.incident}]);
+        for (const match of matches.values()) {
+          const verified=match.ruleMatches.filter(item=>item.topicVerified);
+          match.topicVerified=verified.length>0;
+          match.evidence=[...new Set((verified.length ? verified : match.ruleMatches).map(item=>item.reason))].join(' · ');
+          // Same-day records can have identical introductory text and distinct topics.
+          const id=JSON.stringify([kind,repId,date,match.behaviorId,recordId]);
+          events.set(id,{id,repId,type:'coaching',recordKind:kind,date,...match,coach:row.coach || '',source,
+            practice:text(rowVal(row.raw || {},['Agreed Practice','Agreed Action','Practice'])),
+            nextCheck:ymd(parseDate(rowVal(row.raw || {},['Next Check','Next Check Date','Follow-Up Date']))),
+            owner:text(rowVal(row.raw || {},['Action Owner','Owner']))});
+        }
       }
     }
-    return [...events.values()];
+    return {events:[...events.values()],checked,coachingSource};
   }
   function trendMetric(rule) {
     // Respect an explicit choice, including "none". Legacy rules can attach
@@ -452,7 +486,7 @@
   }
   function legacyNames() {
     return (activeConcernHistoryNameSummary().names || []).map(item=>({
-      repId:resolveIdentity(item.name).key,repName:item.name,count:item.count,label:'Earlier appearances · dates and behaviors unknown'
+      repId:repKey(item.name),repName:item.name,count:item.count,label:'Earlier appearances · dates and behaviors unknown'
     }));
   }
   async function legacyHistory(settings = {}) {
@@ -544,10 +578,17 @@
         }
       }
     }
-    const unresolvedNames=new Set();
-    const identify=coachingIdentity(people,canonical,unresolvedNames,end);
-    if (unresolvedNames.size) readiness.push('Coaching records for '+unresolvedNames.size+' shared names need an employee ID to verify the representative.');
-    const undatedIds=new Set((state.masterRows?.coaching || []).filter(r=>!ymd(r.date)).map(r=>identify(coachingRecord(r))));
+    const unresolvedNames=new Set(), checklistNames=new Set();
+    const usesChecklist=selected.some(item=>item.policy.checklist.length);
+    const identify=coachingIdentity(people,canonical,unresolvedNames,end,state.coachingRows);
+    const identifyChecklist=usesChecklist ? coachingIdentity(people,canonical,checklistNames,end,state.checklistRows) : null;
+    const shared=new Set([...unresolvedNames,...checklistNames]);
+    if (shared.size) readiness.push('Records for '+shared.size+' shared names need an employee ID to verify the representative.');
+    const undated=(kind,join)=>new Set((state.masterRows?.[kind] || []).filter(r=>!ymd(r.date)).map(r=>join(coachingRecord(r))));
+    const undatedIds=undated('coaching',identify);
+    const undatedIncidents=usesChecklist ? undated('checklist',identifyChecklist) : new Set();
+    const {events,checked,coachingSource}=await coachingEvents(selected,end,people,
+      (row,kind)=>kind==='checklist'?identifyChecklist(row):identify(row),checkpoint);
     const byRule=new Map(selected.map(input=>[input.rule.id,input]));
     for (const obs of observations) {
       const repId=canonical(obs.repId);
@@ -558,19 +599,27 @@
         if (assigned?.team && assigned.team!=='Unassigned') obs.team=assigned.team;
         obs.repId=repId;
       }
-      if (undatedIds.has(obs.repId) || unresolvedNames.has(repKey(obs.repName))) obs.historyAvailable=false;
       const {rule,policy,selection,period}=byRule.get(obs.ruleId);
+      const key=repKey(obs.repName);
+      const ambiguous=policy.checkCoaching && unresolvedNames.has(key) || policy.checklist.length && checklistNames.has(key);
+      const missingDate=policy.checkCoaching && undatedIds.has(obs.repId) || policy.checklist.length && undatedIncidents.has(obs.repId);
+      const missingSource=policy.checkCoaching && !historyAvailable || policy.checklist.length && !sourceLoaded('checklist');
+      obs.historyAvailable=!(ambiguous || missingDate || missingSource);
       if (!obs.measured) {obs.savedRuleMatched=null; obs.below=false;}
       const pulled=obs.measured ? (obs.savedRuleMatched ?? obs.below) : null;
-      obs.ruleEvidence=[{ruleId:obs.ruleId,ruleName:rule.title || obs.behavior,ruleVersion:obs.ruleVersion,pulled,
+      const counts=checked.get(obs.repId);
+      const recentRecords=(policy.checkCoaching ? counts?.coaching || 0 : 0)+(policy.checklist.length ? counts?.checklist || 0 : 0);
+      const checkIssue=ambiguous?'Shared name needs an employee ID.':missingDate?'A record is missing its event date.':
+        missingSource?'A required source is unavailable.':!policy.canVerify?'No matching terms configured.':
+        !recentRecords?'No dated records linked to this rep in the window.':'';
+      obs.ruleEvidence=[{ruleId:obs.ruleId,ruleName:rule.title || obs.behavior,ruleVersion:obs.ruleVersion,pulled,recentRecords,checkIssue,
         requirements:policy.requirements,criteria:selection,sourceEvidence:[...(obs.evidence||[]),...(obs.gap?[obs.gap]:[])],
         canVerify:policy.canVerify,historyAvailable:obs.historyAvailable,source:obs.source,
         lookbackStart:ymd(period.start),lookbackDays:period.lookbackWeeks*7}];
     }
-    const events=await coachingEvents(selected,end,people,identify,checkpoint);
     const latestMatch=new Map();
     for (const event of events) for (const match of event.ruleMatches) {
-      if (!match.topicVerified) continue;
+      if (!match.topicVerified || event.recordKind==='checklist') continue;
       const key=JSON.stringify([event.repId,match.ruleId]);
       if (!latestMatch.has(key) || latestMatch.get(key).date<event.date) latestMatch.set(key,event);
     }
@@ -582,7 +631,12 @@
       if (event) addCoachingTrend(obs,event,metric,byRule.get(obs.ruleId).rule,end,links);
     }
     const roster=[...people.values()].filter(person=>!links.get(person.repId));
-    return {observations,events,roster,readiness,exclusions,legacyAppearances:legacyNames().map(record=>({...record,repId:canonical(record.repId) || record.repId}))};
+    await ensureDatedConcernHistory();
+    await checkpoint();
+    const ruleGuidance=Object.fromEntries(selected.filter(({rule})=>rule.guidance?.enabled!==false && text(rule.guidance?.html))
+      .map(({rule})=>[rule.id,{title:rule.guidance.title,html:rule.guidance.html}]));
+    return {observations,events,roster,readiness,exclusions,coachingSource,ruleGuidance,priorConcerns:state.history,
+      legacyAppearances:state.concernHistoryLoad?.names?.length ? legacyNames() : []};
   }
   root.WeeklyReviewAdapter={rules,evaluate,context,legacyHistory,invalidate,setReportingWeek};
 })(window);

@@ -54,7 +54,8 @@
   }
   function compactModel(model) {
     const {week,cutoff,scope,behindDays,queue,behaviors,needs,coaches,totals,ruleDetails,ruleCatalog,improvementPairs} = model;
-    return {week,cutoff,scope,behindDays,queue,behaviors,needs,coaches,totals,ruleDetails,ruleCatalog,improvementPairs};
+    return {week,cutoff,scope,behindDays,queue,behaviors,needs,coaches,totals,ruleDetails,ruleCatalog,improvementPairs,
+      coachingSource:model.coachingSource,ruleGuidance:model.ruleGuidance};
   }
   function mount(root, hooks = {}) {
     if (!root) throw new Error('Weekly Review requires a workspace element.');
@@ -163,7 +164,7 @@
       if(hooks.manual && (!state.run || !useSources || !hooks.current())) throw Error('Inputs changed. Generate the weekly report again.');
       state.replacing = useSources && weekExists && state.liveOverride === state.week;
       const baseKey = JSON.stringify([state.week,sc,conf,useSources ? [ctx.revision,state.generation] : 'archived',day()]);
-      const persistKey = 'review-v8:' + baseKey;
+      const persistKey = 'review-v9:' + baseKey;
       const headlineKey = 'recent-queue:' + JSON.stringify([state.week,sc]);
       state.useSources = useSources;
       let saved = state.cache.get(baseKey);
@@ -220,7 +221,9 @@
         if(!isCurrent(id)||!hooks.current())return;
       }
       const modelScope=hooks.manual ? hooks.modelScope(sc,all,roster,live) : sc;
-      const model = engine.build({week:state.week,cutoff,scope:modelScope,settings:asSaved?.settings || conf,observations:all,events,roster});
+      const model = engine.build({week:state.week,cutoff,scope:modelScope,settings:asSaved?.settings || conf,observations:all,events,roster,
+        priorConcerns:input.priorConcerns,legacyAppearances:input.legacyAppearances || asSaved?.legacyAppearances,
+        coachingSource:input.coachingSource || asSaved?.assessment?.coachingSource,ruleGuidance:input.ruleGuidance || asSaved?.assessment?.ruleGuidance});
       if(hooks.manual)hooks.stage('Preparing coach and executive results…',94);
       if(hooks.manual && !model.queue.length && !model.coaches.length)throw Error('No representatives in this scope. Review team, coach and minimum size.');
       const currentRows = all.filter(o => o.week === state.week);
@@ -278,6 +281,12 @@
       return '<small class="wr-recent wr-recent-'+kind+'">' + h(r.status) + ' · ' + r.matched + '/' + r.flags +
         (r.unknown ? ' · ' + r.unknown + ' to verify' : '') + (r.last ? ' · ' + h(r.last) : '') + '</small>';
     }
+    function concernNote(row) {
+      const counts=[];
+      if (row.priorConcernCount) counts.push('Prior concerns · '+row.priorConcernCount+'×');
+      if (row.legacyConcernCount) counts.push('Concern History file · '+row.legacyConcernCount+'×');
+      return counts.length ? '<small>'+h(counts.join(' · '))+'</small>' : '';
+    }
     function queueBody(rows) {
       if (!rows.length) return empty('No representatives match this view.');
       return '<div class="wr-scroll"><table class="wr-table"><thead><tr><th>Representative</th><th>Behavior and evidence</th><th>Next action</th></tr></thead><tbody>' +
@@ -285,7 +294,7 @@
           const c = (state.needCoach && row.cells.find(item=>item.weeklyNeed)) || row.primary || row.cells[0] || {};
           const other = row.cells.filter(item=>item.weeklyNeed && item.behaviorId!==c.behaviorId).map(item=>item.uncoveredRule || item.behavior);
           return '<tr><td>' + rowButton(row,c,row.repName) + '<small>' + h([row.coach,row.team].filter(Boolean).join(' · ')) +
-            '</small>' + recentBadge(row.recent) + '<small>' + h(row.below + ' of ' + row.measured + ' measured behaviors below goal') + '</small></td><td><strong>' + h(c.behavior || 'Unattributed behavior') +
+            '</small>' + recentBadge(row.recent) + concernNote(row) + '<small>' + h(row.below + ' of ' + row.measured + ' measured behaviors below goal') + '</small></td><td><strong>' + h(c.uncoveredRule || c.behavior || 'Unattributed behavior') +
             '</strong><small>' + h(resultText(c)) + '</small>' + (other.length?'<small>Also needs coaching on '+h(other.join(', '))+'</small>':'') +
             '<small>' + h(arr(row.signals).join(' · ')) + '</small></td><td>' + badge(actionText(c),c.action) +
             '<small>' + h(c.reason || row.reason) + '</small><small>' + h(c.uncoveredRule?'':dateNote(c)) + '</small></td></tr>';
@@ -301,7 +310,7 @@
       return pager(state.columns,rest.length,'columns',5) + '<div class="wr-scroll"><table class="wr-table wr-matrix"><thead><tr><th>Representative</th>' +
         shown.map(b => '<th><small>' + h((pins.includes(b.behaviorId) ? 'Pinned · ' : '') + (b.category || 'Behavior')) + '</small>' + h(b.behavior) + '</th>').join('') +
         '</tr></thead><tbody>' + pageRows(rows,state.page).map(row => '<tr><th>' + h(row.repName) + '<small>' +
-        h(row.below + ' of ' + row.measured + ' measured behaviors below goal') + '</small>' + recentBadge(row.recent) + '</th>' + shown.map(b => {
+            h(row.below + ' of ' + row.measured + ' measured behaviors below goal') + '</small>' + recentBadge(row.recent) + concernNote(row) + '</th>' + shown.map(b => {
           const c = row.cells.find(cell => cell.behaviorId === b.behaviorId);
           return '<td>' + (c ? rowButton(row,c,resultText(c) + ' · ' + actionText(c),'wr-cell wr-' + tone(c.action)) : '<span class="wr-muted">No evidence</span>') + '</td>';
         }).join('') + '</tr>').join('') + '</tbody></table></div>' + pager(state.page,rows.length,'page',pageSize);
@@ -314,7 +323,7 @@
     }
     function ruleSection(model, historical = false) {
       const details = arr(model.ruleDetails);
-      state.ruleGroups = emails.ruleGroups({ruleDetails:details});
+      state.ruleGroups = emails.ruleGroups({ruleDetails:details,ruleGuidance:model.ruleGuidance || model.assessment?.ruleGuidance});
       const coverage = emails.ruleCoverage(model);
       const coverageById = new Map(coverage.map(rule => [rule.ruleId,rule]));
       state.historicalGroups = historical;
@@ -329,7 +338,7 @@
         const name = titles.get(g.ruleName) > 1 ? g.ruleName + ' (' + g.ruleId + ')' : g.ruleName;
         return '<details class="wr-rule-group" data-rule-group="' + i + '"><summary><strong>' + h(name) +
           '</strong><span>' + h(total + (total === 1 ? ' rep' : ' reps') + ' · ' + outcomes.join(' · ')) +
-          '</span></summary><div data-rule-body></div></details>';
+          '</span></summary>' + (g.guidance ? '<div class="wr-coverage-note">'+g.guidance.html+'</div>' : '') + '<div data-rule-body></div></details>';
       }).join('');
       const hasDetails = Array.isArray(model.ruleDetails);
       const zero = coverage.filter(rule => !rule.pulled && rule.assessed > 0);
@@ -359,12 +368,14 @@
           (e.source ? '<small>' + h(describe(e.source)) + '</small>' : '') + '</li>').join('');
         const evidence = evidenceList(r.matchedEvidence), prior = evidenceList(r.priorMatchedEvidence);
         const due = [r.firstFlagDate && 'First flagged ' + r.firstFlagDate,r.dueDate && 'Due ' + r.dueDate].filter(Boolean).join(' · ');
-        return '<tr><td>' + person + '<small>' + h([r.coach,r.team].filter(Boolean).join(' · ')) + '</small></td><td><strong>' +
+        return '<tr><td>' + person + '<small>' + h([r.coach,r.team].filter(Boolean).join(' · ')) + '</small>'+concernNote(r)+'</td><td><strong>' +
           h(r.behavior || r.ruleName) + '</strong><small>' + h(r.displayValue || resultText(r)) + '</small>' + ruleList(uniq([...arr(r.criteria),...arr(r.sourceEvidence)])) +
           (r.ruleVersion ? '<small>Rule version · ' + h(r.ruleVersion) + '</small>' : '') + '</td><td>' +
           (r.recentStatus ? 'Recent · ' + h([r.recentStatus,r.recentMatchedDate].filter(Boolean).join(' · ')) : '') +
-          '<small>Since first flag · ' + h([r.status,r.matchedDate].filter(Boolean).join(' · ')) + '</small><small>' + h(due) + '</small></td><td>' +
-          (evidence ? '<ul>' + evidence + '</ul>' : '') + (prior ? '<strong>Earlier coaching before this need</strong><ul>' + prior + '</ul>' : '') +
+          (r.recentMatch?.kind==='checklist'?'<small>Checklist incident</small>':'') +
+          (r.recentReason && !r.recentMatchedDate ? '<small>'+h(r.recentReason)+'</small>' : '') +
+          (r.matchedDate ? '<small>First match after flag · ' + h(r.matchedDate) + '</small>' : '') + '<small>' + h(due) + '</small></td><td>' +
+          (evidence ? '<ul>' + evidence + '</ul>' : '') + (prior ? '<strong>Before the first flag</strong><ul>' + prior + '</ul>' : '') +
           (r.requirements?.length ? '<strong>Required match</strong>' + ruleList(r.requirements) : '') +
           (!evidence && !prior && !r.requirements?.length ? 'No matching evidence recorded.' : '') + '</td></tr>';
       }).join('');
@@ -380,6 +391,23 @@
       return '<p class="wr-comparison"><strong>After coaching on ' + h(pair.date) + '</strong> · ' +
         h(pair.label) + ' · ' + h(numberWithUnit(pair.beforeAvg,unit)) + ' → ' + h(numberWithUnit(pair.afterAvg,unit)) +
         ' · ' + improvement([pair]) + '</p>';
+    }
+    function coachingChecks(m) {
+      const recent=m.totals.recent;
+      if(!recent?.flags || !m.coachingSource)return '';
+      const lines=Object.entries(m.coachingSource).map(([kind,counts])=>
+        (kind==='checklist'?'Checklist incidents':'Documented coachings')+' · '+counts.inWindow+' of '+counts.loaded+' records in the window');
+      const linked=new Set(m.ruleDetails.filter(r=>r.recentRecords>0).map(r=>r.repId)).size;
+      const reasons=new Map();
+      for(const r of m.ruleDetails){
+        if(r.recentMatchedDate)continue;
+        const reason=r.recentReason || r.recentStatus;
+        reasons.set(reason,(reasons.get(reason)||0)+1);
+      }
+      const summary='Coaching match check · '+linked+' of '+recent.reps+' flagged reps have dated records in the selected files';
+      return '<details class="wr-callout"'+(!recent.matched?' open':'')+'><summary>'+h(summary)+'</summary><p>'+h(lines.join(' · '))+'</p>'+
+        [...reasons].map(([reason,n])=>'<p>'+h(n+(n===1?' flag · ':' flags · ')+reason)+'</p>').join('')+
+        '<p>Open a rule below to see the saved phrases, match dates and sources for each rep.</p></details>';
     }
     function overview(m) {
       const r = m.totals.recent;
@@ -397,7 +425,7 @@
       const note = !r ? 'This saved report predates coverage tracking. Generate from the source files to recalculate.' :
         windowLabel+' · '+tally(r)+' · '+repeat+' repeat concerns'+(r.unknown?' · '+r.unknown+' flags excluded pending verification':'');
       return '<div class="qt-stats">'+cards.map(([k,v])=>'<div><small>'+h(k)+'</small><strong>'+h(v)+'</strong></div>').join('')+'</div>'+
-        '<p class="wr-coverage-note">'+h(note)+'</p>'+
+        '<p class="wr-coverage-note">'+h(note)+'</p>'+coachingChecks(m)+
         '<section class="wr-comparison"><h3>Average improvement after coaching</h3><strong>'+improvement(m.totals.improvement)+'</strong>'+
         '<small>Only comparable results before and after coaching count. Positive values mean improvement. Rates use percentage points (pp).</small></section>'+
         '<details class="wr-card" open><summary>Coach accountability · '+coaches.length+(coaches.length===1?' coach':' coaches')+'</summary>'+
@@ -474,12 +502,17 @@
         option('','Choose a representative',state.selectedRep) + repOptions.map(r => option(r.repId,r.repName,state.selectedRep)).join('') + '</select>') +
         (state.selectedRep ? label('Behavior','<select data-field="history-behavior">' + [...behaviors].map(([id,name]) => option(id,name,state.selectedBehavior)).join('') + '</select>') : '') +
         button('queue','Return to queue','wr-link') + '</div>';
-      const eventsOn = item => arr(item.events).map(event => '<div><strong>' + h(event.date) + '</strong> · ' + h(eventName(event.type)) +
+      const activityLabel = event => event.recordKind==='checklist'?'Checklist incident':eventName(event.type);
+      const eventsOn = item => arr(item.events).map(event => '<div><strong>' + h(event.date) + '</strong> · ' + h(activityLabel(event)) +
         (event.topicVerified === false ? ' · Topic unverified' : '') + '<small>' +
-        h([event.outcome,event.practice,event.owner && 'Owner ' + event.owner,event.nextCheck && 'Next check ' + event.nextCheck].filter(Boolean).join(' · ')) + '</small></div>').join('');
+        h([event.evidence,event.outcome,event.practice,event.owner && 'Owner ' + event.owner,event.nextCheck && 'Next check ' + event.nextCheck].filter(Boolean).join(' · ')) + '</small></div>').join('');
       let detail = '';
       if (data) {
-        const legacy = state.legacy.find(item => item.repId === state.selectedRep) || data.earlier[0];
+        const legacyCount = row?.legacyConcernCount || data.earlier[0]?.count;
+        const priorRules = arr(state.model.ruleDetails).filter(r=>r.repId===state.selectedRep && r.priorConcernCount);
+        const prior = row?.priorConcernCount ? '<details><summary>Prior concerns · '+h(row.priorConcernCount)+'× across saved weeks</summary><p>'+
+          h(arr(row.priorConcernWeeks).join(' · '))+'</p>'+priorRules.map(r=>'<p><strong>'+h(r.ruleName)+' · '+h(r.priorConcernCount)+'×</strong> '+
+            h(arr(r.priorConcernWeeks).join(' · '))+'</p>').join('')+'</details>' : '';
         const timeline = arr(data.timeline).slice().reverse().map(item => {
           const o = item.observation;
           const sourceInfo = o ? [['Source',o.source],['Rule',o.ruleName || o.ruleId],['Version',o.ruleVersion],['Goal',o.goal == null ? '' : numberWithUnit(o.goal,o.unit)],['Direction',o.direction],['Minimum sample',o.minSample],
@@ -492,10 +525,11 @@
         const notes = arr(data.events).filter(e => e.behaviorId === state.selectedBehavior && e.date <= state.model.cutoff);
         detail = '<div class="wr-card"><h2>' + h(row?.repName || state.selectedRep) + ' · ' + h(behaviors.get(state.selectedBehavior) || 'Behavior history') + '</h2>' +
           (c ? '<p>' + badge(actionText(c),c.action) + ' ' + h(c.reason) + '</p><p>' + h(dateNote(c)) + '</p>' + comparison(c.improvement) : '') +
-          (legacy ? '<p>Earlier appearances · dates and behaviors unknown · ' + h(legacy.count) + '</p>' : '') +
+          prior + (legacyCount ? '<p>Concern History file · ' + h(legacyCount) + '× across all rules. These entries may overlap saved weeks.</p>' : '') +
+          (!prior && !legacyCount ? '<p>No prior concerns on file for this rep.</p>' : '') +
           '<ol class="wr-timeline">' + (timeline || '<li>No dated evidence for this behavior.</li>') + '</ol></div>' +
           (notes.length ? '<details class="wr-card"><summary>Dated activity (' + notes.length + ')</summary>' +
-            notes.map(e => '<p>' + h(e.date + ' · ' + eventName(e.type)) + ' ' + h(e.practice || e.outcome || '') + '</p>').join('') + '</details>' : '') +
+            notes.map(e => '<p>' + h(e.date + ' · ' + activityLabel(e)) + ' ' + h(e.evidence || e.practice || e.outcome || '') + '</p>').join('') + '</details>' : '') +
           (state.selectedBehavior && !hooks.archiveOnly ? '<details class="wr-card"><summary>Record coaching or complete a follow-up</summary><form data-form="activity" class="wr-form">' +
             label('Activity','<select name="type">' + option('coaching','Documented coaching','coaching') + option('followup','Follow-up completed','coaching') + '</select>') +
             (activityRules.length>1 ? label('Rule addressed by this coaching','<select name="addressedRule">'+

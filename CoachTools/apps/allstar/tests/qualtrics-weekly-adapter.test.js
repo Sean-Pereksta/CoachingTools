@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const Model = require('../qualtrics/weekly-review-model.js');
 const directory = path.join(__dirname, '../qualtrics');
 const read = name => fs.readFileSync(path.join(directory, name), 'utf8');
 const ctx = vm.createContext({console, setTimeout, clearTimeout, performance});
@@ -77,8 +78,8 @@ run(`
   const aliases=await run('WeeklyReviewAdapter.evaluate'+aliasSetup);
   const alias=aliases.observations.find(o=>o.ruleId==='alias' && o.measured).ruleEvidence[0];
   assert.equal(alias.pulled,true);
-  assert.equal(alias.lookbackStart,'2026-11-21');
-  assert.equal(alias.lookbackDays,14);
+  assert.equal(alias.lookbackStart,'2026-11-14');
+  assert.equal(alias.lookbackDays,21);
   assert.match(alias.requirements.join(' '),/Greeting Practice/);
   assert.match(alias.requirements.join(' '),/personal greeting/);
   assert.match(alias.criteria.join(' '),/Score % < 75%/);
@@ -97,5 +98,106 @@ run(`
   run("state.masterRows.coaching=[{repKey:'stable:r01',rawName:'Morgan Reed',date:null}];");
   const undated=await run('WeeklyReviewAdapter.evaluate'+aliasSetup);
   assert.ok(undated.observations.filter(o=>o.repId==='stable:r01').every(o=>!o.historyAvailable));
-  console.log('Weekly Review generator adapter: aliased rule-specific triggers, phrase/type evidence, source gaps, empty/undated coaching, valid zero and identity joins passed.');
+
+  // Exercise both connected sources through the same bridge and staged imports as All-Star.
+  const bridge=vm.createContext({});
+  vm.runInContext(read('../js/qualtrics-bridge.js'),bridge);
+  ctx.bridgeRow=bridge.qualtricsBridgeRow;
+  run(`
+    const connectedReview=async (coaching,stats,rows)=>{
+      state.identityAliases.clear();
+      (await loadCoaching({name:'Coaching.xlsx',__allStarRows:coaching},{stage:true})).apply();
+      (await loadWeeklyStats({name:'Weekly.xlsx',__allStarRows:stats},{stage:true})).apply();
+      rebuildIdentityAliases();
+      applyIdentityToRows(state.coachingRows);
+      applyIdentityToRows(state.weeklyStatsRows);
+      rebuildTeamMapFromCoreData();
+      rebuildDataIndexes();
+      state.dashboardFiles[0].rows=rows;
+      return WeeklyReviewAdapter.evaluate({week:'2026-12-05',settings:{trackedRuleIds:['name']}});
+    };
+    const session=(name,fields={})=>bridgeRow({_rep:name,_team:'Taylor Brooks',_date:'2026-11-19',
+      _rosterId:'unknown|taylor brooks|'+repKey(name),Description:'Practiced caller name.',...fields},'coaching');
+    const statsFor=name=>bridgeRow({_rep:name,_team:'Taylor Brooks',_date:'2026-12-03',
+      _rosterId:'retail|taylor brooks|'+repKey(name),'Wiper Rate':'70%'},'stats');
+    const flagged=(name,id='')=>({...state.dashboardFiles[0].rows[0],'Agent Name':name,'Employee ID':id});
+    const reviewMorgan=(ids,fields)=>connectedReview([session('Morgan Reed',fields)],[statsFor('Morgan Reed')],
+      ids.map(id=>flagged('Morgan Reed',id)));
+  `);
+  const connected=await run("reviewMorgan([''])");
+  assert.equal(connected.events.length,1,'Coaching and weekly stats use different generated roster keys for the same person');
+  assert.equal(connected.events[0].repId,connected.observations.find(o=>o.below).repId);
+  assert.equal(connected.events[0].topicVerified,true);
+  assert.equal((await run("reviewMorgan(['R01','R02'])")).events.length,0,'A shared name cannot credit either employee');
+  const identified=await run("reviewMorgan(['R01','R02'],{'Employee ID':'R02'})");
+  assert.deepEqual(Array.from(identified.events,e=>e.repId),['stable:r02'],'A real employee ID identifies the right person');
+  const key='All-Star Representative Key';
+  const control='roster|referral|taylor brooks|morgan reed|workbook|sheet';
+  assert.equal(bridge.qualtricsBridgeRow({_rosterId:control},'stats')[key],undefined);
+  assert.equal(bridge.qualtricsBridgeRow({_rosterId:control,_employeeId:'001'},'qa')[key],'001');
+  assert.equal(bridge.qualtricsBridgeRow({_rosterId:'referral||morgan reed',[key]:'R02'},'stats')[key],'R02');
+  assert.equal(bridge.qualtricsBridgeRow({_rosterId:'opaque-123'},'coaching')[key],'opaque-123');
+
+  // Every third rep has matching coaching 16 days before the first flag.
+  // The other two cohorts have a recent unrelated topic or an older match.
+  const batch=await run(`
+    const names=Array.from({length:246},(_,i)=>'Example'+i+' Person'+i);
+    connectedReview(names.map((name,i)=>session(name,[
+      {},{Description:'Practiced confirming next steps.'},{_date:'2026-11-01'}
+    ][i%3])),names.map(statsFor),names.map(name=>flagged(name)));
+  `);
+  const review=Model.build({...batch,week:'2026-12-05'});
+  assert.equal(review.totals.recent.reps,246);
+  assert.equal(review.totals.recent.withMatch,82);
+  assert.equal(review.totals.recent.matched,82);
+  assert.equal(review.totals.weeklyNeed.reps,164);
+  assert.equal(review.coachingSource.coaching.inWindow,164);
+  const byName=new Map(review.ruleDetails.map(r=>[r.repName,r]));
+  for (const [i,name] of run('names').entries()) {
+    const detail=byName.get(name);
+    assert.equal(detail.pulled,true,name);
+    assert.equal(detail.recentMatchedDate,i%3===0?'2026-11-19':'',name);
+    assert.equal(detail.recentStatus,i%3===0?'Verified coaching':'No matching coaching',name);
+  }
+  // A configured checklist phrase is an alternative on the incident date.
+  // A recent entry timestamp must never revive an old or undated incident.
+  const incidentReview=async script=>Model.build({...await run(script),week:'2026-12-05'});
+  let model=await incidentReview(`
+    const reviewIncident=async (incident,fields={},coaching={},mode='descriptionContains',terms='Wiper offer, save the sale')=>{
+      const row=bridgeRow({_rep:'Reed, Morgan',_team:'Taylor Brooks',_date:'2026-12-04',
+        'Created On':'2026-12-04','Date of Incident':incident,'Incident Category':'Practiced SAVE-the-SALE!',...fields},'checklist');
+      (await loadChecklist({name:'Incident.xlsx',__allStarRows:[row]},{stage:true})).apply();
+      state.rules[0].coaching={mode,descriptionPhrases:['caller name'],checklistIncident:terms};
+      return reviewMorgan([''],{Description:'Unrelated practice',...coaching});
+    };
+    reviewIncident('2026-11-18')
+  `);
+  const current=()=>model.ruleDetails[0];
+  assert.equal(current().recentMatchedDate,'2026-11-18');
+  assert.equal(current().recentMatch.kind,'checklist');
+  assert.equal(current().recentMatch.source,'Incident.xlsx');
+  assert.deepEqual(Array.from(current().recentMatch.matchedTerms),['save the sale']);
+  assert.equal(model.totals.weeklyNeed.reps,0);
+  model=await incidentReview("reviewIncident('2026-11-13')");
+  assert.equal(current().recentStatus,'No matching coaching');
+  assert.equal(current().recentRecords,1);
+  assert.equal(model.totals.weeklyNeed.reps,1);
+  model=await incidentReview("reviewIncident('')");
+  assert.equal(current().recentStatus,'Coaching history unavailable');
+  assert.match(current().recentReason,/missing its event date/);
+  model=await incidentReview("reviewIncident('2026-12-05',{}, {},'descriptionContains','')");
+  assert.equal(current().recentStatus,'No matching coaching','Unconfigured checklist records never qualify');
+  model=await incidentReview("reviewIncident('2026-12-05',{'Incident Category':'Other'}, {},'none')");
+  assert.equal(current().recentStatus,'No matching coaching','A checklist-only rule cannot credit unrelated coaching');
+  model=await incidentReview("reviewIncident('2026-12-05T23:58:00',{}, {},'none')");
+  assert.equal(current().recentMatchedDate,'2026-12-05');
+  model=await incidentReview("reviewIncident('2026-12-06',{}, {'Coaching Type':'Caller name','Coaching Type-Multi':'Other'},'typeOrDescription')");
+  assert.equal(current().recentMatchedDate,'2026-11-19');
+  assert.equal(current().recentMatch.kind,'coaching');
+  model=await incidentReview("reviewIncident('2026-12-06',{}, {'Coaching Type':'Caller name','Coaching Type-Multi':'Other'},'descriptionContains')");
+  assert.equal(current().recentStatus,'No matching coaching','Description-only cannot match a type');
+  model=await incidentReview("reviewIncident('2026-12-06',{}, {'Coached Date':'','Created On':'2026-12-04',Description:'Caller name'})");
+  assert.equal(current().recentMatchedDate,'');
+  assert.match(current().recentReason,/missing its event date/);
+  console.log('Weekly Review passed 246-rep coverage, dated checklist and coaching alternatives, phrase evidence, source gaps, valid zero and identity joins.');
 })().catch(error => {console.error(error);process.exitCode=1;});

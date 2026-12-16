@@ -408,13 +408,14 @@ label{color:#526174;font-size:10.5px}input,select,textarea{border-color:#d6dee8;
               <div class="grid">
                 <label>Documented coaching match mode<select id="coachMatchMode"><option value="none">Do not require category match</option><option value="type">Multi-type / Coaching Type equals</option><option value="descriptionContains">Description contains phrase(s)</option><option value="typeOrDescription">Type OR description phrase(s)</option></select></label>
                 <label>Coaching type / multi-type value<input id="coachTypeValue" list="coachingTypeOptions" placeholder="Start typing or choose from uploaded coaching types"><datalist id="coachingTypeOptions"></datalist></label>
-                <label>Checklist incident type<input id="checklistIncidentValue" placeholder="Save the Sale / Insurance Cash"></label>
+                <label>Checklist incident phrases (optional)<input id="checklistIncidentValue" placeholder="Save the Sale, Insurance Cash"></label>
                 <label>Email category label<input id="emailCategoryLabel" placeholder="Insurance Cash coaching opportunity"></label>
               </div>
               <div class="row"><button class="btn primary" id="saveCoachingLinkBtn">Save Coaching Link</button><span class="sub">Saves the coaching type, checklist incident, match mode, and email label into this file rule.</span></div>
               <div class="chips" id="coachingLinkChips"></div>
               <div class="row"><label style="flex:1;text-transform:none;letter-spacing:0;color:var(--muted)">Description contains phrase<input id="coachPhraseInput" placeholder="insurance cash, save the sale, discounted without filing"></label><button class="btn" id="addCoachPhraseBtn">Add Phrase</button></div>
               <div class="chips" id="coachPhraseChips"></div>
+              <div class="sub">Separate phrases with commas. Any matching phrase counts for that rep within the selected weeks. Coaching uses the coached date. A matching checklist incident also counts on its incident date. With only checklist phrases set, unrelated coaching won’t count.</div>
             </div>
           </details>
 
@@ -574,11 +575,11 @@ label{color:#526174;font-size:10.5px}input,select,textarea{border-color:#d6dee8;
         <h2>Report Session</h2>
         <div class="grid">
           <label>Report date<input id="reportDate" type="date"></label>
-          <label>Count matching coaching from the past X weeks<input id="globalCoachLookback" type="number" min="1" max="52" step="1" value="2"></label>
+          <label>Recent coaching (weeks)<input id="globalCoachLookback" type="number" min="1" max="52" step="1" value="3" aria-describedby="coachLookbackHelp"></label>
           <label>History warning window days<input id="historyWindowDays" type="number" min="7" max="365" value="30"></label>
           <label>Follow-up history sort weight<input id="historySortWeight" type="number" min="0" max="20" value="4"></label>
         </div>
-        <div class="sub">Defaults to 2 weeks. Applies to every rule's recent-coaching check, including all times on the report date. Coaching must match that rule's topic or keywords.</div>
+        <div class="sub" id="coachLookbackHelp">The default is 3 weeks, from 21 days before the report date through the end of that date. Any coaching for the same rep that matches the rule counts, even before the flag. This setting applies to every rule. Weekly Stats has a separate filter.</div>
         <div class="note" style="margin-top:10px">Report history is stored by report date. When the same representative appears again within the history window, the tool raises them in the coach table and marks them as recurring.</div>
       </div>
       <div class="card">
@@ -658,6 +659,7 @@ label{color:#526174;font-size:10.5px}input,select,textarea{border-color:#d6dee8;
       <div class="row"><h2>Weekly Report</h2><span class="spacer"></span><button type="button" class="btn" data-switch="history">Saved weeks</button></div>
       <div id="qtChecks"></div>
       <div id="qtScope" class="row"><label>Week ending<input type="date" id="qtWeek"></label><label>Team<select id="qtTeam"><option value="">All teams</option></select></label></div>
+      <div class="row"><label>Recent coaching (weeks)<input id="qtLookback" type="number" min="1" max="52" step="1" aria-describedby="qtDateRange"></label><span id="qtDateRange" class="sub"></span></div>
       <div id="qtRunMessage" role="status" aria-live="polite"></div>
       <div class="row qt-actions"><button class="btn primary" id="generateWeeklyReport" disabled>Generate Weekly Report</button>
         <div class="row" id="qtDownloads" hidden>
@@ -918,27 +920,41 @@ function parseDate(v){
   if(v instanceof Date && !isNaN(v)) return v;
   if(typeof v === 'number' && isFinite(v)){ const days=Math.floor(v), d=new Date(1899,11,30+days,0,0,0,Math.round((v-days)*86400000)); return isNaN(d)?null:d; }
   const s = String(v ?? '').trim(); if(!s) return null;
+  // CSV and formatted workbook cells can carry modern Excel serials as text.
+  // A bare year must stay a year, and a fractional day must keep its local time.
+  if(/^\d{5}(?:\.\d+)?$/.test(s)) return parseDate(Number(s));
   const iso=s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/); if(iso){ const local=new Date(+iso[1],+iso[2]-1,+iso[3]); return isNaN(local)?null:local; }
   let d = new Date(s); if(!isNaN(d)) return d;
   const m = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})/); if(m){ const yy = +m[3] < 100 ? 2000 + +m[3] : +m[3]; d = new Date(yy, +m[1]-1, +m[2]); if(!isNaN(d)) return d; }
   return null;
 }
-function normalizeCoachLookbackWeeks(value){
+function normalizeCoachLookbackWeeks(value,fallback=3){
   const weeks=Number(value);
-  return Number.isFinite(weeks)&&weeks>0?Math.max(1,Math.min(52,Math.floor(weeks))):2;
+  return Number.isFinite(weeks)&&weeks>0?Math.max(1,Math.min(52,Math.floor(weeks))):fallback;
 }
 function currentCoachLookbackWeeks(){
   return normalizeCoachLookbackWeeks(els.globalCoachLookback ? els.globalCoachLookback.value : state.coachLookbackWeeks);
 }
 function coachingDateRange(reportDate,weeks){
   const day=parseDate(reportDate)||new Date(), start=new Date(day), end=new Date(day);
-  start.setHours(0,0,0,0); start.setDate(start.getDate()-7*Math.max(1,Number(weeks)||2));
+  start.setHours(0,0,0,0); start.setDate(start.getDate()-7*Math.max(1,Number(weeks)||3));
   end.setHours(23,59,59,999);
   return {start,end};
 }
 function loadCoachLookbackWeeks(){
-  let weeks=2;
-  try{ weeks=normalizeCoachLookbackWeeks(localStorage.getItem('coachingEmailGeneratorCoachLookbackWeeks.v1')); }catch(_){}
+  const key='coachingEmailGeneratorCoachLookbackWeeks.v1';
+  let weeks=normalizeCoachLookbackWeeks();
+  try{
+    weeks=normalizeCoachLookbackWeeks(localStorage.getItem(key));
+    // Migrate the former default once. A later choice of two weeks must stick.
+    if(!localStorage.getItem(key+'.threeWeekDefault')){
+      if(weeks===2){
+        weeks=3;
+        localStorage.setItem(key,String(weeks));
+      }
+      localStorage.setItem(key+'.threeWeekDefault','1');
+    }
+  }catch(_){}
   state.coachLookbackWeeks=weeks;
   if(els.globalCoachLookback) els.globalCoachLookback.value=String(weeks);
 }
@@ -948,7 +964,7 @@ function saveCoachLookbackWeeks(){
   try{ localStorage.setItem('coachingEmailGeneratorCoachLookbackWeeks.v1',String(weeks)); }catch(_){}
 }
 function normalizeWeeklyStatsFilter(raw={}){
-  return {enabled:raw?.enabled===true,weeks:normalizeCoachLookbackWeeks(raw?.weeks)};
+  return {enabled:raw?.enabled===true,weeks:normalizeCoachLookbackWeeks(raw?.weeks,2)};
 }
 function currentWeeklyStatsFilter(){
   return normalizeWeeklyStatsFilter({enabled:els.hideRepsWithoutRecentStats?els.hideRepsWithoutRecentStats.checked:state.weeklyStatsFilter?.enabled,weeks:els.weeklyStatsFilterWeeks?els.weeklyStatsFilterWeeks.value:state.weeklyStatsFilter?.weeks});
@@ -1160,8 +1176,17 @@ function fmtPct(frac, digits=0){ if(!isFinite(frac)) return '—'; return (frac*
 function fmtNum(n,d=1){ if(!isFinite(n)) return '—'; return Number(n).toFixed(d); }
 function esc(s){ return String(s ?? '').replace(/[&<>"']/g, c=>({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c])); }
 function norm(s){ return String(s ?? '').toLowerCase().replace(/\([^)]*\)/g,' ').replace(/[^a-z0-9]+/g,' ').trim(); }
-function repKey(s){ return norm(s); }
-function nameTokens(s){ return norm(s).split(' ').filter(Boolean); }
+function repKey(s){
+  // Only explicit "Last, First" is reversible. Never swap space-separated
+  // names, or treat a suffix such as "Jr." as the person's first name.
+  const raw=String(s??'');
+  if(raw.includes(',')){
+    const reversed=raw.replace(/\([^)]*\)/g,' ').trim().match(/^([^,\s]+)\s*,\s*([^,\s]+)$/);
+    if(reversed&&!/^(jr|sr|ii|iii|iv|v)$/.test(norm(reversed[2]))) return norm(reversed[2]+' '+reversed[1]);
+  }
+  return norm(raw);
+}
+function nameTokens(s){ return repKey(s).split(' ').filter(Boolean); }
 function lastNameKey(s){ const t=nameTokens(s); return t.length ? t[t.length-1] : ''; }
 function firstInitialLastKey(s){ const t=nameTokens(s); return t.length>=2 ? `${t[0][0]} ${t[t.length-1]}` : ''; }
 function isLikelyFullName(s){ return nameTokens(s).length >= 2; }
@@ -1187,11 +1212,9 @@ function stableRepresentativeKey(row){ const value=stableRepresentativeValue(row
 function resolveIdentity(raw){
   const original = displayName(raw);
   const exact = repKey(original);
+  // Surname-only and initial-only inputs already have aliases when unique.
+  // Never reduce a different full name to a shared surname or initial.
   if(state.identityAliases?.has(exact)) return state.identityAliases.get(exact);
-  const last = lastNameKey(original);
-  if(last && state.identityAliases?.has(last)) return state.identityAliases.get(last);
-  const fi = firstInitialLastKey(original);
-  if(fi && state.identityAliases?.has(fi)) return state.identityAliases.get(fi);
   return { key:exact, name:original };
 }
 function resolveIdentityFromRow(row,raw){
@@ -1199,25 +1222,45 @@ function resolveIdentityFromRow(row,raw){
   if(stableKey) return {key:stableKey,name:original||stableRepresentativeValue(row),stable:true};
   return resolveIdentity(original);
 }
+function importedRepId(row){
+  // A prior import may have resolved this row by name. Only the source ID
+  // is authoritative when the other files are replaced.
+  if(row.sourceRepId!==undefined) return row.sourceRepId;
+  if(row.raw) return stableRepresentativeKey(row.raw);
+  const id=row.repKey||row.key;
+  return String(id).startsWith('stable:')?id:'';
+}
 function rebuildIdentityAliases(){
-  const fulls = new Map();
-  const stableByName=new Map();
-  const addFull = row => { const name=displayName(row?.rawName||row?.name||row?.rep), nameKey=repKey(name), key=row?.repKey||row?.key||nameKey; if(nameKey&&key&&isLikelyFullName(name)){ fulls.set(key,name); if(String(key).startsWith('stable:')) stableByName.set(nameKey,{key,name}); } };
-  for(const arr of [state.coachingRows,state.checklistRows,state.qaRows,state.weeklyStatsRows]) for(const r of arr||[]) addFull(r);
+  const fulls=new Map(), names=new Map(), stableByName=new Map();
+  for(const rows of [state.coachingRows,state.checklistRows,state.qaRows,state.weeklyStatsRows]) for(const row of rows||[]){
+    const name=displayName(row.rawName||row.name||row.rep);
+    if(!isLikelyFullName(name)) continue;
+    const nameKey=repKey(name), id=importedRepId(row);
+    if(!id){ names.set(nameKey,name); continue; }
+    fulls.set(id,name);
+    const previous=stableByName.get(nameKey);
+    stableByName.set(nameKey,previous===undefined||previous===id?id:null);
+  }
+  for(const [key,name] of names) if(!stableByName.has(key)) fulls.set(key,name);
   const alias = new Map(); const lastBuckets = new Map(); const fiBuckets = new Map();
   for(const [key,name] of fulls.entries()){
     const ident={ key, name };
     alias.set(key, ident);
-    const normalizedName=repKey(name); if(normalizedName&&!alias.has(normalizedName)) alias.set(normalizedName,stableByName.get(normalizedName)||ident);
     const last=lastNameKey(name); if(last){ if(!lastBuckets.has(last)) lastBuckets.set(last,[]); lastBuckets.get(last).push(ident); }
     const fi=firstInitialLastKey(name); if(fi){ if(!fiBuckets.has(fi)) fiBuckets.set(fi,[]); fiBuckets.get(fi).push(ident); }
   }
+  for(const [name,id] of stableByName) if(id) alias.set(name,alias.get(id));
   for(const [last,list] of lastBuckets.entries()) if(list.length===1) alias.set(last,list[0]);
   for(const [fi,list] of fiBuckets.entries()) if(list.length===1) alias.set(fi,list[0]);
   state.identityAliases = alias; state.fullNameByKey = fulls;
 }
 function applyIdentityToRows(rows){
-  for(const r of rows||[]){ const ident=resolveIdentity(r.rawName || r.name || r.rep); if(ident.key){ r.key=ident.key; r.repKey=ident.key; } if(ident.name) r.name=ident.name; }
+  for(const r of rows||[]){
+    const raw=r.rawName||r.name||r.rep, id=importedRepId(r);
+    const ident=id?{key:id,name:displayName(raw)}:resolveIdentity(raw);
+    if(ident.key){ r.key=ident.key; r.repKey=ident.key; }
+    if(ident.name) r.name=ident.name;
+  }
 }
 function coachNameKey(s){ return repKey(displayName(s)); }
 function isPersonLikeCoachName(s){ const clean=displayName(s); if(!clean) return false; const t=nameTokens(clean); return t.length===1 || t.length===2 || t.length===3; }
@@ -1341,9 +1384,9 @@ function correctSelectedCoachAliases(){
   renderCoreChips(); renderUploadReadiness(); renderCoachAliasReview(); markRulePreviewStale('Coach assignments changed. Click Refresh Preview to recalculate representatives.'); renderReport();
   toast(saved ? `Corrected ${saved} selected coach alias${saved===1?'':'es'}.` : 'Select a full coach for at least one checked overlap.');
 }
-function splitListInput(v){ return String(v ?? '').split(/[;,|]/).map(x=>x.trim()).filter(Boolean); }
+function splitListInput(v){ return String(v ?? '').split(/[;,|\r\n]/).map(x=>x.trim()).filter(Boolean); }
 function cleanTextForSearch(v){ return String(v ?? '').toLowerCase().replace(/&/g,' and ').replace(/[^a-z0-9]+/g,' ').replace(/\s+/g,' ').trim(); }
-function phraseListFromRule(rule){ return (rule?.coaching?.descriptionPhrases || []).flatMap(p=>splitListInput(p)).map(p=>p.trim()).filter(Boolean); }
+function phraseListFromRule(rule){ return splitListInput(rule?.coaching?.descriptionPhrases); }
 function typeListFromRule(rule){ return splitListInput(rule?.coaching?.typeValue || '').filter(Boolean); }
 function findHeaderPreferred(row, aliases){
   const layout=typeof rowVal==='function'&&rowVal.layouts?.get(row);
@@ -1381,14 +1424,14 @@ function splitCoachingTypes(v){
     .filter(Boolean);
 }
 function extractCoachingType(row){
-  // Prefer Coaching Type-Multi because one coaching can legitimately have multiple categories.
-  // The older single Coaching Type field is only a fallback if the multi-type field is absent/blank.
+  // As in Coaching Gaps, a record can have different coaching types in both columns.
   const preferred=String(rowValPreferred(row,[
     'Coaching Type-Multi','Coaching Type Multi','Coaching Type - Multi','Coaching Type/Multi','Multi-Coaching Type','Multi Coaching Type','Coaching Multi-Type','Coaching Multi Type','Multi-Type','Multi Type'
   ])||'').trim();
   const fallback=String(rowValPreferred(row,['Coaching Type','Type','Category','Topic','Focus Area','Reason'])||'').trim();
   const scannedMulti=collectByHeaderPattern(row, /(coachingtypemulti|coachingtype.*multi|multicoachingtype|multitype|coachingmultitype)/);
-  const values=[preferred || fallback, ...scannedMulti].filter(Boolean);
+  const single=Object.keys(row).filter(h=>/^coachingtype\d*$/.test(headerKey(h))).map(h=>String(row[h]??'').trim());
+  const values=[preferred || fallback, ...scannedMulti, ...single].filter(Boolean);
   return [...new Set(values)].join(' | ');
 }
 function extractCoachingDescriptionParts(row){
@@ -1432,16 +1475,17 @@ function renderCoachingTypeOptions(){
 function pctValue(v){ return numberForComparison(v, '%', true); }
 function rebuildTeamMapFromCoreData(){
   const latest = new Map();
-  const consider = (rawName, date, team, coach, source) => {
-    const ident=resolveIdentity(rawName); if(!ident.key) return;
+  const consider = (row, coach, source) => {
+    const {date,team}=row, rawName=row.rawName||row.name;
+    const ident=row.repKey?{key:row.repKey,name:row.name||rawName}:resolveIdentity(rawName); if(!ident.key) return;
     const d = date instanceof Date && !isNaN(date) ? date : new Date(0);
     const cleanTeam=String(team||'').trim(); const cleanCoach=String(coach||cleanTeam||'Unassigned').trim()||'Unassigned';
     const finalTeam=cleanTeam || cleanCoach || 'Unassigned';
     const prev=latest.get(ident.key);
     if(!prev || d>prev.date) latest.set(ident.key,{name:ident.name||displayName(rawName), coach:canonicalCoachName(cleanCoach), rawCoach:cleanCoach, team:canonicalTeamName(finalTeam), rawTeam:finalTeam, source, date:d});
   };
-  for(const r of state.weeklyStatsRows||[]) consider(r.rawName||r.name, r.date, r.team, r.coach, 'Weekly Stats');
-  for(const r of state.qaRows||[]) consider(r.rawName||r.name, r.date, r.team, r.coach || r.evaluator, '90-day QA');
+  for(const r of state.weeklyStatsRows||[]) consider(r, r.coach, 'Weekly Stats');
+  for(const r of state.qaRows||[]) consider(r, r.coach || r.evaluator, '90-day QA');
   state.teamMap = latest;
 }
 function indexRowsByRep(rows){
@@ -1584,6 +1628,11 @@ async function readFileAsWorkbookRows(file, preferredHeader='Agent Name'){
 function findHeader(headers, aliases){
   const hs = headers || [];
   const exact = hs.find(h=>aliases.some(a=>headerKey(h)===headerKey(a))); if(exact) return exact;
+  // A role column must identify a person. "Coach" is also a prefix of
+  // Coaching Date, Coaching Type and Coaching Description.
+  if(aliases.some(a=>/^(jobcoach|coach)$/.test(headerKey(a)))){
+    return hs.find(h=>/^(?:(?:job|assigned|current|primary|direct|team)?coach|manager|supervisor|teamlead|leader)(?:fullname|name)?$/.test(headerKey(h)))||'';
+  }
   return hs.find(h=>aliases.some(a=>headerKey(h).includes(headerKey(a)) || headerKey(a).includes(headerKey(h)))) || '';
 }
 function rowVal(row, aliases){
@@ -1603,7 +1652,7 @@ function normalizeRule(rule){
   rule.baseName = rule.baseName || '';
   rule.ruleType = rule.ruleType || 'multiHeader';
   rule.agentHeader = rule.agentHeader || 'Agent Name';
-  rule.coachLookbackWeeks = Number(rule.coachLookbackWeeks) || 2;
+  rule.coachLookbackWeeks = Number(rule.coachLookbackWeeks) || 3;
   rule.criteriaLogic = rule.criteriaLogic || 'and';
   rule.countRule = Object.assign({nameHeader:'',minCount:1,label:'Rows found'}, rule.countRule || {});
   rule.displayColumn = Object.assign({enabled:false,header:'',format:'auto',precision:1,template:''}, rule.displayColumn || {});
@@ -1616,7 +1665,7 @@ function normalizeRule(rule){
   rule.criteria = Array.isArray(rule.criteria) ? rule.criteria : [];
   rule.coaching = Object.assign({mode:'none',typeValue:'',descriptionPhrases:[],checklistIncident:'',emailCategory:''}, rule.coaching || {});
   rule.coaching.emailCategory = friendlyCategoryLabel(rule.coaching.emailCategory);
-  rule.coaching.descriptionPhrases = Array.isArray(rule.coaching.descriptionPhrases) ? rule.coaching.descriptionPhrases : [];
+  rule.coaching.descriptionPhrases = Array.isArray(rule.coaching.descriptionPhrases) ? rule.coaching.descriptionPhrases : splitListInput(rule.coaching.descriptionPhrases);
   rule.statRule = Object.assign({metric:'cashAppointmentRate',customHeader:'',customSourceMode:'column',customValueHeader:'',customNumeratorHeader:'',customDenominatorHeader:'',cashSourceMode:'consumerRatio',cashRateHeader:'',cashNumeratorHeader:'',cashDenominatorHeader:'',dateMode:'relative',lookbackWeeks:10,startDate:'',endDate:'',goalRaw:'45%',minimumMode:'percent',minWeeks:3,minPctRaw:'75%',emailCategory:'',displayFormat:'auto',displayPrecision:1}, rule.statRule || {});
   const statDisplay=QualtricsInsights.normalizeFormatConfig({format:rule.statRule.displayFormat,precision:rule.statRule.displayPrecision},1);
   rule.statRule.displayFormat=statDisplay.format; rule.statRule.displayPrecision=statDisplay.precision;
@@ -1642,7 +1691,7 @@ function normalizeRule(rule){
   rule.updatedAt = rule.updatedAt || rule.createdAt;
   return rule;
 }
-function newRule(){ return normalizeRule({ id:uid(), title:'New Rule Set', baseName:'', ruleType:'multiHeader', agentHeader:'Agent Name', coachLookbackWeeks:2, criteriaLogic:'and', countRule:{nameHeader:'', minCount:1, label:'Rows found'}, headers:[], criteria:[], coaching:{mode:'none', typeValue:'', descriptionPhrases:[], checklistIncident:'', emailCategory:''}, statRule:{}, statCount:{}, coachingCorrective:{}, stats:[], guidance:{enabled:true,title:'How to understand this report',html:''}, createdAt:new Date().toISOString(), updatedAt:new Date().toISOString() }); }
+function newRule(){ return normalizeRule({ id:uid(), title:'New Rule Set', baseName:'', ruleType:'multiHeader', agentHeader:'Agent Name', criteriaLogic:'and', countRule:{nameHeader:'', minCount:1, label:'Rows found'}, headers:[], criteria:[], coaching:{mode:'none', typeValue:'', descriptionPhrases:[], checklistIncident:'', emailCategory:''}, statRule:{}, statCount:{}, coachingCorrective:{}, stats:[], guidance:{enabled:true,title:'How to understand this report',html:''}, createdAt:new Date().toISOString(), updatedAt:new Date().toISOString() }); }
 function isHeaderCountRule(rule){ return String(rule?.ruleType || 'multiHeader') === 'headerCount'; }
 function isStatRule(rule){ return String(rule?.ruleType || '') === 'statRule'; }
 function isStatCountRule(rule){ return String(rule?.ruleType || '') === 'statCount'; }
@@ -2516,6 +2565,49 @@ async function loadTeamMap(file){
   }
   state.teamMapRows=rows; renderCoreChips(); setStatus(`Loaded ${state.teamMap.size.toLocaleString()} team/coach mappings.`);
 }
+function eventImportFields(row,kind){
+  const layout=rowVal.layouts?.get(row);
+  let columns=layout?.eventColumns;
+  if(!columns){
+    // Keep header order independent of date priority. A blank first column or
+    // a duplicate header in a workbook must not hide a populated event date.
+    const byKey=new Map();
+    for(const header of layout?.headers||Object.keys(row)){
+      const key=headerKey(header.replace(/\s*\(\d+\)$/,''));
+      if(!byKey.has(key)) byKey.set(key,[]);
+      byKey.get(key).push(header);
+    }
+    const pick=(...keys)=>keys.flatMap(key=>byKey.get(key)||[]);
+    columns={
+      coaching:pick('coacheddate','coachingdate','documentedcoachingdate','datecoached','dateofcoaching','coachingdatetime','documentedcoachingdatetime','documenteddate'),
+      checklist:pick('incidentdate','dateofincident','incidentdatetime','dateofoccurrence','occurrencedate'),
+      incident:pick('incident','incidenttype','incidentcategory','category','reason'),
+      bridge:pick('date'),
+      created:pick('createdon','created','createdate','createddate'),
+      fallback:pick('datecompleted','completeddate','completiondate','submitteddate','submitdate','starttime','interactiondate','calldate','formdate','modifieddate','lastmodified'),
+      checklistFallback:pick('dateserved','starttime'),
+      coach:pick('jobcoach','coach','coachname','jobcoachname','manager','supervisor','teamlead','leader')
+    };
+    if(layout) layout.eventColumns=columns;
+  }
+  const populated=headers=>headers.map(h=>row[h]).find(value=>String(value??'').trim())??'';
+  const coach=String(populated(columns.coach)||rowVal(row,['Job Coach','Coach','Coach Name','Manager','Supervisor','Team Lead','Leader'])||'').trim();
+  const incident=String(populated(columns.incident)).trim();
+  const dateTrace={coachingDateRaw:populated(columns.coaching),bridgeDateRaw:populated(columns.bridge),createdOnRaw:populated(columns.created),selectedSource:'none',selectedValue:'',parsed:false};
+  // If an event date column exists, invalid/blank entries stay undated. A
+  // later creation or modification timestamp cannot make an event recent.
+  const event=columns[kind];
+  const candidates=event.length?event:[...columns.bridge,...columns.created,...(kind==='checklist'?columns.checklistFallback:columns.fallback)];
+  for(const header of candidates){
+    const value=row[header], date=parseDate(value);
+    if(!date) continue;
+    if(event.length&&kind==='coaching') dateTrace.coachingDateRaw=value;
+    const source=event.length?header:columns.bridge.includes(header)?'Bridge Date':columns.created.includes(header)?'Created On fallback':'Fallback date';
+    Object.assign(dateTrace,{selectedSource:source,selectedValue:value,parsed:true});
+    return {date,dateTrace,coach,incident};
+  }
+  return {date:null,dateTrace,coach,incident};
+}
 async function loadCoaching(file, options={}){
   if(!file) return;
   const importEpoch=state.keySlotEpoch||0;
@@ -2527,20 +2619,15 @@ async function loadCoaching(file, options={}){
       if(++processed%Math.max(1,Number(options.yieldEvery)||250)===0){ await allStarBridgeYield(); if(options.isCurrent&&!options.isCurrent())throw new Error('Import canceled.'); }
       const rawName=rowVal(row,['Associate Name','Agent Name','Representative Name','Representative','Rep Name','Rep','CSR Name','SSR Name','Name']); if(!String(rawName||'').trim()) continue; withName++;
       const ident=resolveIdentityFromRow(row,rawName);
-      const coachingDateRaw=rowVal(row,['Coaching Date','Documented Coaching Date']);
-      const bridgeDateRaw=rowVal(row,['Date']);
-      const createdOnRaw=rowVal(row,['Created On','Created','Create Date','Created Date']);
-      if(String(coachingDateRaw??'').trim()) withCoachingDate++;
-      const candidates=[['Coaching Date',coachingDateRaw],['Bridge Date',bridgeDateRaw],['Created On fallback',createdOnRaw],['Fallback date',rowVal(row,['Date Completed','Completed Date','Completion Date','Submitted Date','Submit Date','Start Time','Interaction Date','Call Date','Form Date','Modified Date','Last Modified'])]];
-      const selected=candidates.map(([source,value])=>({source,value,date:parseDate(value)})).find(item=>item.date)||{source:'none',value:'',date:null};
-      const date=selected.date; if(date) validDate++;
+      const {date,dateTrace,coach}=eventImportFields(row,'coaching');
+      if(String(dateTrace.coachingDateRaw??'').trim()) withCoachingDate++;
+      if(date) validDate++;
       const type=extractCoachingType(row);
       const typeParts=splitCoachingTypes(type);
       const descParts=extractCoachingDescriptionParts(row);
       const desc=descParts.join(' | ');
       const searchText=buildCoachingSearchText(row,type,desc,descParts);
-      const coach=String(rowVal(row,['Job Coach','Coach','Coach Name','Manager','Supervisor','Team Lead','Leader'])||'').trim();
-      out.push({rawName:String(rawName).trim(), name:ident.name, key:ident.key, repKey:ident.key, date, type, typeParts, desc, descParts, searchText, coach, rawCoach:coach, raw:row,dateTrace:{coachingDateRaw,bridgeDateRaw,createdOnRaw,selectedSource:selected.source,selectedValue:selected.value,parsed:!!date}});
+      out.push({rawName:String(rawName).trim(), name:ident.name, key:ident.key, repKey:ident.key, sourceRepId:ident.stable?ident.key:'', date, type, typeParts, desc, descParts, searchText, coach, rawCoach:coach, raw:row,dateTrace});
     }
   }
   const dated=out.filter(r=>r.date).sort((a,b)=>b.date-a.date);
@@ -2567,15 +2654,13 @@ async function loadChecklist(file, options={}){
       if(++processed%Math.max(1,Number(options.yieldEvery)||250)===0){ await allStarBridgeYield(); if(options.isCurrent&&!options.isCurrent())throw new Error('Import canceled.'); }
       const rawName=rowVal(row,['Associate Name','Agent Name','Representative','Rep','CSR Name','Name']); if(!String(rawName||'').trim()) continue;
       const ident=resolveIdentityFromRow(row,rawName);
-      const date=parseDate(rowVal(row,['Created On','Date','Date Served','Incident Date','Start Time']));
-      const incident=String(rowVal(row,['Incident','Incident Type','Category','Reason'])||'').trim();
+      const {date,incident,coach}=eventImportFields(row,'checklist');
       const all=Object.values(row).join(' ');
       const corrective=String(rowVal(row,['Corrective Type','Corrective','Corrective Action','Discipline Type','Action Type']) || (all.match(/\b(Final|Written|Verbal)\b/i)||[])[1] || '').trim();
       const coachingTypeMulti=String(rowValPreferred(row,['Coaching Type-Multi','Coaching Type Multi','Coaching Type - Multi','Coaching Type','Type-Multi','Multi Type'])||'').trim();
       const desc=String(rowVal(row,['Description','Notes','Comments','Details'])||'').trim();
       const searchText=[incident,corrective,coachingTypeMulti,desc,...Object.values(row||{})].join(' | ');
-      const coach=String(rowVal(row,['Job Coach','Coach','Coach Name','Manager','Supervisor','Team Lead','Leader'])||'').trim();
-      out.push({rawName:String(rawName).trim(), name:ident.name, key:ident.key, repKey:ident.key, date, incident, corrective, coachingTypeMulti, desc, searchText, coach, rawCoach:coach, raw:row});
+      out.push({rawName:String(rawName).trim(), name:ident.name, key:ident.key, repKey:ident.key, sourceRepId:ident.stable?ident.key:'', date, incident, corrective, coachingTypeMulti, desc, searchText, coach, rawCoach:coach, raw:row});
     }
   }
   const dated=out.filter(r=>r.date).sort((a,b)=>b.date-a.date);
@@ -2616,7 +2701,7 @@ async function loadWeeklyStats(file, options={}){
       if(dateHeader) dateHeaders.add(dateHeader);
       const team=String(rowVal(row,['Sheet','Team','Team Name','Coach Team','CSR Team','Tab Name'])||sh.sheetName||'').trim();
       const coach=String(rowVal(row,['Coach','Manager','Supervisor','Team Lead','Leader','Job Coach'])||team||'').trim();
-      out.push({rawName:String(rawName).trim(), name:ident.name, key:ident.key, repKey:ident.key, date, dateHeader, team, rawTeam:team, coach, rawCoach:coach, raw:row, sourceSheet:sh.sheetName});
+      out.push({rawName:String(rawName).trim(), name:ident.name, key:ident.key, repKey:ident.key, sourceRepId:ident.stable?ident.key:'', date, dateHeader, team, rawTeam:team, coach, rawCoach:coach, raw:row, sourceSheet:sh.sheetName});
     }
   }
   const missingDates=out.filter(r=>!r.date).length;
@@ -2657,7 +2742,7 @@ async function loadQA(file, options={}){
       const team=String(rowVal(row,['Team','Team Name','Coach Team','CSR Team','Sheet','Group'])||sh.sheetName||'').trim();
       const coach=String(rowVal(row,['Coach','Manager','Supervisor','Team Lead','Leader','Job Coach'])||team||'').trim();
       const evaluator=String(rowVal(row,['Evaluator','Evaluator Name','Monitor','Reviewer'])||'').trim();
-      out.push({rawName:String(rawName).trim(), name:ident.name, key:ident.key, repKey:ident.key, date, score, team, rawTeam:team, coach, rawCoach:coach, evaluator, raw:row, sourceSheet:sh.sheetName});
+      out.push({rawName:String(rawName).trim(), name:ident.name, key:ident.key, repKey:ident.key, sourceRepId:ident.stable?ident.key:'', date, score, team, rawTeam:team, coach, rawCoach:coach, evaluator, raw:row, sourceSheet:sh.sheetName});
     }
   }
   const dated=out.filter(r=>r.date).sort((a,b)=>b.date-a.date);
@@ -2843,7 +2928,7 @@ function coachingBlocker(d){
 }
 function renderCoachingDiagnostics(allRules=false){
   const panel=els.coachingDiagnosticPanel,d=state.coachingDiagnostics||{}, raw=state.masterRows.coaching||[], fields=['Associate Name','Job Coach','Coaching Date','Description','Coaching Type','Coaching Type-Multi','Created On'];
-  const actual=field=>findHeader(d.headers||[],[field]);
+  const actual=field=>field==='Coaching Date'?exactHeader(d.headers,['Coached Date','Coaching Date','Documented Coaching Date','Date Coached','Date of Coaching','Coaching Date Time','Documented Coaching Date Time','Documented Date']):findHeader(d.headers||[],[field]);
   const columns=fields.map(field=>{ const h=actual(field); return `<tr><td>${esc(field)}</td><td>${h?'Yes':'No'}</td><td>${esc(h||'—')}</td><td>${esc(h&&raw[0]?.raw?.[h]!=null?String(raw[0].raw[h]):'—')}</td></tr>`; }).join('');
   const indexed=[...state.indexes.coachingByRep.values()].reduce((n,rows)=>n+rows.length,0), blocker=coachingBlocker(d);
   const traces=raw.slice(0,25).map(r=>`<tr><td>${esc(r.rawName)}</td><td>${esc(String(r.dateTrace?.coachingDateRaw??''))}</td><td>${esc(String(r.dateTrace?.createdOnRaw??''))}</td><td>${esc(String(r.dateTrace?.bridgeDateRaw??''))}</td><td>${esc(r.dateTrace?.selectedSource||'none')}</td><td>${r.dateTrace?.parsed?'Yes':'No'}</td><td>${esc(r.desc||'')}</td><td>${r.repKey?'Yes':'No'}</td></tr>`).join('');
@@ -3268,13 +3353,14 @@ function criteriaValueSummary(row, rule){
 function knownRepUniverse(){
   const out=new Map();
   const add=(rawName, extra={})=>{
-    const ident=resolveIdentity(rawName);
+    const id=importedRepId(extra);
+    const ident=id?{key:id,name:extra.name}:resolveIdentity(rawName);
     if(!ident.key) return;
     const map=state.teamMap.get(ident.key) || {};
     if(!out.has(ident.key)) out.set(ident.key,{repName:ident.name||displayName(rawName), rawName:displayName(rawName), repKey:ident.key, key:ident.key, coach:map.coach||extra.coach||'Unassigned', team:map.team||extra.team||'Unassigned'});
   };
   for(const [k,m] of state.teamMap||[]) if(k) out.set(k,{repName:m.name||k, rawName:m.name||k, repKey:k, key:k, coach:m.coach||'Unassigned', team:m.team||'Unassigned'});
-  for(const arr of Object.values(state.masterRows||{})) for(const r of arr||[]) add(r.rawName||r.name||r.rep,{coach:r.coach,team:r.team});
+  for(const arr of Object.values(state.masterRows||{})) for(const r of arr||[]) add(r.rawName||r.name||r.rep,r);
   return out;
 }
 function buildHeaderCountRecords(rule, sources){ return finishReportSteps(buildHeaderCountRecordsSteps(rule, sources)); }
@@ -3416,8 +3502,7 @@ function coachingMatchInfo(c, rule){
   if(mode==='none') return {matches:true, reason:'any coaching'};
   const typeParts=(c.typeParts&&c.typeParts.length ? c.typeParts : splitCoachingTypes(c.type));
   const typeText=cleanTextForSearch(typeParts.join(' | '));
-  const descriptionText=cleanTextForSearch([c.desc, ...(c.descParts||[])].join(' | '));
-  const searchText=cleanTextForSearch(c.searchText || [c.type,c.desc,...Object.values(c.raw||{})].join(' | '));
+  const descriptions=(c.descParts?.length ? c.descParts : [c.desc]).map(cleanTextForSearch).filter(Boolean);
   const typeTerms=typeListFromRule(rule);
   const phrases=phraseListFromRule(rule);
   const typeHits=typeTerms.filter(t=>{
@@ -3428,7 +3513,7 @@ function coachingMatchInfo(c, rule){
     const np=cleanTextForSearch(p);
     // Description phrases are deliberately field-scoped. Coaching Type and other
     // workbook text must never satisfy a descriptionContains rule.
-    return !!np && descriptionText.includes(np);
+    return !!np && (descriptions.some(note=>note.includes(np)) || mode==='typeOrDescription' && typeParts.some(t=>cleanTextForSearch(t).includes(np)));
   });
   const typeHit=typeHits.length>0;
   const phraseHit=phraseHits.length>0;
@@ -3493,8 +3578,10 @@ function coachingStatusPlainText(coaching){
   return `${coaching.totalCount} matching total; ${coaching.recentCount} recent matching.${latest}`;
 }
 function checklistMatch(row, rule, reportDate, weeks){
-  const from=addDays(reportDate,-7*weeks); const inc=String(rule.coaching?.checklistIncident||'').toLowerCase();
-  const rows=rowsForRep('checklistByRep',(row.repKey||row.key)).filter(c=>c.date>=from && c.date<=reportDate && (!inc || String(c.incident||'').toLowerCase().includes(inc)));
+  const {start,end}=coachingDateRange(reportDate,weeks);
+  const terms=splitListInput(rule.coaching?.checklistIncident).map(cleanTextForSearch).filter(Boolean);
+  const rows=rowsForRep('checklistByRep',(row.repKey||row.key)).filter(c=>c.date>=start && c.date<=end &&
+    (!terms.length || terms.some(term=>cleanTextForSearch(c.incident).includes(term))));
   return {rows, count:rows.length, latest:rows[0]||null};
 }
 function metricHeaderFor(row, stat){
@@ -6527,7 +6614,7 @@ function executiveHistoryCoachingAvailable(){
   const has=names=>names.some(name=>headers.has(headerKey(name)));
   return !!(state.masterFileNames?.coaching||state.executiveHistoryEmptyCoachingSource)&&Number(d.received)===0&&
     has(['Associate Name','Agent Name','Representative Name','Representative','Rep Name','Rep','CSR Name','SSR Name','Name'])&&
-    has(['Coaching Date','Documented Coaching Date','Date','Created On','Created','Create Date','Created Date','Date Completed','Completed Date','Completion Date','Submitted Date','Submit Date','Start Time','Interaction Date','Call Date','Form Date','Modified Date','Last Modified'])&&
+    has(['Coached Date','Coaching Date','Documented Coaching Date','Date Coached','Date of Coaching','Coaching Date Time','Documented Coaching Date Time','Documented Date','Date','Created On','Created','Create Date','Created Date','Date Completed','Completed Date','Completion Date','Submitted Date','Submit Date','Start Time','Interaction Date','Call Date','Form Date','Modified Date','Last Modified'])&&
     has(['Description','Coaching Description','Coaching Notes','Notes','Coaching Type','Coaching Type-Multi','Type-Multi','Type']);
 }
 function executiveHistoryPieImage(shares){
@@ -7313,7 +7400,17 @@ function bind(){
   els.saveCoachingLinkBtn.onclick=async()=>{ const r=readRuleForm(); await saveRuleObj(r); flashBtn(els.saveCoachingLinkBtn); toast('Coaching/checklist link saved.'); };
   ['coachMatchMode','coachTypeValue','checklistIncidentValue','emailCategoryLabel'].forEach(id=>{ if(els[id]) els[id].addEventListener(id==='coachMatchMode'?'change':'input', ()=>{ renderCoachingLinkChips(); markRulePreviewStale('Rule edited. Click Refresh Preview to recalculate representatives.'); autoSaveRuleEdit(); }); });
   els.coachPhraseInput.addEventListener('keydown', e=>{ if(e.key==='Enter'){ e.preventDefault(); els.addCoachPhraseBtn.click(); } });
-  els.addCoachPhraseBtn.onclick=async()=>{ const p=els.coachPhraseInput.value.trim(); if(!p) return; const r=readRuleForm(); r.coaching.descriptionPhrases = r.coaching.descriptionPhrases || []; const parts=p.split(/[;,|]/).map(x=>x.trim()).filter(Boolean); for(const part of parts) if(!r.coaching.descriptionPhrases.includes(part)) r.coaching.descriptionPhrases.push(part); els.coachPhraseInput.value=''; await saveRuleObj(r); flashBtn(els.addCoachPhraseBtn); toast(`${parts.length} description phrase${parts.length===1?'':'s'} added and saved.`); };
+  els.addCoachPhraseBtn.onclick=async()=>{
+    const parts=splitListInput(els.coachPhraseInput.value);
+    if(!parts.length)return;
+    if(els.coachMatchMode.value==='none')els.coachMatchMode.value='descriptionContains';
+    else if(els.coachMatchMode.value==='type')els.coachMatchMode.value='typeOrDescription';
+    const r=readRuleForm();
+    r.coaching.descriptionPhrases=[...new Set([...r.coaching.descriptionPhrases,...parts])];
+    els.coachPhraseInput.value='';
+    await saveRuleObj(r); renderCoachingLinkChips(); flashBtn(els.addCoachPhraseBtn);
+    toast('Description phrases added to the coaching match.');
+  };
   els.addStatAttachBtn.onclick=async()=>{ const r=readRuleForm(); if(!els.statThreshold.value){ toast('Add a low threshold.'); return; } r.stats.push({metric:els.statMetric.value, customHeader:els.statCustomHeader.value.trim(), thresholdRaw:els.statThreshold.value.trim(), weeks:Number(els.statWeeks.value)||10, alarmPctRaw:els.statAlarmPct.value.trim() || '75%'}); await saveRuleObj(r); flashBtn(els.addStatAttachBtn); toast('Performance check attached.'); };
   ['statRuleDateMode','statRuleMinimumMode'].forEach(id=>{ if(els[id]) els[id].addEventListener('change',()=>{ updateStatRuleFieldVisibility(); renderStatRuleChips(); autoSaveRuleEdit(); setStatus('Stat Rule edited. Save or Refresh Preview to run the representative calculation.'); }); });
   ['statRuleMetric','statRuleCustomHeader','statRuleCustomSourceMode','statRuleCustomValueHeader','statRuleCustomNumeratorHeader','statRuleCustomDenominatorHeader','statRuleCashSourceMode','statRuleCashRateHeader','statRuleCashNumeratorHeader','statRuleCashDenominatorHeader','statRuleLookbackWeeks','statRuleStartDate','statRuleEndDate','statRuleGoal','statRuleMinWeeks','statRuleMinPct','statRuleEmailCategory','statRuleDisplayFormat','statRuleDisplayPrecision'].forEach(id=>{ if(els[id]) els[id].addEventListener(els[id].tagName==='SELECT'?'change':'input',()=>{ updateStatRuleFieldVisibility(); renderStatRuleChips(); autoSaveRuleEdit(); setStatus('Stat Rule edited. Save or Refresh Preview to run the representative calculation.'); }); });

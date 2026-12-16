@@ -88,3 +88,54 @@ test('the restored week preserves the compact coaching email and the source crit
   assert.match(archived.emails[0].text,/Average improvement after coaching/i);
   assert.doesNotMatch(archived.emails[0].text,/Pull evidence:|Rule version |Retail Weekly \/ Call Behaviors/i);
 });
+
+test('prior concerns combine saved weeks and dated appearances once per week without changing coaching or deadlines', async () => {
+  const repName = 'Devon Rose', repId = 'stable:devon', coach = 'Morgan Park';
+  const row = (days,more={}) => observation(repName,coach,'caller',shift(cutoff,days),{
+    repId,ruleId:'caller',ruleEvidence:[{ruleId:'caller',pulled:true,canVerify:true,criteria:[],requirements:[]}],...more
+  });
+  const scope = {team:'Retail',coach};
+  for (const original of [row(-7),row(-14),row(-35,{denominator:0}),row(-42,{ruleEvidence:[{ruleId:'caller',pulled:false}]})]) {
+    await Archive.saveWeek({week:original.week,scope,observations:[original]});
+  }
+  const earlier = row(-21,{legacy:true,priorFlag:true,ruleEvidence:[],measured:false,denominator:null});
+  await Archive.importLegacy([earlier]);
+  const observations = [...await Archive.listObservations({repId}),row(0)];
+  const before = Model.build({week:cutoff,scope,observations});
+  const appearance = (days,overrides={}) => ({reportDate:shift(cutoff,days),repKey:'devon rose',repName,ruleId:'caller',...overrides});
+  const input = {week:cutoff,scope,observations,priorConcerns:[
+    appearance(-7),appearance(-8),appearance(-21),appearance(-28,{repKey:'stable:unknown|old coach|devon rose'}),
+    appearance(-28,{repKey:'rose devon',repName:'Rose, Devon'}),
+    appearance(-49,{ruleId:'other'}),appearance(-2),appearance(0),appearance(7),appearance(-56,{reportDate:'invalid'})
+  ],legacyAppearances:[{repName,count:8}]};
+  const after = Model.build(input);
+  const rule = after.ruleDetails.find(r=>r.ruleId==='caller');
+  assert.equal(rule.priorConcernCount,4);
+  assert.deepEqual(rule.priorConcernWeeks,[-7,-14,-21,-28].map(d=>shift(cutoff,d)));
+  assert.equal(after.queue[0].priorConcernCount,5);
+  assert.equal(after.queue[0].legacyConcernCount,8);
+  assert.equal(rule.legacyConcernCount,undefined);
+  assert.deepEqual(after.needs,before.needs);
+  assert.deepEqual(after.totals.recent,before.totals.recent);
+  assert.equal(after.queue[0].weeklyNeeds,before.queue[0].weeklyNeeds);
+  assert.equal(Model.build({...input,priorConcerns:input.priorConcerns.slice().reverse()}).ruleDetails[0].priorConcernCount,4);
+});
+
+test('name-only concerns stay separate when employee identities conflict, even across coach scopes', () => {
+  const repName = 'Devon Rose', coach = 'Morgan Park';
+  const row = (id,owner) => observation(repName,owner,'caller',cutoff,{repId:id,ruleId:'caller',pulled:true});
+  const input = {week:cutoff,scope:{coach},observations:[row('stable:a',coach),row('stable:b','Another Coach')],
+    priorConcerns:[{repName,repKey:'devon rose',ruleId:'caller',reportDate:shift(cutoff,-7)},
+      {repName,repKey:'stable:a',ruleId:'caller',reportDate:shift(cutoff,-14)},
+      {repName,repKey:'stable:b',ruleId:'caller',reportDate:shift(cutoff,-21)}],
+    legacyAppearances:[{repName,count:4}]};
+  const result = Model.build(input);
+  assert.equal(result.ruleDetails.length,1);
+  assert.deepEqual(result.ruleDetails[0].priorConcernWeeks,[shift(cutoff,-14)]);
+  assert.equal(result.queue[0].legacyConcernCount,undefined);
+  const onlyNames = Model.build({...input,observations:[row('stable:a',coach)],priorConcerns:[]});
+  assert.equal(onlyNames.queue[0].legacyConcernCount,4);
+  assert.equal(onlyNames.queue[0].priorConcernCount,0);
+  assert.equal(onlyNames.ruleDetails[0].priorConcernCount,0);
+  assert.equal(onlyNames.coaches[0].status,'First report');
+});

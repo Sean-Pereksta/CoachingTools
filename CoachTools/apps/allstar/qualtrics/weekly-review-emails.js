@@ -150,6 +150,41 @@
     return {html:panel(strong(heading)+numbers+trend+(notes?smallText(notes):'')),
       text:[heading,coverage,weeklyLine(item.weekly),notes].filter(Boolean).join('\n')};
   }
+  // Saved instructions belong to the rule, once above its people. Rebuild
+  // the formatting toolbar's allowed elements even for imported archives.
+  function guidanceContent(saved){
+    if(saved?.enabled===false || !saved?.html)return null;
+    const title=saved.title && saved.title!=='How to understand this report' ? clean(saved.title) : '';
+    let html='',text='';
+    if(root.document?.createElement){
+      const template=root.document.createElement('template');
+      template.innerHTML=String(saved.html);
+      function read(node){
+        if(node.nodeType===3){text+=node.data;return esc(node.data);}
+        if(node.nodeType!==1)return '';
+        const tag=node.tagName.toLowerCase();
+        if(['script','style','iframe','object','embed','svg','math','template'].includes(tag))return '';
+        if(tag==='br'){text+='\n';return '<br>';}
+        const body=Array.from(node.childNodes,read).join('');
+        if(tag==='a'){
+          const href=(node.getAttribute('href')||'').trim();
+          if(/^(?:https?:\/\/|mailto:)[^\s<>]+$/i.test(href)){
+            text+=' ('+href+')';
+            return '<a href="'+esc(href)+'" target="_blank" rel="noopener noreferrer">'+body+'</a>';
+          }
+        }
+        if(['p','div','li'].includes(tag))text+='\n';
+        if(['b','strong','i','em','u','ol','ul','li','p','div'].includes(tag))return '<'+tag+'>'+body+'</'+tag+'>';
+        return body;
+      }
+      html=Array.from(template.content.childNodes,read).join('');
+    }else{
+      text=String(saved.html).replace(/<[^>]+>/g,' ').replace(/\s+/g,' ');
+      html=esc(text.trim());
+    }
+    if(!text.trim())return null;
+    return {html:(title?strong(title)+'<br>':'')+html,text:[title,text.trim()].filter(Boolean).join('\n')};
+  }
   function ruleGroups(model,coachName){
     const groups=new Map();
     // Old saved assessments could include a match even when the observation
@@ -171,6 +206,7 @@
       let group=groups.get(key);
       if(!group){
         group={ruleId:row.ruleId,ruleName:row.ruleName||row.ruleId,rows:[],verified:0,uncoached:0,unknown:0,requirements:new Set(),criteria:new Set()};
+        group.guidance=guidanceContent(model.ruleGuidance?.[row.ruleId]);
         groups.set(key,group);
       }
       group.rows.push(row);
@@ -220,7 +256,7 @@
         const status=r.recentStatus||r.status;
         const recent=r.recentMatchedDate||r.matchedDate;
         const person=[r.repName,reading(r)].filter(Boolean).join('  ');
-        if(status==='Verified coaching')coached.push(person+(recent?' · '+date(recent):''));
+        if(status==='Verified coaching')coached.push(person+(recent?' · '+(r.recentMatch?.kind==='checklist'?'Checklist ':'')+date(recent):''));
         else if(status==='No matching coaching')needs.push(person);
         else unknown.push(person);
         if(r.goal!=null && !group.ruleName.includes(String(r.goal)))goal='Goal '+valueOf(r.goal,r.unit);
@@ -236,9 +272,11 @@
       const gain=metrics?.length?'Average improvement: '+improvementText(root.WeeklyReviewModel.summarizeImprovement(metrics)):'';
       const footer=[unverified,requirements,gain].filter(Boolean);
       const style=footer.length?'border-bottom:0;padding-bottom:4px;':'';
-      rows.push('<tr>'+cell(name,style)+cell(lines(needs,palette.open),style)+cell(lines(coached,palette.teal),style)+'</tr>');
+      if(group.guidance)rows.push('<tr>'+cell(strong(group.ruleName)+'<div style="margin-top:4px;line-height:1.45">'+group.guidance.html+'</div>',
+        'background:'+palette.pale+';font-size:13px;',3)+'</tr>');
+      rows.push('<tr>'+cell(group.guidance?esc(goal||'—'):name,style)+cell(lines(needs,palette.open),style)+cell(lines(coached,palette.teal),style)+'</tr>');
       if(footer.length)rows.push('<tr>'+cell(footer.map(esc).join('<br>'),`padding-top:3px;font-size:12px;color:${palette.sub}`,3)+'</tr>');
-      out.push([[group.ruleName,goal].filter(Boolean).join(' · '),needs.length?'Needs coaching: '+needs.join(', '):'',
+      out.push([[group.ruleName,goal].filter(Boolean).join(' · '),group.guidance?.text,needs.length?'Needs coaching: '+needs.join(', '):'',
         coached.length?'Recently coached: '+coached.join(', '):'',...footer].filter(Boolean).join('\n'));
     }
     const count=groups.reduce((n,g)=>n+g.rows.length,0);
@@ -250,7 +288,7 @@
     const current=details.get(JSON.stringify([row.repId,c.behaviorId,c.ruleId||'']));
     const coached=c.uncoveredRule?'':coachingDate(c), earlier=c.uncoveredRule?'':current?.recentMatchedDate;
     const needsCheck=coached&&c.nextCheck&&c.nextCheck<=cutoff;
-    const urgency=c.uncoveredRule?'Coach this week':c.need?.daysOverdue?people(c.need.daysOverdue,'day','days')+' overdue'
+    const urgency=c.uncoveredRule && c.need?.status!=='open'?'Coach this week':c.need?.daysOverdue?people(c.need.daysOverdue,'day','days')+' overdue'
       : needsCheck?'Check due '+date(c.nextCheck):c.action==='Coach this week'&&c.dueDate?'Due '+date(c.dueDate):c.action;
     const signal=c.signals.includes('Corrective concern')?'Corrective concern':row.signals.includes('General concern')?'General concern':'';
     const behavior=c.uncoveredRule || c.behavior;
@@ -414,7 +452,7 @@
         improvementText(c.improvement)].join(' | '));
       const first=candidates(c)[0];
       const pending=first?.cell, target=pending?.uncoveredRule || pending?.behavior;
-      const deadline=pending?.uncoveredRule?'':pending?.need?.coachedDate?pending.nextCheck:pending?.dueDate;
+      const deadline=pending?.uncoveredRule && pending?.need?.status!=='open'?'':pending?.need?.coachedDate?pending.nextCheck:pending?.dueDate;
       const guidance=first?'Start with '+first.row.repName+' on '+target+(deadline?', due '+date(deadline):'')+'.':
         c.overdueNeeds?'Review the overdue commitments in history. There is no new measured miss for those items.':
         c.unknownBacklog||r?.unknown?'Verify coaching records before assessing the backlog.':
@@ -469,13 +507,17 @@
       'Fully coached':r?.full,'Partially coached':r?.partial,'No matching coaching':r?.none,'Unable to verify':r?.unverified,
       'Recent window starts':r?.start,'Through':model.cutoff});
     const repCoverage=queue.filter(row=>row.recent).map(row=>({Coach:row.coach,Team:row.team,Representative:row.repName,'Rep ID':row.repId,
+      'Prior concern weeks':row.priorConcernCount,'Prior week endings':(row.priorConcernWeeks||[]).join(', '),'Concern History file appearances':row.legacyConcernCount,
       'Recent status':row.recent.status,'Latest match':row.recent.last,Flags:row.recent.flags,'Recent matches':row.recent.matched,
       'Scorable flags':row.recent.scorable,'Recent coaching %':row.recent.rate,'Flags to verify':row.recent.unknown}));
     const ruleRows=ruleGroups(model,coachName).flatMap(group=>group.rows.map(r=>({'Saved rule':group.ruleName,'Rule ID':r.ruleId,'Rule version':r.ruleVersion,
       'Reporting week':r.week,Cutoff:model.cutoff,Coach:r.coach,Team:r.team,Representative:r.repName,'Rep ID':r.repId,Behavior:r.behavior,'Behavior ID':r.behaviorId,
       'Reported value':r.displayValue,Result:r.result,Unit:r.unit,Numerator:r.numerator,'Eligible sample':r.denominator,
+      'Rule instructions':group.guidance?.text,'Prior concern weeks':r.priorConcernCount,'Prior week endings':(r.priorConcernWeeks||[]).join(', '),
       'Pulled when':(r.criteria||[]).join('\n'),'Source of pull':r.source,'Pull evidence':(r.sourceEvidence||[]).join('\n'),
       'Matching coaching must document':(r.requirements||[]).join('\n'),'Recent status':r.recentStatus,'Recent coaching date':r.recentMatchedDate,'Coaching status':r.status,'Matched date':r.matchedDate,
+      'Recent window starts':r.lookbackStart,'Dated records checked':r.recentRecords,'Recent match source':r.recentMatch?.source,
+      'Matched phrases':(r.recentMatch?.matchedTerms||[]).join(', '),'Recent match check':r.recentReason,
       'Matching evidence':(r.matchedEvidence||[]).map(matchEvidence).join('\n'),'First flagged':r.firstFlagDate,'First coaching due':r.dueDate,
       'Earlier matching coaching before flag':(r.priorMatchedEvidence||[]).map(matchEvidence).join('\n')})));
     const coverage=(model.ruleCatalog||[]).filter(r=>coachName==null||r.coach===coachName).map(r=>({'Saved rule':r.ruleName,'Rule ID':r.ruleId,
@@ -579,7 +621,7 @@
       check();return output;
     }finally{archive?.close();}
   }
-  const api={coach,executive,defaultFocus,eligibleFocus,reportableCoaches,improvementText,repText,flagText,completionText,needText,historyText,eml,zip,workbookRows,workbook,ruleGroups,ruleCoverage};
+  const api={coach,executive,defaultFocus,eligibleFocus,reportableCoaches,improvementText,repText,flagText,completionText,needText,historyText,eml,zip,workbookRows,workbook,ruleGroups,ruleCoverage,guidanceContent};
   root.WeeklyReviewEmails=api;
   if(typeof module==='object'&&module.exports)module.exports=api;
 })(globalThis);

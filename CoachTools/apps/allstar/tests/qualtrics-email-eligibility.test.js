@@ -173,12 +173,12 @@ run(`
   run(`
     state.rules=[report('any',rate,{coaching:{mode:'none'},stats:[{metric:'wiperRate'}]})];
     fileRows();
-    state.coachingRows=[session('2026-11-28T00:00:00'),session('2026-11-27T23:59:59'),session('2026-12-13T00:00:00'),
+    state.coachingRows=[session('2026-11-21T00:00:00'),session('2026-11-20T23:59:59'),session('2026-12-13T00:00:00'),
       session(null,{date:new Date(NaN)}),session('2026-12-07',{repKey:'different person',rawName:'Different Person'})];
   `);
   review=await weekly();
-  assert.equal(detail('any').lookbackStart,'2026-11-28');
-  assert.equal(detail('any').recentMatchedDate,'2026-11-28');
+  assert.equal(detail('any').lookbackStart,'2026-11-21');
+  assert.equal(detail('any').recentMatchedDate,'2026-11-21');
   run("els.globalCoachLookback={value:'1'}");
   review=await weekly();
   assert.equal(detail('any').recentMatchedDate,'');
