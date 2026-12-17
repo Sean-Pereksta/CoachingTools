@@ -329,7 +329,10 @@ globalThis.WeeklyFlow = (() => {
       section.style.setProperty('--section-index',"'"+String(index+1).padStart(2,'0')+"'");
     }
     $('qtNew').onclick=()=>$('newRuleBtn').click();
-    $('qtTest').onclick=()=>{const rule=readRuleForm();if(rule.plan?.enabled||rule.plan?.messages?.length){$('qPlanBox').open=true;QPlan.test().catch(e=>toast(e.message));return;}panel(true);previewSection.open=true;$('sampleKeyRuleBtn').click();};
+    $('qtTest').onclick=()=>{
+      if(globalThis.QPlan?.scoring()){QPlan.test();return;}
+      panel(true);previewSection.open=true;$('sampleKeyRuleBtn').click();
+    };
     $('qtDiscard').onclick=()=>{
       if(!confirm('Discard unsaved changes in this editor?'))return;
       autoSaveRuleEdit.cancel?.();
@@ -353,6 +356,7 @@ globalThis.WeeklyFlow = (() => {
     if(tab==='history'){
       history.showArchive(pendingHistory).catch(e=>setStatus(e.message));pendingHistory=null;
     }
+    if(tab==='rules')globalThis.QPlan?.draw();
     if(tab==='report'){
       $('qtWeek').value=els.reportDate.value;
       const select=$('qtTeam'),previous=select.value;

@@ -58,7 +58,9 @@ function updateIndividualRuleVisibility(side){
 function updateIndividualRuleSectionState(){
   if(!els.individualRuleSectionState) return;
   const concern=!!els.individualConcernEnabled?.checked, strength=!!els.individualStrengthEnabled?.checked;
-  els.individualRuleSectionState.textContent=concern&&strength?'Concern + Strength':concern?'Concern only':strength?'Strength only':'Disabled';
+  const counts=globalThis.QPlan?.counts()||{concern:0,strength:0};
+  const c=counts.concern+Number(concern),s=counts.strength+Number(strength);
+  els.individualRuleSectionState.textContent=c+s?[c?c+' concern'+(c===1?'':'s'):'',s?s+' strength'+(s===1?'':'s'):''].filter(Boolean).join(' · '):'Disabled';
   els.individualRuleSectionState.className=`pill sectionState ${concern&&strength?'good':concern?'warn':''}`;
 }
 function individualReportHeaders(){

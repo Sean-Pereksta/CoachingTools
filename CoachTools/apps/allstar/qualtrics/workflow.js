@@ -314,54 +314,110 @@ globalThis.QScore=(()=>{
   return {trigger,apply,description,active,mapped,matches,issue,index,evaluate,compare,group,ordering,tiers,bucketInfo,number};
 })();
 
+// One draft, rendered next to the matching, placement and message settings it extends.
 globalThis.QPlan=(()=>{
-  let p,id,dirty=false;
+  'use strict';
+  let p,id,dirty=false,revision=0;
+  const byId=name=>document.getElementById(name);
   const clone=x=>JSON.parse(JSON.stringify(x));
   const group=()=>({logic:'and',items:[]});
   const condition=()=>({metric:p.metrics[0]?.id||'',op:'lt',value:'',points:'10',band:''});
   const fresh=()=>({metrics:[],messages:[],points:[],filter:group(),priority:'3',limit:'',rank:'balanced',mode:'conditions',minimum:'60',direction:'higher',goal:'',target:''});
-  const host=()=>document.getElementById('qPlan');
+  const modes={conditions:'Conditions',points:'Weighted points',hybrid:'Conditions + points'};
+  const scoring=()=>!!p?.enabled&&els.ruleType?.value==='multiHeader';
+  const sentence=()=>scoring()?'Multi-file scoring · '+(QScore.description(p).replace(/\(\)/g,'Add a condition')||'Choose your measures'):'';
+  const counts=()=>Object.fromEntries(['concern','strength'].map(key=>[key,p?.messages.filter(m=>m.enabled&&m.side===key).length||0]));
+  function jump(name){
+    const node=byId(name);if(!node)return;
+    for(let el=node;el;el=el.parentElement)if(el.tagName==='DETAILS')el.open=true;
+    const h=document.querySelector('.ruleEditorHero');
+    const offset=h&&getComputedStyle(h).position==='sticky'?h.getBoundingClientRect().height:0;
+    node.style.scrollMarginTop=(offset+18)+'px';
+    node.scrollIntoView({block:'start',inline:'nearest'});
+  }
   function load(rule){
-    if(typeof document==='undefined'||!host())return;
-    id=rule?.id;p=clone(rule?.plan||fresh());dirty=!!rule?.plan;
+    if(typeof document==='undefined'||!byId('qPlan'))return;
+    id=rule?.id;p=clone(rule?.plan||fresh());dirty=!!rule?.plan;revision++;
+    byId('qTest').replaceChildren();
     draw();
   }
   function read(rule){if(p&&dirty&&(!id||rule.id===id))rule.plan=clone(p);}
-  function changed(){dirty=true;if(!state.ruleStudio)rulesetDraftDirty=true;autoSaveRuleEdit();}
+  function sync(){
+    if(!p)return;
+    const advanced=scoring(),multi=els.ruleType?.value==='multiHeader';
+    byId('qpRowRules').hidden=advanced;
+    for(const b of byId('qPlan').querySelectorAll('.qpSwitch button'))b.setAttribute('aria-pressed',String(b.classList.contains('qpSelected')));
+    byId('qpSourceNote').hidden=!advanced;
+    byId('qpSource').classList.toggle('qpLinked',advanced);
+    if(multi){
+      const total=currentRule()?.criteria?.length||0;
+      byId('criteriaSectionState').textContent=advanced?modes[p.mode]:total+' row condition'+(total===1?'':'s');
+      byId('identitySectionState').textContent=advanced?p.metrics.filter(m=>m.kind==='field').length+' mapped columns':els.ruleBaseName.value?'File matched':'Needs filename';
+      byId('ruleEditorSubtitle').textContent=advanced?'Match by representative across report files':els.ruleBaseName.value?'Match file or sheet containing '+els.ruleBaseName.value:'Choose a file or set up multi-file scoring.';
+    }
+    byId('qpPriorityBadge').textContent=advanced||p.prioritize?'Priority '+p.priority+' · '+(p.limit||'All')+' per coach':'Default';
+    const line=byId('qpSentence');if(line)line.textContent=sentence();
+    updateIndividualRuleSectionState();
+  }
+  function changed(){
+    dirty=true;revision++;
+    const out=byId('qTest');
+    if(out.textContent)out.textContent='Settings changed. Test again to update results.';
+    if(state.ruleStudio){state.ruleStudio.dirty=true;state.ruleStudio.revision++;refreshRuleStudioSummary();}
+    else{rulesetDraftDirty=true;updateRulesetStatus();}
+    WeeklyFlow.editorChanged();sync();autoSaveRuleEdit();
+  }
   function draw(){
-    const root=host(), bindings=[],actions=[],files=state.dashboardFiles.filter(f=>f.status!=='error');
+    if(!p)return;
+    const bindings=[],actions=[],files=state.dashboardFiles.filter(f=>f.status!=='error');
     const e=s=>esc(String(s??''));
-    const button=(label,fn)=>'<button type="button" class="btn" data-act="'+(actions.push(fn)-1)+'">'+e(label)+'</button>';
-    const field=(o,k,label,options,type='text',refresh=false)=>{
-      const n=bindings.push({o,k,refresh})-1,attr=' data-bind="'+n+'"',v=o[k]??'';
-      const list=Array.isArray(options)?options:null;
-      let html=options&&!list?'<select'+attr+'>'+Object.entries(options).map(([key,name])=>'<option value="'+e(key)+'" '+(v===key?'selected':'')+'>'+e(name)+'</option>').join('')+'</select>':
+    const options=(items,v)=>Object.entries(items).map(([key,name])=>'<option value="'+e(key)+'" '+(String(v)===key?'selected':'')+'>'+e(name)+'</option>').join('');
+    const button=(label,fn,css='')=>'<button type="button" class="btn '+css+'" data-act="'+(actions.push(fn)-1)+'">'+e(label)+'</button>';
+    const field=(o,k,label,choices,type='text',refresh=false)=>{
+      const n=bindings.push({o,k,refresh,choices})-1,attr=' data-bind="'+n+'" data-field-key="'+e(k)+'" aria-label="'+e(label)+'"',v=o[k]??'';
+      const list=Array.isArray(choices)?choices:null;
+      const html=choices&&!list?'<select'+attr+'>'+options(choices,v)+'</select>':
         type==='area'?'<textarea rows="4"'+attr+'>'+e(v)+'</textarea>':
-        '<input type="'+type+'"'+attr+(type==='checkbox'?(v?' checked':''):' value="'+e(v)+'"')+(list?' list="qp'+n+'"':'')+'>'+
-        (list?'<datalist id="qp'+n+'">'+[...new Set(list.filter(Boolean))].map(x=>'<option value="'+e(x)+'"></option>').join('')+'</datalist>':'');
-      return '<label>'+e(label)+html+'</label>';
+        '<input type="'+type+'"'+attr+(type==='checkbox'?(v?' checked':''):' value="'+e(v)+'"')+(list?' list="qp'+n+'"':'')+(k==='limit'?' min="1" step="1" placeholder="All"':'')+'>'+
+        (list?'<datalist id="qp'+n+'">'+suggestions(list)+'</datalist>':'');
+      return type==='checkbox'?'<label class="qpToggle">'+html+e(label)+'</label>':'<label>'+e(label)+html+'</label>';
     };
-    const check=(o,k,s)=>field(o,k,s,null,'checkbox',true);
+    const suggestions=list=>[...new Set(list.filter(Boolean))].map(x=>'<option value="'+e(x)+'"></option>').join('');
+    const check=(o,k,s,refresh=false)=>field(o,k,s,null,'checkbox',refresh);
     const row=(...a)=>'<div class="qpRow">'+a.join('')+'</div>';
     const box=s=>'<div class="qpBox">'+s+'</div>';
-    const remove=(a,x)=>button('Remove',()=>a.splice(a.indexOf(x),1));
+    const remove=(a,x)=>button('Remove',()=>a.splice(a.indexOf(x),1),'qpRemove');
     const measures=(a=p.metrics)=>Object.fromEntries([['','Choose measure'],...a.map(m=>[m.id,m.name])]);
     const cond=(c,opts=measures())=>field(c,'metric','Measure',opts)+field(c,'op','Compare',{lt:'<',lte:'≤',gt:'>',gte:'≥',eq:'=',neq:'≠'})+field(c,'value','Threshold');
     const build=(g,opts,depth=0)=>box(row(field(g,'logic','Match',{and:'All · AND',or:'Any · OR'}),button('+ Condition',()=>g.items.push(condition())),depth<5?button('+ Group',()=>g.items.push(group())):'')+
       g.items.map(c=>c.items?build(c,opts,depth+1)+remove(g.items,c):row(cond(c,opts),remove(g.items,c))).join(''));
+    const columns=m=>{
+      const tabs=files.filter(f=>QScore.matches({...m,sheet:''},f));
+      return {sheets:tabs.map(f=>f.sheetName),headers:tabs.filter(f=>QScore.matches(m,f)).flatMap(f=>f.headers||[])};
+    };
     const metric=(m,i)=>{
-      const tabs=files.filter(f=>QScore.matches({...m,sheet:''},f)),cols=tabs.filter(f=>QScore.matches(m,f)).flatMap(f=>f.headers||[]);
-      const previous=measures(p.metrics.slice(0,i));
-      return box(row(field(m,'name','Measure label'),remove(p.metrics,m))+
-        (m.kind==='field'?row(field(m,'book','Workbook contains',files.map(f=>f.workbookName||f.fileName), 'text',true),field(m,'sheet','Worksheet',tabs.map(f=>f.sheetName),'text',true),field(m,'agent','Rep column',cols),field(m,'column','Value column',cols))+
-          row(field(m,'agg','Combine rows',{last:'Latest / last row',sum:'Sum',avg:'Average',count:'Numeric count'}),check(m,'pct','Percentage'),field(m,'date','Date column',cols),
+      const {sheets,headers}=columns(m),previous=measures(p.metrics.slice(0,i));
+      return '<div class="qpBox" id="qpMeasure'+i+'">'+row('<b class="qpNumber">'+(i+1)+'</b>',field(m,'name','Measure label'),remove(p.metrics,m))+
+        (m.kind==='field'?row(field(m,'book','Workbook contains',files.map(f=>f.workbookName||f.fileName)),field(m,'sheet','Worksheet',sheets))+
+          row(field(m,'agent','Rep column',headers),field(m,'column','Value column',headers),check(m,'pct','Percentage'))+
+          row(field(m,'agg','Combine rows',{last:'Latest / last row',sum:'Sum',avg:'Average',count:'Numeric count'}),field(m,'date','Date column',headers),
             p.windows?field(m,'range','Window',{all:'Uploaded rows',week:'Report week',previous:'Previous week',days:'Last N days',month:'Month to date',custom:'Date range'},'text',true)+
               (m.range==='days'?field(m,'days','Days'):m.range==='custom'?field(m,'from','From',null,'date')+field(m,'to','Through',null,'date'):''):''):
-          m.kind==='formula'?row(field(m,'left','Measure',previous),field(m,'op','Calculate',{rate:'÷ as %',div:'÷',mul:'×',add:'+',sub:'−'}),field(m,'right','By measure',previous),field(m,'constant','Or fixed number')):'Days since last matching coaching. No dated match is unavailable.'));
+          m.kind==='formula'?row(field(m,'left','Measure',previous),field(m,'op','Calculate',{rate:'÷ as %',div:'÷',mul:'×',add:'+',sub:'−'}),field(m,'right','By measure',previous),field(m,'constant','Or fixed number')):'Days since last matching coaching. No dated match is unavailable.')+'</div>';
     };
-    const add=kind=>p.metrics.push({kind,id:uid(),name:'Measure '+(p.metrics.length+1),book:'',sheet:'',agent:els.ruleAgentHeader.value||'Agent Name',column:'',range:'all',agg:'last',op:kind==='formula'?'rate':'',left:'',right:''});
+    function add(kind){
+      let n=p.metrics.length+1;
+      while(p.metrics.some(m=>m.name==='Measure '+n))n++;
+      p.metrics.push({kind,id:uid(),name:'Measure '+n,book:'',sheet:'',agent:els.ruleAgentHeader.value||'Agent Name',column:'',range:'all',agg:'last',op:kind==='formula'?'rate':'',left:'',right:''});
+      if(p.metrics.length===1)p.target=p.metrics[0].id;
+      return 'qpMeasure'+(p.metrics.length-1);
+    }
+    const destOptions=()=>state.rules.filter(r=>r.id!==id&&r.id!==state.currentRuleId).map(r=>'<option value="'+e(r.id)+'">'+e(r.title)+'</option>').join('');
+    const selectDest=(key)=>'<select aria-label="Destination rule" id="qpCopy'+key+'"><option value="">Choose destination rule</option>'+destOptions()+'</select>';
+    const destination=key=>state.rules.find(r=>r.id===byId('qpCopy'+key).value);
+    const copyPanel=(key,label,fn)=>'<details class="qpHelp"><summary>'+e(label)+'</summary>'+row(selectDest(key),button('Copy to rule',fn))+'</details>';
     const copyBase=async side=>{
-      const dest=state.rules.find(r=>r.id===root.querySelector('[data-base-copy]').value);
+      const dest=destination(side);
       if(!dest)return toast('Choose another rule first.');
       if(state.parkedRuleDrafts?.has(dest.id))return toast('Save the destination draft first.');
       const copy=clone(dest),config=QualtricsIndividualMessages.normalizeRuleConfig(copy);
@@ -371,19 +427,8 @@ globalThis.QPlan=(()=>{
       if(!await saveRuleObj(copy,{background:true,fullRender:false,preview:false,commitStudio:true,expected:studioDefinition(dest)}))return toast('Check the destination coaching settings.');
       toast('Copied '+side+' to '+dest.title+'.');
     };
-    const messages=p.messages.map((m,i)=>{
-      const targets=[['concern','Original concern'],['strength','Original strength'],...p.messages.filter(x=>x!==m).map(x=>[x.id,x.name])];
-      const choices=measures();if(p.scoreMessages&&p.mode!=='conditions')choices.score='Weighted score';
-      const tokens=['FirstName','Coach',...p.metrics.map(x=>x.name),...(choices.score?['Score']:[])];
-      return box(row(field(m,'name','Message '+(i+1)),field(m,'side','Send to',{concern:'Concerns',strength:'Strengths'}),field(m,'priority','Priority',null,'number'),check(m,'enabled','Enabled'),remove(p.messages,m))+
-        row(field(m,'mode','When triggered',{append:'Add to box',replace:'Replace selected',suppress:'Suppress selected',fallback:'Only if box empty'},'text',true),
-          ['replace','suppress'].includes(m.mode)?targets.map(([k,v])=>check(m.targets,k,v)).join(''):'')+
-        build(m.filter,choices)+(m.mode==='suppress'?'':field(m,'body','Individual message',null,'area')+
-          row('<select data-token="'+i+'"><option value="">Insert variable…</option>'+tokens.map(t=>'<option>'+e(t)+'</option>').join('')+'</select>',
-          button('Expand / shrink',()=>{m.large=!m.large;})))+
-        row('<select aria-label="Copy to rule" data-copy="'+i+'"><option value="">Choose destination rule</option>'+state.rules.filter(r=>r.id!==id).map(r=>'<option value="'+e(r.id)+'">'+e(r.title)+'</option>').join('')+'</select>',
-        button('Duplicate to rule',async()=>{
-          const dest=state.rules.find(r=>r.id===root.querySelector('[data-copy="'+i+'"]').value);
+    const copyExtra=async (m,i)=>{
+      const dest=destination(i);
           if(!dest)return toast('Choose a destination rule first.');
           if(state.parkedRuleDrafts?.has(dest.id))return toast('Save the destination draft first.');
           const copy=clone(dest),plan=copy.plan||fresh(),msg=clone(m),ids=new Map();
@@ -399,54 +444,197 @@ globalThis.QPlan=(()=>{
           const remap=g=>g.items.forEach(c=>c.items?remap(c):c.metric=ids.get(c.metric)||c.metric);
           remap(msg.filter);msg.id=uid();msg.targets={concern:m.targets.concern,strength:m.targets.strength};
           msg.enabled=false;plan.messages.push(msg);copy.plan=plan;
-          await saveRuleObj(copy,{background:true,fullRender:false,preview:false,commitStudio:true,expected:studioDefinition(dest)});toast('Copied disabled. Check targets and score settings in '+dest.title+'.');
-        })));
-    }).join('');
-    root.innerHTML='<p>Upload report sheets first. Use 15 for 15%. Measures are shared only within this rule.</p>'+
-      row(check(p,'enabled','Use multi-file scoring'),check(p,'prioritize','Set weekly priority'),check(p,'windows','Different timelines'))+
-      (p.enabled||p.prioritize?row(field(p,'priority','Priority · 5 first',{'5':'5 · Critical','4':'4 · High','3':'3 · Standard','2':'2 · Development','1':'1 · Supplemental'}),field(p,'limit','Vitals per coach · blank for all',null,'number'),field(p,'rank','Rank by',{balanced:'Severity + persistence',streak:'Longest streak',high:'Highest value',low:'Lowest value',...Object.fromEntries(p.metrics.map(m=>[m.id,m.name+' · high first']))})): '')+
-      '<h4>Measures</h4>'+p.metrics.map(metric).join('')+row(button('+ File column',()=>add('field')),button('+ Calculation',()=>add('formula')),button('+ Days since coaching',()=>add('coaching')),button('Refresh sources',()=>{}))+
-      (p.enabled?'<h4>Weekly qualification</h4><p>For Match conditions across headers rules. Replaces the original row conditions. The target tracks progress.</p>'+
-      row(field(p,'target','Coaching target',measures()),field(p,'goal','Goal'),field(p,'direction','Better when',{higher:'Higher',lower:'Lower'}),field(p,'mode','Method',{conditions:'Conditions',points:'Points',hybrid:'Conditions + points'},'text',true))+
-      (p.mode==='points'?'':build(p.filter,measures()))+
-      (p.mode==='conditions'?'':'<p>Same band name awards only the first matching row. Leave blank to add every match.</p>'+p.points.map(c=>row(cond(c),field(c,'points','Points ±'),field(c,'band','Band'),remove(p.points,c))).join('')+
-      row(button('+ Point condition',()=>p.points.push(condition())),field(p,'minimum','Minimum score'),check(p,'scoreMessages','Use score in messages'))):'')+
-      (p.enabled?'<p><b>Qualifies when</b> '+e(QScore.description(p))+'</p>':'')+'<h4>Individual messages</h4><p>Each trigger runs independently. Higher priorities resolve replacements first.</p>'+
-      row('<select data-base-copy aria-label="Copy original settings to"><option value="">Copy original box to…</option>'+state.rules.filter(r=>r.id!==id).map(r=>'<option value="'+e(r.id)+'">'+e(r.title)+'</option>').join('')+'</select>',button('Duplicate Strength',()=>copyBase('strength')),button('Duplicate Concern',()=>copyBase('concern')))+messages+
-      row(button('+ Message',()=>p.messages.push({id:uid(),name:'Message '+(p.messages.length+1),side:'concern',enabled:true,filter:group(),body:'',priority:3,targets:{},mode:'append'})),button('Test measures and messages',test))+'<div id="qTest" role="status"></div>';
-    root.querySelectorAll('textarea').forEach(t=>{if(bindings[t.dataset.bind].o.large)t.style.height='45vh';});
-    root.oninput=ev=>{
-      const b=bindings[ev.target.dataset.bind];if(!b)return;
-      b.o[b.k]=ev.target.type==='checkbox'?ev.target.checked:ev.target.value;changed();
+      if(!await saveRuleObj(copy,{background:true,fullRender:false,preview:false,commitStudio:true,expected:studioDefinition(dest)}))return toast('Check the destination coaching settings.');
+      toast('Copied disabled. Review the triggers and enable this message in '+dest.title+'.');
     };
-    root.onchange=ev=>{
+    const advanced=scoring(),multi=els.ruleType.value==='multiHeader';
+    const targets=m=>[['concern','Original concern'],['strength','Original strength'],...p.messages.filter(x=>x!==m).map(x=>[x.id,x.name])];
+    const choices=measures();
+    if(p.scoreMessages&&p.mode!=='conditions')choices.score='Weighted score';
+    const tokens=['FirstName','Coach',...p.metrics.map(x=>x.name),...(choices.score?['Score']:[])];
+    const quickSource=i=>files.length?'<details class="qpHelp qpQuick" '+(p.metrics.length?'':'open')+'><summary>Use a column from a report</summary>'+
+      row('<label>Report sheet<select data-sheet><option value="">Select file and sheet</option>'+files.map((f,n)=>'<option value="'+n+'">'+e([f.workbookName||f.fileName,f.sheetName].filter(Boolean).join(' / '))+'</option>').join('')+'</select></label>',
+        '<label>Value column<select data-column disabled><option>Choose a report</option></select></label>')+
+      row('<label class="qpToggle"><input type="checkbox" data-pct>Percentage</label>',
+        '<button type="button" data-quick="'+i+'" class="btn">Use column</button>')+'</details>':'';
+    const message=(m,i)=>{
+      const targeted=['replace','suppress'].includes(m.mode);
+      return '<article class="qpMessage" id="qpMessage'+i+'">'+
+        row(field(m,'name','Message name'),check(m,'enabled','Enabled'),remove(p.messages,m))+
+        row(field(m,'side','Show in',{concern:'Concerns',strength:'Strengths'},'text',true),field(m,'priority','Priority · high first',null,'number'))+
+        field(m,'mode','When triggered',{append:'Add to box',replace:'Replace selected',suppress:'Suppress selected',fallback:'Only if box empty'},'text',true)+
+        (targeted?'<fieldset><legend>Which messages?</legend>'+targets(m).map(([k,v])=>check(m.targets,k,v)).join('')+'</fieldset>':'')+
+        '<h4>Trigger</h4>'+quickSource(i)+
+        (p.metrics.length||choices.score?build(m.filter,choices):'<p>Choose a file column to start. You can use it for other messages in this rule.</p>')+
+        row(button(p.metrics.length?'Manage measures':'+ Add file column',()=>p.metrics.length?'qpMeasures':add('field'),'qpLink'))+
+        (m.mode==='suppress'?'':field(m,'body','Individual message',null,'area')+
+          row('<select aria-label="Insert variable" data-token="'+i+'"><option value="">Insert variable…</option>'+tokens.map(t=>'<option>'+e(t)+'</option>').join('')+'</select>',
+          '<button type="button" class="btn" data-expand aria-expanded="false">Expand</button>'))+
+        copyPanel(i,'Copy this message to another rule',()=>copyExtra(m,i))+'</article>';
+    };
+    function extras(side,label){
+      const addMessage=()=>{
+        const filter=group();filter.items.push({...condition(),op:side==='strength'?'gte':'lt'});
+        let n=2;while(p.messages.some(m=>m.name===label+' '+n))n++;
+        p.messages.push({id:uid(),name:label+' '+n,side,enabled:true,filter,body:'',priority:3,targets:{},mode:'append'});
+        return 'qpMessage'+(p.messages.length-1);
+      };
+      return copyPanel(side,'Copy original '+side+' to another rule',()=>copyBase(side))+
+        p.messages.map((m,i)=>m.side===side?message(m,i):'').join('')+
+        button('+ Add another '+side,addMessage,'qpAdd');
+    }
+    const sharedMeasures=advanced||p.metrics.length||p.messages.length;
+    const measureTools=row(button('+ File column',()=>add('field'),'blue'),button('+ Calculation',()=>add('formula')),button('+ Days since coaching',()=>add('coaching')));
+    const ranking={balanced:'Severity + persistence',streak:'Longest streak',high:'Highest value',low:'Lowest value'};
+    if(advanced)for(const m of p.metrics)ranking[m.id]=m.name+' · high first';
+    const markup={
+      qPlan:multi?'<div class="qpSwitch">'+row(
+        button('Single-file conditions',()=>{p.enabled=false;},!advanced?'qpSelected':''),
+        button('Multi-file scoring',()=>{p.enabled=true;},advanced?'qpSelected':''))+
+        '<div class="qpHint">'+(advanced?'Join reports by representative. Your single-file conditions are saved separately.':'Use columns from the same row. For multiple workbooks, calculations or points, choose Multi-file scoring.')+'</div></div>':'',
+      qpMeasures:sharedMeasures?'<h3>'+(advanced?'Measures and sources':'Measures for individual messages')+'</h3>'+
+        '<p class="qpHint">Use the files in step 2. Enter 15 for 15%. Give each measure a short name.</p>'+
+        row(check(p,'windows','Different timelines',true),button('Refresh sources',()=>{draw();return false;},'qpLink'))+
+        p.metrics.map(metric).join('')+measureTools+
+        (!advanced&&p.messages.length?row(button('Back to messages',()=> 'individualRuleSection','qpLink')):''):'',
+      qpQualification:advanced?'<h3>Who qualifies?</h3>'+
+        row(field(p,'mode','Scoring method',modes,'text',true),field(p,'target','Coaching target',measures()))+
+        row(field(p,'goal','Goal'),field(p,'direction','Better when',{higher:'Higher',lower:'Lower'}))+
+        (p.mode==='points'?'':build(p.filter,measures()))+
+        (p.mode==='conditions'?'':'<h4>Point rules</h4><p class="qpHint">Use the same band name to award only the first match. Leave it blank to add every match.</p>'+
+        p.points.map(c=>box(row(cond(c))+row(field(c,'points','Points ±'),field(c,'band','Band'),remove(p.points,c)))).join('')+
+        row(button('+ Point condition',()=>p.points.push(condition())),field(p,'minimum','Minimum score'),check(p,'scoreMessages','Use score in messages',true)))+
+        '<p id="qpSentence" class="qpHint"></p>':'',
+      qpCheck:advanced||p.messages.length?row(button(advanced?'Test scoring and messages':'Test extra messages',test,'blue')):'',
+      qpPriority:(!advanced?check(p,'prioritize','Customize weekly priority and Vitals',true):'')+
+        (advanced||p.prioritize?row(field(p,'priority','Rule priority',{'5':'5 · Critical','4':'4 · High','3':'3 · Standard','2':'2 · Development','1':'1 · Supplemental'}),field(p,'limit','Vitals per coach',null,'number'),field(p,'rank','Rank by',ranking))+
+        '<p class="qpHint">Higher priorities appear first. Leave the limit blank for all. Extra matches stay in Non-Vitals. Recently coached reps appear in follow-up.</p>':''),
+      qpConcern:extras('concern','Concern'),qpStrength:extras('strength','Strength')
+    };
+    function input(ev){
+      const t=ev.target,b=bindings[t.dataset.bind];if(!b)return;
+      const {o,k}=b;
+      o[k]=t.type==='checkbox'?t.checked:t.value;
+      if(k==='book'||k==='sheet'){
+        const {sheets,headers}=columns(o);
+        for(const [i,other] of bindings.entries())if(other.o===o&&['sheet','column','date','agent'].includes(other.k))
+          byId('qp'+i).innerHTML=suggestions(other.k==='sheet'?sheets:headers);
+      }
+      if(k==='name'&&p.metrics.includes(o)){
+        for(const option of document.querySelectorAll('.qpMount select option'))if(option.value===o.id)
+          option.textContent=o.name+(option.parentElement.dataset.fieldKey==='rank'?' · high first':'');
+      }
+      changed();
+    }
+    function change(ev){
       const t=ev.target,b=bindings[t.dataset.bind];
+      if(t.hasAttribute('data-sheet')){
+        const select=t.closest('.qpQuick').querySelector('[data-column]'),file=files[t.value];
+        select.disabled=!file;
+        select.innerHTML='<option value="">Choose column</option>'+(file?.headers||[]).map(h=>'<option>'+e(h)+'</option>').join('');
+        return;
+      }
       if(t.dataset.token!=null&&t.value){
-        const area=t.closest('.qpBox').querySelector('textarea');
-        area.setRangeText('{'+t.value+'}',area.selectionStart,area.selectionEnd,'end');area.dispatchEvent(new Event('input',{bubbles:true}));area.focus();t.value='';
-      }else if(b&&(b.refresh||b.k==='name'))draw();
-    };
-    root.onclick=async ev=>{
-      const fn=actions[ev.target.dataset.act];if(!fn)return;
-      try{if(fn===test)return await test();const result=fn();if(result?.then){await result;return;}changed();draw();}
-      catch(err){toast(err.message);}
-    };
+        const area=t.closest('.qpMessage').querySelector('textarea');
+        area.setRangeText('{'+t.value+'}',area.selectionStart,area.selectionEnd,'end');
+        area.dispatchEvent(new Event('input',{bubbles:true}));area.focus();t.value='';
+      }else if(b?.refresh){
+        const target=t.closest('.qpMessage')?.id;
+        draw();
+        if(b.k==='side'&&target)jump(target);
+      }else if(b?.k==='name'){
+        // Keep variable choices in sync without replacing the field being edited.
+        const idx=p.metrics.indexOf(b.o);
+        if(idx>=0)for(const menu of document.querySelectorAll('[data-token]'))menu.options[idx+3].textContent=b.o.name;
+        for(const flag of document.querySelectorAll('.qpMessage input[type=checkbox]'))
+          if(flag.dataset.fieldKey===b.o.id)flag.parentElement.lastChild.textContent=b.o.name;
+      }
+    }
+    async function click(ev){
+      const t=ev.target;
+      if(t.hasAttribute('data-quick')){
+        const panel=t.closest('.qpQuick'),file=files[panel.querySelector('[data-sheet]').value],column=panel.querySelector('[data-column]').value;
+        if(!file||!column)return toast('Select a report and a column first.');
+        const pct=panel.querySelector('[data-pct]').checked;
+        let measure=p.metrics.find(m=>m.kind==='field'&&QScore.matches(m,file)&&m.column===column&&!!m.pct===pct);
+        if(!measure){
+          add('field');measure=p.metrics.at(-1);
+          const name=column.replace(/[{}]/g,'').trim()||'Measure';
+          let label=name,n=1;
+          while(['score','firstname','coach',...p.metrics.slice(0,-1).map(m=>m.name.toLowerCase())].includes(label.toLowerCase()))label=name+' '+(++n);
+          const headers=file.headers||[],agent=headers.includes(measure.agent)?measure.agent:headers.find(h=>/^(agent|rep|representative|associate|employee)( name)?$|^name$/i.test(h))||measure.agent;
+          Object.assign(measure,{name:label,book:file.workbookName||file.fileName,sheet:file.sheetName||'',column,agent,pct});
+        }
+        const msg=p.messages[+t.dataset.quick],items=msg.filter.items;
+        const slot=items.find(c=>!c.items&&!c.value);
+        if(slot)slot.metric=measure.id;
+        else items.push({...condition(),metric:measure.id,op:msg.side==='strength'?'gte':'lt'});
+        changed();draw();jump('qpMessage'+t.dataset.quick);return;
+      }
+      if(t.hasAttribute('data-expand')){
+        const area=t.closest('.qpMessage').querySelector('textarea'),open=t.getAttribute('aria-expanded')!=='true';
+        area.style.height=open?'45vh':'';t.textContent=open?'Shrink':'Expand';t.setAttribute('aria-expanded',String(open));return;
+      }
+      const fn=actions[t.dataset.act];if(!fn)return;
+      try{
+        const result=fn();if(result?.then){await result;return;}
+        if(result===false)return;
+        if(result==='qpMeasures'||result==='individualRuleSection'){jump(result);return;}
+        changed();draw();
+        if(typeof result==='string'&&byId(result)){
+          jump(result);byId(result).querySelector('input')?.select();
+        }
+      }catch(err){toast(err.message);}
+    }
+    for(const [key,html] of Object.entries(markup)){
+      const node=byId(key);
+      node.innerHTML=html;node.hidden=!html;
+      node.oninput=input;node.onchange=change;node.onclick=click;
+    }
+    sync();
   }
   async function test(){
-    const rule=readRuleForm();rule.plan=clone(p);const out=document.getElementById('qTest'),files=state.dashboardFiles.filter(f=>f.status!=='error');
-    const problem=QScore.issue(p,files,p.enabled);
-    if(problem){out.textContent=problem;return;}
-    out.textContent='Checking rows…';
-    const ctx=await QScore.index(files,[rule],allStarBridgeYield),end=parseDate(els.reportDate.value)||new Date();
-    let n=0,missing=0,i=0;const lines=[];
-    for(const [key,person] of ctx.people){
-      const x=QScore.evaluate(rule,ctx,key,end);
-      if(x.pass)n++;if(x.missing)missing++;
-      const msgs=QScore.trigger(rule,x,{fullName:person.name,coach:state.teamMap.get(key)?.coach});
-      lines.push(person.name+' — '+(p.enabled?(x.missing?'Missing':x.pass?'Qualified':'Excluded')+' · ':'')+x.audit.join(' · ')+' · '+msgs.map(m=>m.name+' '+(m.pass?'✓ '+m.text:'—')).join(' / '));
-      if(++i%250===0)await allStarBridgeYield();
-    }
-    out.textContent=i+' evaluated'+(p.enabled?' · '+n+' qualified · '+missing+' missing':'')+'\n'+lines.join('\n');
+    const out=byId('qTest'),seq=++revision,rule=readRuleForm(),plan=clone(p),active=scoring();
+    rule.plan=plan;
+    const files=state.dashboardFiles.filter(f=>f.status!=='error');
+    const current=()=>seq===revision;
+    const end=parseDate(els.reportDate.value)||new Date();
+    out.textContent='Checking uploaded reports…';
+    jump('qTest');
+    try{
+      const issue=QScore.issue(plan,files,active);
+      if(!active&&!plan.metrics.length){out.textContent='Add a report column for the message trigger first.';return;}
+      if(issue){out.textContent=issue;return;}
+      const ctx=await QScore.index(files,[rule],allStarBridgeYield);
+      let n=0,missing=0,i=0;
+      const people=[],lines=[];
+      for(const [key,person] of ctx.people){
+        const x=QScore.evaluate(rule,ctx,key,end);
+        if(x.pass)n++;if(x.missing)missing++;
+        people.push({repKey:key,repName:person.name,fullName:person.name,coach:state.teamMap.get(key)?.coach});
+        lines.push(person.name+' — '+(active?(x.missing?'Missing':x.pass?'Qualified':'Excluded')+' · ':'')+x.audit.join(' · '));
+        if(++i%250===0){await allStarBridgeYield();if(!current())return;}
+      }
+      if(!current())return;
+      out.textContent=i+' evaluated'+(active?' · '+n+' qualified · '+missing+' missing':'');
+      if(!i){out.textContent+=' · Check the report files and representative column.';return;}
+      const details=document.createElement('div');
+      details.className='qpEvidence';details.textContent=lines.join('\n');
+      out.append(details);
+      const picker=document.createElement('select'),display=document.createElement('div');
+      picker.setAttribute('aria-label','Check individual message');
+      people.forEach((person,i)=>picker.add(new Option(person.repName,i)));
+      out.append('Check individual message',picker,display);
+      const roster=QualtricsIndividualMessages.buildRosterIndex(state.individualRosterRows||[]);
+      const context=await buildIndividualRunContext({representatives:people},[rule],files,{get aborted(){return !current();}});
+      if(!current())return;
+      const resolver=createIndividualResolver(end,context);
+      picker.onchange=()=>{
+        const result=QualtricsIndividualMessages.evaluateRepresentative(people[Number(picker.value)],[rule],roster,resolver,individualTemplateFromForm());
+        display.textContent=[...result.concernMessages.map(t=>'Concern · '+t),...result.strengthMessages.map(t=>'Strength · '+t),...result.errors].join('\n')||'No message triggered.';
+      };
+      picker.onchange();
+    }catch(err){if(current())out.textContent=err.message||String(err);}
   }
-  return {read,load,test};
+  return {read,load,test,draw,jump,sync,scoring,counts,sentence};
 })();

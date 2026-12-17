@@ -232,3 +232,55 @@ body.qt-flow {
   .qt-flow .ruleSection>summary{flex-wrap:wrap}
   .qt-flow .individualSide{min-width:0;max-width:100%}.qt-flow .individualSideGrid{grid-template-columns:minmax(0,1fr)}
 }
+
+/* Rule editor: matching, placement and the two independently editable message columns. */
+.qpNav{display:flex;flex-wrap:wrap;gap:3px;background:#e7effb;border-radius:10px;padding:4px}
+.qpNav button{font:inherit;font-size:13px;font-weight:650;color:#16467e;background:transparent;border:0;border-radius:7px;cursor:pointer;padding:8px 10px}
+.qpNav button:hover,.qpNav button:focus-visible{background:white;color:#073e88}
+#qpSource.qpLinked :is(.qpSingle,[id^=ruleDisplay]),.qpMount[hidden],#qpRowRules[hidden],#qpSourceNote[hidden]{display:none!important}
+#qpRowRules>label{max-width:330px;margin-bottom:10px}
+.qpMount,.qpMount *{box-sizing:border-box;min-width:0;max-width:100%;overflow-wrap:anywhere}
+.qpMount{font-size:13px;color:#21374e}
+.qpMount h3,.qpMount h4{margin:10px 0 5px;letter-spacing:0;text-transform:none}
+.qpHint,.qpMount p{font-size:13px;line-height:1.45;color:#475f76;margin:5px 0}
+.qpRow{display:flex;flex-wrap:wrap;align-items:end;gap:8px;margin:7px 0}
+.qpRow>label,.qpRow>select{flex:1 1 132px}
+.qpMount label{display:block;font-size:12px;font-weight:600;text-transform:none;letter-spacing:0;color:#36506c}
+.qpMount :is(select,input:not([type=checkbox]),textarea),#qTest select{display:block;width:100%;min-height:36px;background:#fff;margin-top:4px;font:inherit;color:#162d45;text-overflow:ellipsis}
+.qpMount textarea{min-height:105px;max-height:60vh;resize:vertical;overflow:auto;line-height:1.5;font-size:14px;white-space:pre-wrap}
+.qpMount label.qpToggle{display:flex;flex:0 1 auto;align-items:center;gap:6px;min-height:35px;font-size:13px}
+.qpMount .qpToggle input{width:16px;height:16px;flex:none;accent-color:#245aaa;margin:0}
+.qpMount .btn{font-size:13px;white-space:normal;padding:8px 11px}
+.qpSwitch .qpRow{align-items:stretch;background:#eaf0f7;border-radius:10px;padding:4px;gap:4px}
+.qpSwitch .btn{border:0;box-shadow:none;flex:1 1 145px;color:#304e70;background:transparent}
+.qpSwitch .btn.qpSelected{background:#164f9c;color:white;box-shadow:0 2px 5px #0c408324}
+.qpSwitch .btn:not(.qpSelected):hover{background:#fff}
+.qpBox{padding:8px 10px;border-radius:10px;margin:9px 0;background:#f5f8fd;border:1px solid #d7e1ef}
+.qpBox .qpBox{background:white;border-left:3px solid #518cd2;margin-left:3px;padding:6px}
+.qpNumber{background:#dae8ff;color:#234d90;padding:9px;border-radius:7px}
+.qpMount .btn.qpRemove{border:0;box-shadow:none;color:#a23b31;background:transparent}
+.qpMount .btn.qpLink{color:#19568c;background:white}
+.qpMount .btn.qpRemove:hover{background:#ffefea}
+.qpHelp>summary{color:#255886;cursor:pointer;padding:7px 0;font-size:13px;font-weight:600;overflow-wrap:anywhere}
+.qpMount fieldset{border:1px solid #d5e2ef;border-radius:8px;padding:5px 9px;margin:8px 0}
+.qpMount fieldset label.qpToggle{min-height:26px}
+.qpMessage{margin:12px 0;padding:10px 0 0;border-top:2px solid var(--qpEdge)}
+.individualRuleGrid{align-items:start}
+.individualSide.concern{--qpEdge:#e49f67;--qpInk:#924418;--qpFill:#fff6ee}
+.individualSide.strength{--qpEdge:#68bd94;--qpInk:#0a684a;--qpFill:#eefaf4}
+.qpExtras .qpAdd{width:100%;margin-top:6px;color:var(--qpInk);background:var(--qpFill);border:1px dashed var(--qpEdge);font-weight:700}
+.qpExtras .qpAdd:hover{border-style:solid;background:white}
+.qpExtras .qpBox{padding:7px;background:var(--qpFill)}
+.qpExtras .qpRow>label:not(.qpToggle){flex-basis:108px}
+#qpSentence,#qTest:not(:empty){border-radius:8px;color:#163b64;background:#edf5ff;padding:10px;border-left:3px solid #4278bb}
+#qTest{white-space:pre-wrap;max-height:52vh;overflow:auto;font-size:13px;line-height:1.6;overflow-wrap:anywhere}
+#qTest:empty{display:none}
+.qpEvidence{max-height:20vh;overflow:auto;border-block:1px solid #c6dae8;margin:8px 0;padding:6px 0}
+@media(max-width:720px){.qpNav{width:100%}.qpNav button{flex:1 1 105px}.qpBox .qpBox{margin-left:0;padding:4px}}
+
+.qpHelp:not([open])>.qpRow{display:none!important}
+
+.qpExtras{display:grid;grid-template-columns:minmax(0,1fr);align-items:start}
+.qpExtras .qpAdd{display:block;line-height:1.35}
+
+.individualRuleGrid .individualSide{padding-bottom:20px}

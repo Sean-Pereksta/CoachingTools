@@ -180,13 +180,18 @@ label{color:#526174;font-size:10.5px}input,select,textarea{border-color:#d6dee8;
   <section class="view" id="view-rules">
     <div class="stepBanner">
       <strong>Step 3 — Build Rules</strong>
+      <span class="sub">Choose a rule or create one. Match data across files, rank weekly coaching needs and write individual messages.</span>
       <span id="rulesetStatus" class="rulesetStatus" role="status" title="Attach a rules JSON file or export your current rules.">— No Ruleset Attached</span>
-      <span class="sub">Select a file rule from the library, confirm exactly which export name it matches, preserve its dashboard/coaching/stat logic, and add formatted instructions that will appear above that file in every coach report.</span>
     </div>
 
     <div id="qtRuleStats"></div>
     <div class="row qt-tools">
       <button type="button" class="btn primary" id="qtNew">+ Create Rule</button>
+      <nav class="qpNav" aria-label="Go to rule section">
+        <button type="button" data-qp-jump="matchingSection">Matching &amp; scoring</button>
+        <button type="button" data-qp-jump="individualRuleSection">Individual messages</button>
+        <button type="button" data-qp-jump="weeklyPlacement">Weekly priority</button>
+      </nav>
       <button type="button" class="btn" id="qtSelect">Select Rules Matching Files</button>
       <button type="button" class="btn" id="qtPreview">Preview Selected Rules</button>
       <button type="button" class="btn" id="qtPanel" aria-expanded="true">Hide Results</button>
@@ -214,7 +219,7 @@ label{color:#526174;font-size:10.5px}input,select,textarea{border-color:#d6dee8;
         <div class="note" id="ruleStudioTools">
           <div class="row"><strong id="ruleStudioTitle">Rule draft</strong><span class="spacer"></span><button type="button" class="btn" id="openRuleDraft">Edit as draft</button><button type="button" class="btn" id="cancelRuleDraft" hidden>Discard draft</button><button type="button" class="btn" id="saveRuleDraftCopy" hidden>Save as a new rule</button><button type="button" class="btn" id="toggleRuleStudio">Advanced autosave editor</button></div>
           <div class="row"><label>New rule<select id="newRuleTemplate"><option value="multiHeader">Match conditions across report headers</option><option value="headerCount">Count report rows by person</option><option value="statRule">Check weekly or QA performance</option><option value="statCount">Count matching key-file rows</option><option value="coachingCorrective">Check coaching-to-corrective follow-up</option></select></label><button class="btn" id="startRuleDraft" type="button">Create draft</button></div>
-          <div id="ruleStudioGuide" hidden><div class="row" aria-label="Rule editing steps"><button class="btn" type="button" data-rule-step="source">Source</button><button class="btn" type="button" data-rule-step="conditions">Conditions</button><button class="btn" type="button" data-rule-step="qualifies">Who qualifies</button><button class="btn" type="button" data-rule-step="message">Message</button><button class="btn" type="button" data-rule-step="test">Test rule</button></div><p id="ruleStudioSentence"></p><div id="ruleStudioState" role="status" class="sub"></div></div>
+          <div id="ruleStudioGuide" hidden><div class="row" aria-label="Rule editing steps"><button class="btn" type="button" data-rule-step="source">Source</button><button class="btn" type="button" data-rule-step="conditions">Matching &amp; scoring</button><button class="btn" type="button" data-rule-step="qualifies">Weekly priority</button><button class="btn" type="button" data-rule-step="message">Messages</button><button class="btn" type="button" data-rule-step="test">Test rule</button></div><p id="ruleStudioSentence"></p><div id="ruleStudioState" role="status" class="sub"></div></div>
         </div>
         <div class="ruleEditorHero">
           <span id="qtDirty" role="status"></span><button class="btn" type="button" id="qtTest">Test Rule</button><button class="btn" type="button" id="qtDiscard">Discard Changes</button>
@@ -226,31 +231,16 @@ label{color:#526174;font-size:10.5px}input,select,textarea{border-color:#d6dee8;
           <button class="btn primary" id="saveRuleBtn">Save Entire Rule</button>
         </div>
 
-        <style>
-#qPlanBox{margin:10px 0;border:1px solid #b5cddd;border-radius:12px;background:#f5fafc;color:#193956;padding:12px;min-width:0}
-#qPlanBox summary{cursor:pointer;font-weight:700}
-#qPlan{max-height:68vh;overflow:auto;padding:0 8px 10px;overflow-wrap:anywhere}
-#qPlan .qpRow{display:flex;align-items:end;flex-wrap:wrap;gap:8px;margin:6px 0}
-#qPlan label{min-width:0;flex:1 1 124px;display:block;font-size:12px}
-#qPlan :is(select,input:not([type=checkbox]),textarea),.ruleEditor textarea{display:block;width:100%;max-width:100%;min-width:0;box-sizing:border-box}
-#qPlan input[type=checkbox]{width:auto;margin:6px}
-#qPlan textarea,.ruleEditor textarea{resize:vertical;overflow:auto;min-height:78px;max-height:55vh}
-#qPlan .qpBox{padding:8px;border:1px solid #cddddf;border-left:3px solid #168580;background:white;margin:8px 0;border-radius:7px}
-#qPlan .qpBox .qpBox{border-left-color:#4c70ba}
-#qTest{white-space:pre-wrap;max-height:40vh;overflow:auto;font-size:13px}
-</style>
-        <details id="qPlanBox"><summary>Scoring, weekly priority &amp; individual messages</summary><div id="qPlan"></div></details>
+
         <div class="ruleEditorBody">
-          <details class="ruleSection" open>
-            <summary><span class="sectionCopy">File identity and report instructions<small>Name the file format, control matching, and write what coaches should know.</small></span><span class="pill blue sectionState" id="identitySectionState">Setup</span></summary>
+          <details class="ruleSection" id="qpSource" open>
+            <summary><span class="sectionCopy">Rule setup<small>Choose the type of data this rule evaluates.</small></span><span class="pill sectionState" id="identitySectionState">Setup</span></summary>
             <div class="ruleSectionContent">
               <div class="fileIdentityGrid">
                 <label>Rule set title<input id="ruleTitle" placeholder="Skipped Insurance Cash"></label>
-                <label>File or worksheet name contains<input id="ruleBaseName" placeholder="Insurance_Cash_Usage"></label>
                 <label>Rule type<select id="ruleType"><option value="multiHeader">Match conditions across headers</option><option value="headerCount">Count matching report rows</option><option value="statRule">Check weekly or QA performance</option><option value="statCount">Count matching key-file rows</option><option value="coachingCorrective">Check coaching-to-corrective follow-up</option></select></label>
-                <label>Agent header<input id="ruleAgentHeader" value="Agent Name"></label>
-                <div class="sub">Recent coaching uses the weeks setting in Load Key Files for every rule.</div>
-                <label>Dashboard criteria logic<select id="ruleCriteriaLogic"><option value="and">AND — all dashboard criteria must match</option><option value="or">OR — any dashboard criterion can match</option></select></label>
+                <label class="qpSingle">File or worksheet name contains<input id="ruleBaseName" placeholder="Insurance_Cash_Usage"></label>
+                <label class="qpSingle">Agent header<input id="ruleAgentHeader" value="Agent Name"></label>
                 <label id="ruleDisplayColumnToggleField" class="inlineCheck"><input id="ruleDisplayColumnEnabled" type="checkbox"> Use report-file display column beside representative names</label>
                 <label id="ruleDisplayColumnField" class="hidden">Display column<select id="ruleDisplayColumn"><option value="">Select a report-file column</option></select></label>
                 <label id="ruleDisplayFormatField" class="hidden">Display format<select id="ruleDisplayFormat"><option value="auto">Auto</option><option value="percentage">Percentage</option><option value="number">Number</option><option value="count">Count</option><option value="currency">Currency</option><option value="duration">Duration</option></select></label>
@@ -258,42 +248,26 @@ label{color:#526174;font-size:10.5px}input,select,textarea{border-color:#d6dee8;
                 <label id="ruleDisplayTextTemplateField" class="hidden">Display text template<input id="ruleDisplayTextTemplate" placeholder="{value} scheduling when providing Afterpay"></label>
               </div>
               <div id="ruleDisplayColumnHelp" class="sub">Display column is off by default. When enabled for a report-file rule, the selected imported Excel value becomes the rule-specific evidence beside each representative name. Optionally use {value} in the Display Text Template, such as “{value} scheduling when providing Afterpay.” Coached trend and the not-coached KPI average still use the associated overall KPI.</div>
+              <div id="qpSourceNote" hidden class="qpHint">Choose the workbooks and worksheets under Matching &amp; scoring. Use report files uploaded in step 2.</div>
+              <div class="qpSingle">
               <div class="note" id="ruleMatchNote"><strong>File matching:</strong> any report filename or multi-sheet workbook tab containing the text above will use this complete rule set, including its formatted coach instructions.</div>
               <div class="row">
                 <label class="btn blue" style="display:inline-flex;text-transform:none;letter-spacing:0;color:#fff">Choose sample file or sheet<input id="ruleSampleInput" type="file" accept=".csv,.tsv,.txt,.xlsx,.xls" class="hidden"></label>
                 <label class="switchLabel"><input type="checkbox" id="sampleOnly"> Preview only this sample</label><span class="pill" id="sampleHint">No sample loaded.</span>
                 <span class="pill blue hidden" id="sampleHeaderHint"></span>
               </div>
-
-              <div class="hr"></div>
-              <div class="row"><div><h3 style="margin:0">Formatted coach instructions for this file</h3><div class="sub">The saved formatting is shown above this file’s representatives in every generated coach report and exported coach email.</div></div><span class="spacer"></span><label class="switchLabel"><input id="ruleGuidanceEnabled" type="checkbox" checked> Show in reports</label></div>
-              <label>Instruction heading<input id="ruleGuidanceTitle" placeholder="How to understand this report"></label>
-              <div class="guidanceBuilder">
-                <div class="guidancePane">
-                  <div class="guidanceToolbar" aria-label="Instruction formatting toolbar">
-                    <button class="formatBtn" type="button" data-rich-cmd="bold" title="Bold"><strong>B</strong></button>
-                    <button class="formatBtn" type="button" data-rich-cmd="italic" title="Italic"><em>I</em></button>
-                    <button class="formatBtn" type="button" data-rich-cmd="underline" title="Underline"><u>U</u></button>
-                    <button class="formatBtn" type="button" data-rich-cmd="insertUnorderedList" title="Bulleted list">• List</button>
-                    <button class="formatBtn" type="button" data-rich-cmd="insertOrderedList" title="Numbered list">1. List</button>
-                    <button class="formatBtn" type="button" id="ruleGuidanceLinkBtn" title="Add link">Link</button>
-                    <span class="spacer"></span>
-                    <button class="btn small" type="button" id="clearRuleGuidanceBtn">Clear</button>
-                  </div>
-                  <div id="ruleGuidanceEditor" class="ruleGuidanceEditor" contenteditable="true" data-placeholder="Explain what this file measures, why a representative appears, what the percentages mean, and what action the coach should take..."></div>
-                  <div class="ruleSectionActions"><span class="sub">Pasted bold text, lists, links, spacing, and basic text formatting are retained.</span><span class="spacer"></span><button class="btn primary" type="button" id="saveGuidanceBtn">Save Instructions</button></div>
-                </div>
-                <div class="guidancePane"><div class="row"><strong>Coach report preview</strong><span class="spacer"></span><span class="pill blue">This file only</span></div><div id="ruleGuidancePreview" class="guidancePreview emptyPreview">Add instructions to preview how they will appear above this file.</div></div>
               </div>
             </div>
           </details>
 
-          <details class="ruleSection" open>
-            <summary><span class="sectionCopy">Dashboard matching rules<small>Define exactly which representatives the report file should include for review.</small></span><span class="pill sectionState" id="criteriaSectionState">0 rules</span></summary>
+          <details class="ruleSection" id="matchingSection" open>
+            <summary><span class="sectionCopy">Matching &amp; scoring<small>Choose who qualifies and which measurement tracks progress.</small></span><span class="pill sectionState" id="criteriaSectionState">Conditions</span></summary>
             <div class="ruleSectionContent">
+              <div class="qpMount" id="qPlan"></div>
               <div id="multiHeaderRuleBox">
-                <h3>Dashboard row criteria</h3>
-                <div class="sub">Choose AND when every criterion must match, or OR when any one criterion should include the representative for review.</div>
+                <div id="qpRowRules">
+                <label>Include rows matching<select id="ruleCriteriaLogic"><option value="and">AND — all dashboard criteria must match</option><option value="or">OR — any dashboard criterion can match</option></select></label>
+
                 <div class="ruleLine">
                   <label>Header<select id="criteriaHeader"></select></label>
                   <label>Operator<select id="criteriaOperator"><option value="lt">Less than</option><option value="lte">Less than or equal</option><option value="gt">Greater than</option><option value="gte">Greater than or equal</option><option value="eq">Equal to</option><option value="neq">Not equal to</option><option value="between">Is between</option><option value="contains">Contains</option><option value="notContains">Does not contain</option><option value="blank">Is blank</option><option value="notBlank">Is not blank</option></select></label>
@@ -302,6 +276,7 @@ label{color:#526174;font-size:10.5px}input,select,textarea{border-color:#d6dee8;
                   <button class="btn primary" id="addCriteriaBtn">Add Rule</button>
                 </div>
                 <div class="chips" id="criteriaChips" style="margin-top:10px"></div>
+                </div>
               </div>
               <div id="headerCountRuleBox" class="hidden">
                 <h3>Header count rule</h3>
@@ -416,6 +391,80 @@ label{color:#526174;font-size:10.5px}input,select,textarea{border-color:#d6dee8;
                 <div class="row"><button class="btn primary" id="saveCoachingCorrectiveRuleBtn">Save Coaching → Corrective Rule</button><span class="sub">Build Up checks the weeks before each coaching, displays representative and pre/post-coaching trends, and can suppress improving representatives. The full preview runs after Save or Refresh Preview.</span></div>
                 <div class="chips" id="coachingCorrectiveRuleChips"></div>
               </div>
+              <div id="qpMeasures" class="qpMount"></div>
+              <div id="qpQualification" class="qpMount"></div>
+              <div id="qpCheck" class="qpMount"></div>
+              <div id="qTest" role="status" aria-live="polite" tabindex="-1"></div>
+            </div>
+          </details>
+          <details class="ruleSection" id="individualRuleSection" open>
+            <summary><span class="sectionCopy">Individual messages<small>Set what each representative sees when a condition is met.</small></span><span class="pill sectionState" id="individualRuleSectionState">Messages</span></summary>
+            <div class="ruleSectionContent">
+              <div class="qpHint">Each message has its own trigger. Additional messages can run even if the representative does not qualify for the weekly email.</div>
+              <div class="individualRuleGrid">
+                <section class="individualSide concern">
+                  <div class="row"><h3>Concern</h3><span class="spacer"></span><label class="inlineCheck"><input id="individualConcernEnabled" type="checkbox" checked> Enabled</label></div>
+                  <div class="individualSideGrid">
+                    <label>Metric source<select id="individualConcernSourceType"><option value="legacy">Existing rule result</option><option value="stat">Calculated stat</option><option value="reportField">Report field</option><option value="scopedReportField">Field from this report only</option></select></label>
+                    <label id="individualConcernSourceField">Stat / source<input id="individualConcernSource" list="individualMetricOptions" placeholder="Consumer Appointment Rate"></label>
+                    <label id="individualConcernFieldField">Report field<input id="individualConcernField" list="individualReportFieldOptions" placeholder="Appointment Rate"></label>
+                    <label>Comparison<select id="individualConcernOperator"><option value="legacy">Existing rule result</option><option value="lt">&lt;</option><option value="lte">&lt;=</option><option value="gt">&gt;</option><option value="gte">&gt;=</option><option value="eq">=</option><option value="neq">!=</option><option value="between">Between</option></select></label>
+                    <label>Threshold<input id="individualConcernThreshold" placeholder="45%"></label>
+                    <label id="individualConcernThreshold2Field" class="hidden">Second threshold<input id="individualConcernThreshold2" placeholder="55%"></label>
+                    <label class="wide">Concern message<textarea id="individualConcernMessage" rows="5" wrap="soft" placeholder="Your current Appointment Rate is (AR)..."></textarea></label>
+                  </div>
+                  <div class="row"><strong>Concern Variables</strong><span class="spacer"></span><button class="btn small" type="button" id="addIndividualConcernVariableBtn">+ Variable</button></div>
+                  <div class="individualVariableList" id="individualConcernVariables"></div>
+                <div class="qpMount qpExtras" id="qpConcern"></div>
+                </section>
+                <section class="individualSide strength">
+                  <div class="row"><h3>Strength</h3><span class="spacer"></span><label class="inlineCheck"><input id="individualStrengthEnabled" type="checkbox"> Enabled</label></div>
+                  <div class="individualSideGrid">
+                    <label>Metric source<select id="individualStrengthSourceType"><option value="stat">Calculated stat</option><option value="reportField">Report field</option><option value="scopedReportField">Field from this report only</option><option value="legacy">Existing rule result</option></select></label>
+                    <label id="individualStrengthSourceField">Stat / source<input id="individualStrengthSource" list="individualMetricOptions" placeholder="Consumer Appointment Rate"></label>
+                    <label id="individualStrengthFieldField">Report field<input id="individualStrengthField" list="individualReportFieldOptions" placeholder="Appointment Rate"></label>
+                    <label>Comparison<select id="individualStrengthOperator"><option value="gte">&gt;=</option><option value="gt">&gt;</option><option value="lte">&lt;=</option><option value="lt">&lt;</option><option value="eq">=</option><option value="neq">!=</option><option value="between">Between</option><option value="legacy">Existing rule result</option></select></label>
+                    <label>Threshold<input id="individualStrengthThreshold" placeholder="55%"></label>
+                    <label id="individualStrengthThreshold2Field" class="hidden">Second threshold<input id="individualStrengthThreshold2" placeholder="65%"></label>
+                    <label class="wide">Strength message<textarea id="individualStrengthMessage" rows="5" wrap="soft" placeholder="Your Appointment Rate of (AR) is a strong result..."></textarea></label>
+                  </div>
+                  <div class="row"><strong>Strength Variables</strong><span class="spacer"></span><button class="btn small" type="button" id="addIndividualStrengthVariableBtn">+ Variable</button></div>
+                  <div class="individualVariableList" id="individualStrengthVariables"></div>
+                <div class="qpMount qpExtras" id="qpStrength"></div>
+                </section>
+              </div>
+              <datalist id="individualMetricOptions"></datalist><datalist id="individualReportFieldOptions"></datalist><datalist id="individualScopedFieldOptions"></datalist>
+              <details class="qpHelp"><summary>Variables and report fields for the original messages</summary>
+              <div class="note">Choose <strong>Field from this report only</strong> to use the exact column in checked reports matching this rule’s file or worksheet name. People without a score are skipped for that outcome. You can also choose this source for message variables. <strong>Report field</strong> keeps the broader lookup across sources.</div>
+              <div class="row"><span class="sub">Built in: (FirstName), (LastName), (FullName), (Email), (ConcernName), (ConcernValue), (OpportunityValue), (StrengthName), (StrengthValue), (ConcernThreshold), (StrengthThreshold), and (CoachName). Percentages: (StrengthValue%) or (OpportunityValue%) adds % without scaling (0.436 &rarr; 0.436%); (StrengthValue%100) or (OpportunityValue%100) multiplies by 100 (0.436 &rarr; 43.6%). OpportunityValue is an alias for ConcernValue; the same formats work with ConcernValue. Names are case-insensitive.</span><span class="spacer"></span><button class="btn primary" type="button" id="saveIndividualRuleBtn">Save Concern &amp; Strength</button></div>
+              </details>
+            </div>
+          </details>
+          <details class="ruleSection" id="weeklyPlacement" open>
+            <summary><span class="sectionCopy">Weekly email priority<small>Order this rule and limit Vitals separately for each coach.</small></span><span class="pill sectionState" id="qpPriorityBadge">Default</span></summary>
+            <div class="ruleSectionContent">
+              <div class="qpMount" id="qpPriority"></div>
+              <details class="qpHelp"><summary>Coach instructions and formatting</summary>
+              <div class="row"><div><h3 style="margin:0">Formatted coach instructions for this file</h3><div class="sub">The saved formatting is shown above this file’s representatives in every generated coach report and exported coach email.</div></div><span class="spacer"></span><label class="switchLabel"><input id="ruleGuidanceEnabled" type="checkbox" checked> Show in reports</label></div>
+              <label>Instruction heading<input id="ruleGuidanceTitle" placeholder="How to understand this report"></label>
+              <div class="guidanceBuilder">
+                <div class="guidancePane">
+                  <div class="guidanceToolbar" aria-label="Instruction formatting toolbar">
+                    <button class="formatBtn" type="button" data-rich-cmd="bold" title="Bold"><strong>B</strong></button>
+                    <button class="formatBtn" type="button" data-rich-cmd="italic" title="Italic"><em>I</em></button>
+                    <button class="formatBtn" type="button" data-rich-cmd="underline" title="Underline"><u>U</u></button>
+                    <button class="formatBtn" type="button" data-rich-cmd="insertUnorderedList" title="Bulleted list">• List</button>
+                    <button class="formatBtn" type="button" data-rich-cmd="insertOrderedList" title="Numbered list">1. List</button>
+                    <button class="formatBtn" type="button" id="ruleGuidanceLinkBtn" title="Add link">Link</button>
+                    <span class="spacer"></span>
+                    <button class="btn small" type="button" id="clearRuleGuidanceBtn">Clear</button>
+                  </div>
+                  <div id="ruleGuidanceEditor" class="ruleGuidanceEditor" contenteditable="true" data-placeholder="Explain what this file measures, why a representative appears, what the percentages mean, and what action the coach should take..."></div>
+                  <div class="ruleSectionActions"><span class="sub">Pasted bold text, lists, links, spacing, and basic text formatting are retained.</span><span class="spacer"></span><button class="btn primary" type="button" id="saveGuidanceBtn">Save Instructions</button></div>
+                </div>
+                <div class="guidancePane"><div class="row"><strong>Coach report preview</strong><span class="spacer"></span><span class="pill blue">This file only</span></div><div id="ruleGuidancePreview" class="guidancePreview emptyPreview">Add instructions to preview how they will appear above this file.</div></div>
+              </div>
+              </details>
             </div>
           </details>
 
@@ -498,44 +547,7 @@ label{color:#526174;font-size:10.5px}input,select,textarea{border-color:#d6dee8;
             </div>
           </details>
 
-          <details class="ruleSection" id="individualRuleSection" open>
-            <summary><span class="sectionCopy">Individual message outcomes<small>Configure the measurable Concern and Strength sides used for representative messages.</small></span><span class="pill sectionState" id="individualRuleSectionState">Concern only</span></summary>
-            <div class="ruleSectionContent">
-              <div class="note">Choose <strong>Field from this report only</strong> to use the exact column in checked reports matching this rule’s file or worksheet name. People without a score are skipped for that outcome. You can also choose this source for message variables. <strong>Report field</strong> keeps the broader lookup across sources.</div>
-              <div class="individualRuleGrid">
-                <section class="individualSide concern">
-                  <div class="row"><h3>Concern</h3><span class="spacer"></span><label class="inlineCheck"><input id="individualConcernEnabled" type="checkbox" checked> Enabled</label></div>
-                  <div class="individualSideGrid">
-                    <label>Metric source<select id="individualConcernSourceType"><option value="legacy">Existing rule result</option><option value="stat">Calculated stat</option><option value="reportField">Report field</option><option value="scopedReportField">Field from this report only</option></select></label>
-                    <label id="individualConcernSourceField">Stat / source<input id="individualConcernSource" list="individualMetricOptions" placeholder="Consumer Appointment Rate"></label>
-                    <label id="individualConcernFieldField">Report field<input id="individualConcernField" list="individualReportFieldOptions" placeholder="Appointment Rate"></label>
-                    <label>Comparison<select id="individualConcernOperator"><option value="legacy">Existing rule result</option><option value="lt">&lt;</option><option value="lte">&lt;=</option><option value="gt">&gt;</option><option value="gte">&gt;=</option><option value="eq">=</option><option value="neq">!=</option><option value="between">Between</option></select></label>
-                    <label>Threshold<input id="individualConcernThreshold" placeholder="45%"></label>
-                    <label id="individualConcernThreshold2Field" class="hidden">Second threshold<input id="individualConcernThreshold2" placeholder="55%"></label>
-                    <label class="wide">Concern message<textarea id="individualConcernMessage" rows="5" wrap="soft" placeholder="Your current Appointment Rate is (AR)..."></textarea></label>
-                  </div>
-                  <div class="row"><strong>Concern Variables</strong><span class="spacer"></span><button class="btn small" type="button" id="addIndividualConcernVariableBtn">+ Variable</button></div>
-                  <div class="individualVariableList" id="individualConcernVariables"></div>
-                </section>
-                <section class="individualSide strength">
-                  <div class="row"><h3>Strength</h3><span class="spacer"></span><label class="inlineCheck"><input id="individualStrengthEnabled" type="checkbox"> Enabled</label></div>
-                  <div class="individualSideGrid">
-                    <label>Metric source<select id="individualStrengthSourceType"><option value="stat">Calculated stat</option><option value="reportField">Report field</option><option value="scopedReportField">Field from this report only</option><option value="legacy">Existing rule result</option></select></label>
-                    <label id="individualStrengthSourceField">Stat / source<input id="individualStrengthSource" list="individualMetricOptions" placeholder="Consumer Appointment Rate"></label>
-                    <label id="individualStrengthFieldField">Report field<input id="individualStrengthField" list="individualReportFieldOptions" placeholder="Appointment Rate"></label>
-                    <label>Comparison<select id="individualStrengthOperator"><option value="gte">&gt;=</option><option value="gt">&gt;</option><option value="lte">&lt;=</option><option value="lt">&lt;</option><option value="eq">=</option><option value="neq">!=</option><option value="between">Between</option><option value="legacy">Existing rule result</option></select></label>
-                    <label>Threshold<input id="individualStrengthThreshold" placeholder="55%"></label>
-                    <label id="individualStrengthThreshold2Field" class="hidden">Second threshold<input id="individualStrengthThreshold2" placeholder="65%"></label>
-                    <label class="wide">Strength message<textarea id="individualStrengthMessage" rows="5" wrap="soft" placeholder="Your Appointment Rate of (AR) is a strong result..."></textarea></label>
-                  </div>
-                  <div class="row"><strong>Strength Variables</strong><span class="spacer"></span><button class="btn small" type="button" id="addIndividualStrengthVariableBtn">+ Variable</button></div>
-                  <div class="individualVariableList" id="individualStrengthVariables"></div>
-                </section>
-              </div>
-              <datalist id="individualMetricOptions"></datalist><datalist id="individualReportFieldOptions"></datalist><datalist id="individualScopedFieldOptions"></datalist>
-              <div class="row"><span class="sub">Built in: (FirstName), (LastName), (FullName), (Email), (ConcernName), (ConcernValue), (OpportunityValue), (StrengthName), (StrengthValue), (ConcernThreshold), (StrengthThreshold), and (CoachName). Percentages: (StrengthValue%) or (OpportunityValue%) adds % without scaling (0.436 &rarr; 0.436%); (StrengthValue%100) or (OpportunityValue%100) multiplies by 100 (0.436 &rarr; 43.6%). OpportunityValue is an alias for ConcernValue; the same formats work with ConcernValue. Names are case-insensitive.</span><span class="spacer"></span><button class="btn primary" type="button" id="saveIndividualRuleBtn">Save Concern &amp; Strength</button></div>
-            </div>
-          </details>
+
 
           <details class="ruleSection" open>
             <summary><span class="sectionCopy">Live representative preview<small>Confirm the selected file rule is pulling the intended people.</small></span><span class="pill blue sectionState">Validation</span></summary>
@@ -2025,6 +2037,7 @@ function updateRuleSectionStates(){
   if(els.coachingSectionState) els.coachingSectionState.textContent=rule.coaching?.mode&&rule.coaching.mode!=='none'?'Linked':'Not linked';
   if(els.statsSectionState) els.statsSectionState.textContent=`${rule.stats?.length||0} check${(rule.stats?.length||0)===1?'':'s'}`;
   updateIndividualRuleSectionState();
+  globalThis.QPlan?.sync();
 }
 function ruleGuidanceBlockHtml(rule, email=false){
   rule=rule ? normalizeRule(rule) : null;
@@ -3433,6 +3446,10 @@ function markRulePreviewStale(message='Preview not calculated. Click Refresh Pre
 function renderRuleNamePreview(){
   if(!els.ruleNamePreview) return;
   const rule=readRuleForm();
+  if(rule?.plan?.enabled&&QScore.active(rule)){
+    els.ruleNamePreview.textContent='Use Test rule for multi-file matches and message triggers.';
+    return;
+  }
   if(!rule){ els.ruleNamePreview.innerHTML='Select or create a rule to preview names.'; return; }
   renderCoachingTypeOptions();
   renderCountRuleChips();
@@ -4101,7 +4118,7 @@ bind=function(){
   ['ccCoachingPhraseLogic','ccCoachingCaseInsensitive','ccCoachingExactPhrase','ccCoachingNormalizeSpacing'].forEach(function(id){ if(els[id]) els[id].addEventListener('change',function(){ renderCcCoachingPhraseEditor(); renderCoachingCorrectiveRuleChips(); markRulePreviewStale('Coaching phrase options edited. Click Refresh Preview to recalculate representatives.'); autoSaveRuleEdit(); }); });
   if(els.ccCoachingMatch) els.ccCoachingMatch.addEventListener('change',function(){ renderCcCoachingPhraseEditor(); renderCoachingCorrectiveRuleChips(); });
   els.saveRuleBtn.onclick=async function(){ const r=readRuleForm(); if(!ccCoachingPhraseValidation(r,{mark:true,notify:true}).ok) return; await saveRuleObj(r,{preview:false}); flashBtn(els.saveRuleBtn); markRulePreviewStale('Rule saved. Click Refresh Preview to calculate representatives.'); toast('Rules saved locally without running the preview.'); };
-  els.refreshRulePreviewBtn.onclick=function(){ const r=readRuleForm(); if(!ccCoachingPhraseValidation(r,{mark:true,notify:true}).ok) return; setStatus('Calculating representative preview...'); requestAnimationFrame(function(){ renderRuleNamePreview(); setStatus('Representative preview refreshed.'); }); };
+  els.refreshRulePreviewBtn.onclick=function(){ if(globalThis.QPlan?.scoring())return QPlan.test(); const r=readRuleForm(); if(!ccCoachingPhraseValidation(r,{mark:true,notify:true}).ok) return; setStatus('Calculating representative preview...'); requestAnimationFrame(function(){ renderRuleNamePreview(); setStatus('Representative preview refreshed.'); }); };
   if(els.saveCoachingCorrectiveRuleBtn) els.saveCoachingCorrectiveRuleBtn.onclick=async function(){ const r=readRuleForm(); if(!ccCoachingPhraseValidation(r,{mark:true,notify:true}).ok) return; if(r.coachingCorrective.coachingMatch==='equals'&&!r.coachingCorrective.coachingTopic){ toast('Choose or type a Documented Coaching topic.'); return; } const b=r.coachingCorrective.buildUp; const error=b.enabled?metricSourceValidation(b,'Build Up'):''; if(error){ toast(error); return; } await saveRuleObj(r,{preview:true}); flashBtn(els.saveCoachingCorrectiveRuleBtn); toast('Documented Coaching → Corrective rule saved and preview recalculated.'); };
   if(els.duplicateRuleBtn) els.duplicateRuleBtn.onclick=async function(){ const original=currentRule(); if(!original) return; if(!ccCoachingPhraseValidation(original,{mark:true,notify:true}).ok) return; const copy=normalizeRule(JSON.parse(JSON.stringify(original))); copy.id=uid(); copy.title=(original.title||'Rule')+' Copy'; copy.createdAt=new Date().toISOString(); copy.updatedAt=copy.createdAt; const saved=await saveRuleObj(copy,{preview:false}); if(saved){ fillRuleForm(saved); renderRules(); toast('Rule duplicated with all coaching phrases and matching options.'); } };
   els.exportRulesBtn.onclick=async function(){ if(state.currentRuleId){ autoSaveRuleEdit.cancel?.(); if(!await saveRuleObj(readRuleForm(),{fullRender:false,preview:false})) return; } const invalid=state.rules.find(function(rule){ return !ccCoachingPhraseValidation(rule,{mark:false,notify:false}).ok; }); if(invalid){ fillRuleForm(invalid); ccCoachingPhraseValidation(invalid,{mark:true,notify:true}); return; } downloadBlob(new Blob([JSON.stringify(state.rules,null,2)],{type:'application/json'}),'coaching_email_rules_'+ymd(new Date())+'.json'); await attachRuleset('coaching_email_rules_'+ymd(new Date())+'.json'); };
@@ -6801,7 +6818,7 @@ function refreshRuleStudioSummary(){
     type==='statRule'?'Check '+(els.statRuleMetric.selectedOptions[0]?.textContent||'performance')+' against '+show('statRuleGoal')+' using '+(els.statRuleMinimumMode.value==='weeks'?show('statRuleMinWeeks')+' weeks':show('statRuleMinPct')+' of valued weeks')+'.':
     type==='coachingCorrective'?'Find at least '+show('ccMinCoachingCount')+' coaching contacts in '+show('ccCoachingLookbackWeeks')+' weeks and '+(els.ccRequireChecklist.checked?'require':'review')+' matching checklist evidence in '+show('ccChecklistLookbackWeeks')+' weeks.':
     'Find people by '+show('ruleAgentHeader')+' in reports matching “'+show('ruleBaseName')+'” using '+(show('ruleCriteriaLogic')==='or'?'any':'all')+' of the configured row conditions.';
-  $('ruleStudioSentence').textContent=summary;
+  $('ruleStudioSentence').textContent=globalThis.QPlan?.sentence()||summary;
   $('ruleStudioState').textContent=d.dirty?'Unsaved draft. Your saved rule remains available for reports.':'Draft open. Save rule applies your changes.';
 }
 function renderStudioControls(){
@@ -6893,6 +6910,10 @@ function bindRuleStudio(){
   $('ruleStudioGuide').addEventListener('click',event=>{
     const step=event.target.closest('[data-rule-step]')?.dataset.ruleStep;if(!step)return;
     const type=els.ruleType.value;
+    if(step==='test'){$('qtTest').click();return;}
+    if(step==='conditions'||step==='qualifies'||step==='message'){
+      QPlan.jump(({conditions:'matchingSection',qualifies:'weeklyPlacement',message:'individualRuleSection'})[step]);return;
+    }
     const controls={source:'ruleTitle',conditions:{multiHeader:'criteriaHeader',headerCount:'countNameHeader',statRule:'statRuleMetric',statCount:'statCountConditionHeader',coachingCorrective:'ccCoachingTopic'}[type],
       qualifies:{multiHeader:'ruleCriteriaLogic',headerCount:'countMin',statRule:'statRuleMinimumMode',statCount:'statCountMin',coachingCorrective:'ccMinCoachingCount'}[type],message:'individualConcernEnabled',test:'sampleKeyRuleBtn'};
     const field=$(controls[step]);if(!field)return;const section=field.closest('details');if(section)section.open=true;field.focus();field.scrollIntoView({block:'center'});
@@ -6941,6 +6962,7 @@ function bindRuleMessagePreview(result,rule,date,exact,sources,people,records,cu
   picker.onchange=show;result.querySelector('[data-show-message]').onclick=show;
 }
 async function testQualtricsRule(exact=false){
+  if(globalThis.QPlan?.scoring())return QPlan.test();
   if(state.ruleStudio){autoSaveRuleEdit.cancel?.();state.ruleStudio.value=studioFormValue();}
   const rule=readRuleForm(),date=parseDate(els.reportDate?.value)||new Date(),audience=currentReportAudience(),job=uid(),revision=state.evaluationRevision||0,indexes=state.indexes;
   const result=$('keyRuleTestResult'),cancel=$('cancelKeyRuleTest');
@@ -7421,8 +7443,12 @@ function metricSourceValidation(config,label='Stat'){
 function bind(){
   bindKeyFileWorkflow();
   const editor=document.querySelector('.ruleEditorBody');
+  document.querySelector('.qpNav')?.addEventListener('click',e=>{
+    const id=e.target.closest('[data-qp-jump]')?.dataset.qpJump;
+    if(id)QPlan.jump(id);
+  });
   for(const event of ['input','change']) editor?.addEventListener(event,e=>{
-    if(e.target.closest('#keyRuleTestResult'))return;
+    if(e.target.closest('#keyRuleTestResult, .qpMount'))return;
     WeeklyFlow.editorChanged();
     if(state.ruleStudio){state.ruleStudio.dirty=true;state.ruleStudio.revision++;refreshRuleStudioSummary();return;}
     rulesetDraftDirty=true;updateRulesetStatus();
@@ -7453,7 +7479,7 @@ function bind(){
   els.sampleOnly.onchange=()=>markRulePreviewStale('Preview source changed. Click Refresh Preview.');
   els.ruleSampleInput.onchange=e=>{const file=e.target.files[0];e.target.value='';return loadRuleSample(file);};
   els.refreshRulePreviewBtn.onclick=()=>{ setStatus('Calculating representative preview...'); requestAnimationFrame(()=>{ renderRuleNamePreview(); setStatus('Representative preview refreshed.'); }); };
-  if(els.ruleType) els.ruleType.onchange=async()=>{ updateRuleTypeVisibility(); const r=readRuleForm(); await saveRuleObj(r); toast(`Rule type set to ${ruleTypeLabel(r)}.`); };
+  if(els.ruleType) els.ruleType.onchange=async()=>{ updateRuleTypeVisibility(); globalThis.QPlan?.draw(); const r=readRuleForm(); await saveRuleObj(r); toast(`Rule type set to ${ruleTypeLabel(r)}.`); };
   if(els.ruleCriteriaLogic) els.ruleCriteriaLogic.onchange=async()=>{ const r=readRuleForm(); await saveRuleObj(r); toast(`Dashboard criteria logic set to ${String(r.criteriaLogic).toUpperCase()}.`); };
   ['ruleTitle','ruleBaseName','ruleAgentHeader'].forEach(id=>{ if(els[id]) els[id].addEventListener('input',()=>{ if(id==='ruleTitle' && els.ruleEditorTitle) els.ruleEditorTitle.textContent=els.ruleTitle.value||'Untitled Rule Set'; if(id==='ruleBaseName' && els.ruleEditorSubtitle && !isCoreDataRule(readRuleForm())) els.ruleEditorSubtitle.textContent=`Matches file or sheet names containing: ${els.ruleBaseName.value||'base filename not set'}`; autoSaveRuleEdit(); }); });
   ['countNameHeader','countMin','countLabel'].forEach(id=>{ if(els[id]) els[id].addEventListener(id==='countNameHeader'?'change':'input', autoSaveRuleEdit); });
