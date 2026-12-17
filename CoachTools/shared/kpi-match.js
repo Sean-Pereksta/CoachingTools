@@ -7,6 +7,8 @@
   const departmentLabels = { retail: 'Retail', referral: 'Referral' };
   const labels = { matched: 'Matched', review: 'Needs review', unmatched: 'Unmatched' };
   const percent = new Intl.NumberFormat(undefined, { style: 'percent', minimumFractionDigits: 1, maximumFractionDigits: 1 });
+  const number = new Intl.NumberFormat(undefined, { maximumFractionDigits: 8 });
+  const rawFieldTypes = new WeakMap();
   const pageSize = 75;
   const el = id => document.getElementById(id);
   const sheetAdapter = root.KpiMatchSpreadsheet;
@@ -433,6 +435,19 @@
     return eligibility === 'both' ? modes.every(mode => departments.includes(mode)) : departments.includes(eligibility);
   }
 
+  function rawFieldType(view, field) {
+    if (!rawFieldTypes.has(view)) {
+      rawFieldTypes.set(view, new Map((view.rawFields || []).map(({ key, type }) => [key, type])));
+    }
+    return rawFieldTypes.get(view).get(field);
+  }
+
+  function formattedValue(cell) {
+    if (!cell) return '—';
+    if (cell.format === 'text') return cell.value;
+    return (cell.format === 'percent' ? percent : number).format(cell.value);
+  }
+
   function rowValues(row, columns) {
     if (!row.match) return {};
     const person = row.match.person;
@@ -447,18 +462,30 @@
         sourceValues.set(mode, linked ? { view, linked, values: null } : null);
       }
       const source = sourceValues.get(mode);
-      if (!source) return NaN;
+      if (!source) return null;
       const { view, linked } = source;
-      if (column.metricKey === 'ratio') return view.ratio(linked, start, end, column.numerator, column.denominator);
-      source.values ??= view.values(linked, start, end);
-      return source.values[column.metricKey];
+      if (column.metricKey === 'raw') {
+        const value = view.raw(linked, start, end, column.field, column.aggregation);
+        if (typeof value === 'string' && value !== '') return { value, format: 'text' };
+        if (!Number.isFinite(value)) return null;
+        const format = rawFieldType(view, column.field) || column.format;
+        return { value, format: format === 'percent' ? 'percent' : 'number' };
+      }
+      let value;
+      if (column.metricKey === 'ratio') {
+        value = view.ratio(linked, start, end, column.numerator, column.denominator);
+      } else {
+        source.values ??= view.values(linked, start, end);
+        value = source.values[column.metricKey];
+      }
+      return Number.isFinite(value) ? { value, format: 'percent' } : null;
     }
     function valueFor(column) {
       if (column.source !== 'both') return valueAt(column, column.source);
       const departments = rosterDepartments(person);
       if (departments.length === 1) return valueAt(column, departments[0]);
-      const available = modes.map(mode => valueAt(column, mode)).filter(Number.isFinite);
-      return available.length === 1 ? available[0] : NaN;
+      const available = modes.map(mode => valueAt(column, mode)).filter(Boolean);
+      return available.length === 1 ? available[0] : null;
     }
     const values = Object.fromEntries(columns.filter(column => permitsColumn(person, column.eligibility))
       .map(column => [column.key, valueFor(column)]));
@@ -549,7 +576,11 @@
       matched.append(element('span', [`Suggested ${choice.name}`, choice.team, choice.lastSeen].filter(Boolean).join(' · '), 'detail'));
     }
     const stats = metrics.length ? rowValues(row, metrics) : {};
-    const cells = metrics.map(metric => element('td', Number.isFinite(stats[metric.key]) ? percent.format(stats[metric.key]) : '—', 'number'));
+    const cells = metrics.map(metric => {
+      const cell = stats[metric.key];
+      const numeric = cell ? cell.format !== 'text' : metric.metricKey !== 'raw' || metric.format !== 'text';
+      return element('td', formattedValue(cell), numeric ? 'number' : '');
+    });
     const review = element('button', person ? 'Change' : 'Choose', 'secondary compact');
     review.type = 'button';
     review.dataset.reviewIndex = String(index);
@@ -580,10 +611,13 @@
     el('summary').textContent = `${counts.matched.toLocaleString()} matched · ${counts.review.toLocaleString()} need review · ${counts.unmatched.toLocaleString()} unmatched`;
     status('run-status', validDates ? '' : 'Choose an end date on or after the start date.', !validDates);
 
-    const headers = ['Source name', 'Match status', 'Matched representative', ...(validDates ? metrics : []).map(metric => metric.label), 'Review'];
+    const shownMetrics = validDates ? metrics : [];
+    const headers = ['Source name', 'Match status', 'Matched representative', ...shownMetrics.map(metric => metric.label), 'Review'];
     const head = element('tr');
     for (const [index, label] of headers.entries()) {
-      const cell = element('th', label, index >= 3 && index < headers.length - 1 ? 'number' : '');
+      const metric = shownMetrics[index - 3];
+      const numeric = metric && (metric.metricKey !== 'raw' || metric.format !== 'text');
+      const cell = element('th', label, numeric ? 'number' : '');
       cell.scope = 'col';
       head.append(cell);
     }
@@ -755,16 +789,24 @@
     const sources = modes.filter(mode => metrics.some(metric => metric.source === mode || metric.source === 'both'))
       .map(mode => departmentLabels[mode]).join(' / ');
     const dates = [el('roster-date').value, el('start').value, el('end').value];
+    const outputStart = table.headers.length + metadata.length;
+    const formats = [];
     const rows = state.rows.map(row => {
       const original = table.headers.map((_, index) => table.rows[row.index][index] ?? null);
       const stats = rowValues(row, metrics);
       const person = row.match?.person;
-      const data = metrics.map(metric => Number.isFinite(stats[metric.key]) ? stats[metric.key] : null);
+      const rowFormats = table.formats?.[row.index]?.slice() || [];
+      const data = metrics.map((metric, index) => {
+        const cell = stats[metric.key];
+        if (cell?.format === 'percent') rowFormats[outputStart + index] = '0.0%';
+        return cell?.value ?? null;
+      });
+      formats.push(rowFormats);
       return [...original, matchedLabel(row), person?.name, person?.id, person?.team, visibleDepartments(person),
         person?.lastSeen, !person ? row.candidates[0]?.person.name : null, sources, ...dates, ...data];
     });
     try {
-      sheetAdapter.write(headers, rows, table.headers.length + metadata.length, 'kpi-match.xlsx', table.formats);
+      sheetAdapter.write(headers, rows, Infinity, 'kpi-match.xlsx', formats);
     } catch (error) {
       console.error('[KPI Match] Could not export workbook.', error);
       status('run-status', 'The Excel file could not be created. Try exporting again.', true);
