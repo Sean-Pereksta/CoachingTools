@@ -103,6 +103,8 @@
     <div class="heading"><h2 id="formatTitle">Export results</h2><button data-close aria-label="Close">×</button></div>
     <p id="exportNote"></p>
     <p id="exportColumns"></p>
+    <label class="sheet-limit">Sort export by <select id="exportSort"></select></label>
+    <label class="sheet-limit">Order <select id="exportOrder" disabled></select></label>
     <label class="sheet-limit">Rows per sheet (1–40) <input id="sheetLimit" type="number" min="1" max="40" step="1" required value="40"></label>
     <p id="sheetCount" role="status"></p>
     <button class="format" data-format="png"><b>PNG image</b><span>Multiple sheets download together as a ZIP</span></button>

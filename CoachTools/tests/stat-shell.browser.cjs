@@ -55,8 +55,12 @@ function sample() {
     await page.evaluate(() => {
       window.exportStatShell = (model, format) => { window.last = { model, format }; };
     });
-    async function exportReport(format, limit = 40) {
+    async function exportReport(format, limit = 40, sortBy = '', direction = '') {
       await $('#export').click();
+      assert.equal(await $('#exportSort').inputValue(), '');
+      assert.ok(await $('#exportOrder').isDisabled());
+      if (sortBy) await $('#exportSort').selectOption(sortBy);
+      if (direction) await $('#exportOrder').selectOption(direction);
       await $('#sheetLimit').fill(String(limit));
       await $('[data-format=' + format + ']').click();
       await $('#formats').waitFor({state:'hidden'});
@@ -80,6 +84,14 @@ function sample() {
       assert.equal(selected.rowsPerPage, 20);
       assert.equal(selected.summary, null);
       assert.deepEqual(selected.columns, full.columns);
+      const reversed = await exportReport(format, 1, 'Consumer Appointment Rate', 'asc');
+      assert.deepEqual(reversed.rows, selected.rows.slice().reverse());
+      assert.equal(reversed.rowsPerPage, 1);
+      const byName = await exportReport(format, 1, 'name');
+      assert.deepEqual(byName.rows, reversed.rows);
+      const descending = await exportReport(format, 1, 'Consumer Appointment Rate');
+      assert.deepEqual(descending.rows, selected.rows);
+      assert.equal(await rows.first().locator('.pair').nth(2).textContent(), '69/100');
     }
     await $('#find').fill('Rep 39');
     const filtered = await exportReport('pdf');

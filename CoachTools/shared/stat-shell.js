@@ -462,6 +462,16 @@
     return tr;
   }
 
+  const collator = new Intl.Collator('en', { numeric: true, sensitivity: 'base' });
+  function compareRows(value, numeric, asc) {
+    return (a, b) => {
+      const x = value(a), y = value(b);
+      if (x == null || y == null) return (x == null) - (y == null);
+      return (asc ? 1 : -1) * (numeric ? x - y : collator.compare(x, y)) ||
+        collator.compare(a.name, b.name);
+    };
+  }
+
   function render() {
     if (!data) return;
     const fields = rowFields(), list = scoped(level), chosen = selected();
@@ -480,14 +490,7 @@
     const needle = key($('find').value);
     const rows = list.filter(r => !needle || [r.name, r.coach, r.manager].some(n => key(n).includes(needle)));
     const numericSort = chosen.some(m => m.header === sort.key);
-    const collator = new Intl.Collator('en', { numeric: true, sensitivity: 'base' });
-    rows.sort((a, b) => {
-      const x = numericSort ? a.stats[sort.key] : a[sort.key];
-      const y = numericSort ? b.stats[sort.key] : b[sort.key];
-      if (x == null || y == null) return (x == null) - (y == null);
-      return (sort.asc ? 1 : -1) * (numericSort ? x - y : collator.compare(x, y)) ||
-        collator.compare(a.name, b.name);
-    });
+    rows.sort(compareRows(row => numericSort ? row.stats[sort.key] : row[sort.key], numericSort, sort.asc));
     const seen = new Set(), repeated = new Set();
     for (const row of list) {
       const id = key(row.name);
@@ -582,7 +585,7 @@
     const hasWipers = columns.some(m => m.source === 'wipers');
     const encode = row => ({ name: row.name, coach: row.coach, manager: row.manager,
       coverage: hasWipers && row.wipersCoverage ? coverageLabel(row) : '',
-      values: columns.map(m => measure(row, m, current.ranks.get(m.header))) });
+      values: columns.map(m => ({ ...measure(row, m, current.ranks.get(m.header)), raw: row.stats[m.header] })) });
     return {
       title: $('identity').textContent,
       subtitle: [person ? identities[person.type] : 'Organization',
@@ -595,6 +598,24 @@
     };
   }
   let snapshot;
+  const exportSort = $('exportSort'), exportOrder = $('exportOrder');
+  exportSort.onchange = () => {
+    const key = exportSort.value;
+    exportOrder.disabled = !key;
+    if (!key) exportOrder.replaceChildren(new Option('As displayed', ''));
+    else if (snapshot.columns.some(m => m.header === key)) {
+      exportOrder.replaceChildren(new Option('Highest first', 'desc'), new Option('Lowest first', 'asc'));
+    } else {
+      exportOrder.replaceChildren(new Option('A to Z', 'asc'), new Option('Z to A', 'desc'));
+    }
+  };
+  function orderedRows() {
+    const key = exportSort.value;
+    if (!key) return snapshot.rows;
+    const index = snapshot.columns.findIndex(m => m.header === key);
+    const value = index < 0 ? row => row[key] : row => row.values[index].raw;
+    return snapshot.rows.slice().sort(compareRows(value, index >= 0, exportOrder.value === 'asc'));
+  }
   function sheetCount() {
     const valid = $('sheetLimit').validity.valid;
     const count = valid ? Math.ceil(snapshot.rows.length / $('sheetLimit').valueAsNumber) : 0;
@@ -605,6 +626,10 @@
   $('sheetLimit').oninput = sheetCount;
   $('export').onclick = () => {
     snapshot = report();
+    exportSort.replaceChildren(new Option('Current table order', ''));
+    for (const field of snapshot.fields) exportSort.add(new Option(field.label, field.key));
+    for (const m of snapshot.columns) exportSort.add(new Option(m.label, m.header));
+    exportSort.onchange();
     $('sheetLimit').value = rowsPerPage;
     $('exportNote').textContent = mode + ' · ' + snapshot.rows.length + ' ' + level + ' · ' + theme.name;
     $('exportColumns').textContent = snapshot.columns.map(m => m.label).join(' · ') +
@@ -619,18 +644,19 @@
     if (!$('sheetLimit').reportValidity() || !snapshot) return;
     rowsPerPage = $('sheetLimit').valueAsNumber;
     save();
-    $('sheetLimit').disabled = true;
+    $('sheetLimit').disabled = exportSort.disabled = exportOrder.disabled = true;
     formats.forEach(btn => btn.disabled = true);
     $('exportStatus').textContent = 'Preparing report…';
     try {
-      await window.exportStatShell({ ...snapshot, rowsPerPage }, b.dataset.format);
+      await window.exportStatShell({ ...snapshot, rows: orderedRows(), rowsPerPage }, b.dataset.format);
       $('formats').close();
     } catch (error) {
       $('exportStatus').textContent = error.code === 'STAT_SHELL_FILE_ACCESS'
         ? 'This browser blocks local artwork. Open the full MyOne3.0 folder or print the table with Ctrl+P.'
         : error.message || 'Could not export this report. Try Print current columns.';
     } finally {
-      $('sheetLimit').disabled = false;
+      $('sheetLimit').disabled = exportSort.disabled = false;
+      exportOrder.disabled = !exportSort.value;
       formats.forEach(btn => btn.disabled = false);
     }
   };
