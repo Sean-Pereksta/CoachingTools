@@ -45,6 +45,11 @@ globalThis.WeeklyFlow = (() => {
   }
   function fileMap(){
     const files=tables(), map=individualReportFilesByRule(files);
+    // Additional message-only sources never broaden a standard weekly rule.
+    for(const r of state.rules)if(r.plan&&!QScore.active(r)&&map.has(r.id)){
+      const eligible=map.get(r.id).filter(f=>reportIdentity(f.workbookName||f.fileName,f.sheetName,f.multi,f.excel,[r]).reviewRules.length);
+      if(eligible.length)map.set(r.id,eligible);else map.delete(r.id);
+    }
     for(const file of files)if(file.ruleId){
       if(!map.has(file.ruleId))map.set(file.ruleId,[]);
       if(!map.get(file.ruleId).includes(file))map.get(file.ruleId).push(file);
@@ -76,6 +81,7 @@ globalThis.WeeklyFlow = (() => {
     if(isCoachingCorrectiveRule(r))return ccCoachingPhraseValidation(r).ok?'':'Check coaching phrases';
     const files=map.get(r.id);
     if(!files?.length)return 'No matching report';
+    if(r.plan?.enabled&&QScore.active(r))return QScore.issue(r.plan,files);
     const columns=isHeaderCountRule(r)?[r.countRule?.nameHeader]:[r.agentHeader,...(r.criteria||[]).map(c=>c.header)];
     // An empty condition list is a supported "all rows" rule.
     const names=['Agent Name','Associate Name','Representative Name','Rep Name','Agent','Representative','Rep','CSR Name','Name'];
@@ -220,7 +226,9 @@ globalThis.WeeklyFlow = (() => {
       let html;
       try{
         state.report=report;
-        html=makeEmailHtml(title,rows,executive);
+        const teams=model.byRuleReview?.teams||[],team=teams.find(t=>t.coach===coach);
+        html=makeEmailHtml(title,rows,executive,team);
+        if(executive&&teams.some(t=>t.tiered))html=html.replace(/<\/body>/i,()=>teams.filter(t=>t.tiered).map(WeeklyRuleMail.coverage).join('')+'</body>');
       }finally{state.report=previous;}
       editions.push({audience:executive?'executive':'coach',coach,week:run.week,cutoff:model.cutoff,
         filename:sanitizeFile(name)+'_'+run.week+'.eml',subject:name+' - Coaching Opportunity Review - '+run.week,
@@ -321,7 +329,7 @@ globalThis.WeeklyFlow = (() => {
       section.style.setProperty('--section-index',"'"+String(index+1).padStart(2,'0')+"'");
     }
     $('qtNew').onclick=()=>$('newRuleBtn').click();
-    $('qtTest').onclick=()=>{panel(true);previewSection.open=true;$('sampleKeyRuleBtn').click();};
+    $('qtTest').onclick=()=>{const rule=readRuleForm();if(rule.plan?.enabled||rule.plan?.messages?.length){$('qPlanBox').open=true;QPlan.test().catch(e=>toast(e.message));return;}panel(true);previewSection.open=true;$('sampleKeyRuleBtn').click();};
     $('qtDiscard').onclick=()=>{
       if(!confirm('Discard unsaved changes in this editor?'))return;
       autoSaveRuleEdit.cancel?.();

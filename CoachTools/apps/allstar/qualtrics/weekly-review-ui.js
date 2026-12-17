@@ -227,9 +227,9 @@
         coachingSource:input.coachingSource || asSaved?.assessment?.coachingSource,ruleGuidance:input.ruleGuidance || asSaved?.assessment?.ruleGuidance});
       if(hooks.manual && hooks.opportunityEmails){
         hooks.stage('Preparing coaching opportunity emails…',85);
+        model.byRuleReview=global.WeeklyRuleReview.build(model,{ids:state.run.ids,settings:conf});
         model.opportunityEmails=await hooks.opportunityEmails(state.run,model);
         if(!isCurrent(id)||!hooks.current())return;
-        model.byRuleReview=global.WeeklyRuleReview.build(model,{ids:state.run.ids,settings:conf});
       }
       if(hooks.manual && !model.queue.length && !model.coaches.length)throw Error('No representatives in this scope. Review team, coach and minimum size.');
       const currentRows = all.filter(o => o.week === state.week);

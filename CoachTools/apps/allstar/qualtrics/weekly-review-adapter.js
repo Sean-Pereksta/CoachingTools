@@ -25,6 +25,7 @@
     els.reportDate.dispatchEvent(new Event('change',{bubbles:true}));
   }
   function reviewRule(rule) {
+    if(rule.plan?.enabled&&QScore.active(rule))return rule;
     const side=rule.individualMessage?.concern;
     if (isCoreDataRule(rule) || isHeaderCountRule(rule) || rule.criteria?.length || !side?.enabled || side.operator==='legacy') return rule;
     if (['reportField','scopedReportField'].includes(side.sourceType) && side.field) {
@@ -68,7 +69,7 @@
   }
   function matchedFiles(rule) {
     return state.dashboardFiles.filter(file => file.status !== 'error' &&
-      (file.ruleId === rule.id || individualRulesForFile(file).some(other => other.id === rule.id)));
+      (file.ruleId === rule.id || (rule.plan&&!QScore.active(rule)?reportIdentity(file.workbookName||file.fileName,file.sheetName,file.multi,file.excel,[rule]).reviewRules.length:individualRulesForFile(file).some(other => other.id === rule.id))));
   }
   function fileLabel(file) {
     return [file.workbookName || file.fileName, file.sheetName].filter((v,i,a) => v && a.indexOf(v) === i).join(' / ');
@@ -551,12 +552,25 @@
       const files=matchedFiles(rule);
       if (tracked ? !tracked.has(rule.id) : !(files.length || state.selectedOtherRuleIds.has(rule.id))) continue;
       const d=descriptor(rule,settings);
-      d.secondary=secondaryCriteria(rule,d);
+      const advanced=rule.plan?.enabled&&QScore.active(rule);
+      if(advanced){
+        const m=rule.plan.metrics.find(m=>m.id===rule.plan.target);
+        Object.assign(d,{goal:QScore.number(rule.plan.goal),valueHeader:m?.name,direction:rule.plan.direction,percentage:!!m?.pct||m?.op==='rate'});
+      }
+      d.secondary=advanced?[]:secondaryCriteria(rule,d);
       d.measureLabel=isStatRule(rule) ? metricLabel(rule.statRule.metric,rule.statRule.customHeader)
         : isStatCountRule(rule) ? rule.statCount.label : isHeaderCountRule(rule) ? rule.countRule?.label : d.valueHeader;
       const inputs={rule,d,files,policy:coachingPolicy(rule),selection:selectionCriteria(rule),period:urgencyCoachingPeriod(rule,end,currentCoachLookbackWeeks()),
         ruleVersion:rule.updatedAt || rule.createdAt || QualtricsWorkflow.fingerprint([rule])};
-      if (!isCoreDataRule(rule)) inputs.rows=await dashboardRows(rule,files,people,exclusions,rosterIndex,checkpoint);
+      if(advanced){
+        inputs.problem=QScore.issue(rule.plan,files);
+        inputs.planIndex=await QScore.index(files,[rule],checkpoint);
+        inputs.selection=[QScore.description(rule.plan)];
+        for(const [key,person] of inputs.planIndex.people){
+          const info=state.teamMap.get(key)||{},coach=info.coach||canonicalCoachName(rowVal(person.raw,['Coach','Manager','Supervisor']))||'Unassigned';
+          if(!people.has(key))people.set(key,{repId:key,repName:person.name,coach,team:info.team||coach});
+        }
+      }else if (!isCoreDataRule(rule)) inputs.rows=await dashboardRows(rule,files,people,exclusions,rosterIndex,checkpoint);
       else if (isStatCountRule(rule)) inputs.counts=countTable(rule,end);
       else if (isCoachingCorrectiveRule(rule)) {
         inputs.corrective=new Map(buildCoachingCorrectiveRecords(rule,end).map(row=>[row.repKey,row]));
@@ -578,11 +592,18 @@
     if (active) for (const [id,person] of people) if (!active.has(canonical(id))) {
       people.delete(id); exclusions.push({...person,reason:'No dated Weekly Stats row with a measured statistic in the selected window.'});
     }
-    for (const {rule,d,files,rows,counts,corrective,ruleVersion} of selected) {
+    for (const {rule,d,files,rows,counts,corrective,ruleVersion,planIndex,problem} of selected) {
       const source=files.map(fileLabel).join(', ') || (isCoreDataRule(rule) ? ruleDataSource(rule) : rule.baseName || rule.title);
       for (const person of people.values()) {
         let evidence;
-        if (rule.reviewStat) evidence=individualStatResult(person,rule,d,end);
+        if(planIndex){
+          if(problem||week!==context().week)evidence=gap(problem||'Different reporting week');
+          else{
+            const x=QScore.evaluate(rule,planIndex,canonical(person.repId),end);
+            evidence=x.missing?gap('A required measure is unavailable. '+x.audit.join(' · ')):
+              {measured:true,savedRuleMatched:x.pass,below:x.pass,result:x.value,denominator:1,sampleLabel:'joined representative',displayValue:x.tokens.get(d.valueHeader),evidence:x.audit,order:QScore.ordering(rule,x)};
+          }
+        }else if (rule.reviewStat) evidence=individualStatResult(person,rule,d,end);
         else if (rows) {
           const items=rows.get(person.repId) || [];
           evidence=!files.length ? gap('Matching workbook or sheet was not loaded for “'+rule.title+'”.')
@@ -646,7 +667,7 @@
         !recentRecords?'No dated records linked to this rep in the window.':'';
       // Preserve each rule's own measure before the model groups shared behaviors.
       // A measured pass is needed for recovery. Never treat a missing week as zero.
-      obs.ruleEvidence=[{ruleId:obs.ruleId,ruleName:rule.title || obs.behavior,ruleVersion:obs.ruleVersion,pulled,recentRecords,checkIssue,
+      obs.ruleEvidence=[{...(rule.plan?{order:obs.order||QScore.ordering(rule)}:{}),ruleId:obs.ruleId,ruleName:rule.title || obs.behavior,ruleVersion:obs.ruleVersion,pulled,recentRecords,checkIssue,
         valueHeader:d.measureLabel,measured:obs.measured,result:obs.measured && finite(obs.result) ? obs.result : null,
         conditionResults:obs.measured ? secondaryMeasures(d.secondary,items) : [],
         goal:obs.goal,direction:obs.direction,unit:obs.unit,displayValue:obs.displayValue,

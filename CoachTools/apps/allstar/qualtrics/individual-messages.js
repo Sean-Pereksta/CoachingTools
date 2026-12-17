@@ -399,10 +399,21 @@
           (sideName==='concern'?concerns:strengths).push(candidate);
         }
       });
+      if(rule.plan?.messages?.length&&resolver.scorePlan)QScore.apply(rule,resolver.scorePlan(rep,rule),rep,ruleIndex,concerns,strengths,diagnostics);
     });
     const allRankedConcerns=rankCandidates(concerns), allRankedStrengths=rankCandidates(strengths);
-    const rankedConcerns=template.maxConcerns?allRankedConcerns.slice(0,template.maxConcerns):allRankedConcerns;
-    const rankedStrengths=template.maxStrengths?allRankedStrengths.slice(0,template.maxStrengths):allRankedStrengths;
+    // Limit independent outcomes while retaining companion messages in the selected rule's box.
+    function limitBoxes(items,max){
+      if(!max)return items;
+      const ids=new Set();
+      return items.filter(item=>{
+        if(ids.has(item.ruleIndex))return true;
+        if(ids.size>=max)return false;
+        ids.add(item.ruleIndex);return true;
+      });
+    }
+    const rankedConcerns=limitBoxes(allRankedConcerns,template.maxConcerns);
+    const rankedStrengths=limitBoxes(allRankedStrengths,template.maxStrengths);
     const concern=rankedConcerns[0]||null, strength=rankedStrengths[0]||null;
     const baseValues=valuesForResult(Object.assign({},rep,{fullName}),emailMatch,concern,strength);
     const baseRawValues=rawValuesForResult(concern,strength);

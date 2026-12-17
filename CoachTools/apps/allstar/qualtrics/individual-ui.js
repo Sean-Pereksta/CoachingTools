@@ -141,7 +141,9 @@ function individualReportSelection(){
 }
 function individualRulesForFile(file,availableRules=state.rules){
   if(file.status==='error') return [];
-  return reportIdentity(file.workbookName||file.fileName,file.sheetName,file.multi,file.excel,availableRules).reviewRules;
+  const regular=reportIdentity(file.workbookName||file.fileName,file.sheetName,file.multi,file.excel,availableRules).reviewRules;
+  if(!availableRules.some(r=>r.plan))return regular;
+  return availableRules.filter(r=>QScore.mapped(r,file)||(!QScore.active(r)&&regular.includes(r)));
 }
 function individualScopedReportFiles(rule,files){
   return rule?(files||[]).filter(file=>individualRulesForFile(file,[rule]).length):[];
@@ -487,7 +489,13 @@ function individualLegacyRecordValue(rule,base){
 function individualLegacyObservation(rep,rule,reportDate,cache,context){
   if(!cache.has(rule.id)){
     const map=new Map(), add=(base,observation)=>{ if(base?.repKey) map.set(base.repKey,Object.assign({missing:false,matched:true,label:rule.title,score:1},observation||{})); };
-    if(isStatRule(rule)) for(const repItem of context.scopeIndex.representatives){ const check=evaluateStatRuleForRep(repItem.repKey,rule.statRule,reportDate); if(check.meets) add(repItem,individualLegacyRecordValue(rule,{check})); }
+    if(rule.plan?.enabled&&QScore.active(rule)){
+      const target=rule.plan.metrics.find(m=>m.id===rule.plan.target);
+      for(const person of context.scopeIndex.representatives){
+        const x=QScore.evaluate(rule,context.planIndex||{result:new Map()},person.repKey,reportDate);
+        if(x.pass)add(person,{value:x.value,raw:x.value,formatted:x.tokens.get(target.name),label:target.name,score:x.score});
+      }
+    }else if(isStatRule(rule)) for(const repItem of context.scopeIndex.representatives){ const check=evaluateStatRuleForRep(repItem.repKey,rule.statRule,reportDate); if(check.meets) add(repItem,individualLegacyRecordValue(rule,{check})); }
     else if(isStatCountRule(rule)) for(const base of buildStatCountRecords(rule,reportDate)) add(base,individualLegacyRecordValue(rule,base));
     else if(isCoachingCorrectiveRule(rule)) for(const base of buildCoachingCorrectiveRecords(rule,reportDate)) add(base,individualLegacyRecordValue(rule,base));
     else if(isHeaderCountRule(rule)){
@@ -509,6 +517,7 @@ function createIndividualResolver(reportDate,context){
   const cached=(key,build)=>{ if(!observationCache.has(key)) observationCache.set(key,build()); return observationCache.get(key); };
   const report=(rep,config,rule,field)=>cached(JSON.stringify([config.sourceType,rule.id,rep.repKey,field]),()=>individualReportObservation(rep,field,rule,context,config.sourceType==='scopedReportField'));
   return {
+    scorePlan(rep,rule){return QScore.evaluate(rule,context.planIndex||{result:new Map()},rep.repKey,reportDate);},
     resolveObservation(rep,side,rule){
       if(side.sourceType==='legacy') return individualLegacyObservation(rep,rule,reportDate,legacyCache,context);
       if(['reportField','scopedReportField'].includes(side.sourceType)) return report(rep,side,rule,side.field);
@@ -543,7 +552,7 @@ async function buildIndividualRunContext(scopeIndex,rules,reportFiles,signal,onP
   let processed=0;
   for(const file of files){
     individualThrowIfCancelled(signal);
-    const matched=individualRulesForFile(file,rules||[]);
+    const matched=individualRulesForFile(file,rules||[]).filter(r=>!r.plan||QScore.active(r)||reportIdentity(file.workbookName||file.fileName,file.sheetName,file.multi,file.excel,[r]).reviewRules.length);
     const targets=matched.length?matched:[null];
     for(const {id} of matched) if(!dashboardByRuleRep.has(id)) dashboardByRuleRep.set(id,new Map());
     for(const raw of file.rows||[]){
@@ -568,7 +577,8 @@ async function buildIndividualRunContext(scopeIndex,rules,reportFiles,signal,onP
     }
     onProgress?.(processed/totalRows); await individualYieldToBrowser();
   }
-  return {scopeIndex,rulesById,reportFiles:files,dashboardByRuleRep,dashboardByRep};
+  const planIndex=rules.some(r=>r.plan?.messages?.length||r.plan?.enabled)?await QScore.index(files,rules,async()=>{await individualYieldToBrowser();individualThrowIfCancelled(signal);}):null;
+  return {scopeIndex,rulesById,reportFiles:files,dashboardByRuleRep,dashboardByRep,planIndex};
 }
 function individualReviewSignature(representatives,rules,reportFiles,template,reportDate){
   const selection=individualScopeSelection();
@@ -765,8 +775,9 @@ function individualPreflight(){
     const matched=filesByRule.get(rule.id)||[];
     const headers=new Set(matched.flatMap(file=>file.headers||[]).map(headerKey));
     const requireMaster=(key,label)=>{ if(!rows[key]?.length) issues.push(`${label} is not loaded`); };
+    if(rule.plan?.metrics?.length){const reason=QScore.issue(rule.plan,matched,false);if(reason)issues.push(reason);}
     if(ruleNeedsReportFile(rule)&&!matched.length) issues.push('No matching checked report file');
-    if(!config.concern.enabled&&!config.strength.enabled) issues.push('No Individual Message outcome enabled');
+    if(!config.concern.enabled&&!config.strength.enabled&&!rule.plan?.messages?.some(m=>m.enabled)) issues.push('No Individual Message outcome enabled');
     for(const side of [config.concern,config.strength].filter(side=>side.enabled)){
       if(side.sourceType==='legacy'){
         if(isStatRule(rule)) requireMaster('weeklyStats','Weekly Stats');

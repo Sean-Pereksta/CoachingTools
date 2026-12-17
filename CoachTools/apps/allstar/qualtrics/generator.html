@@ -226,6 +226,20 @@ label{color:#526174;font-size:10.5px}input,select,textarea{border-color:#d6dee8;
           <button class="btn primary" id="saveRuleBtn">Save Entire Rule</button>
         </div>
 
+        <style>
+#qPlanBox{margin:10px 0;border:1px solid #b5cddd;border-radius:12px;background:#f5fafc;color:#193956;padding:12px;min-width:0}
+#qPlanBox summary{cursor:pointer;font-weight:700}
+#qPlan{max-height:68vh;overflow:auto;padding:0 8px 10px;overflow-wrap:anywhere}
+#qPlan .qpRow{display:flex;align-items:end;flex-wrap:wrap;gap:8px;margin:6px 0}
+#qPlan label{min-width:0;flex:1 1 124px;display:block;font-size:12px}
+#qPlan :is(select,input:not([type=checkbox]),textarea),.ruleEditor textarea{display:block;width:100%;max-width:100%;min-width:0;box-sizing:border-box}
+#qPlan input[type=checkbox]{width:auto;margin:6px}
+#qPlan textarea,.ruleEditor textarea{resize:vertical;overflow:auto;min-height:78px;max-height:55vh}
+#qPlan .qpBox{padding:8px;border:1px solid #cddddf;border-left:3px solid #168580;background:white;margin:8px 0;border-radius:7px}
+#qPlan .qpBox .qpBox{border-left-color:#4c70ba}
+#qTest{white-space:pre-wrap;max-height:40vh;overflow:auto;font-size:13px}
+</style>
+        <details id="qPlanBox"><summary>Scoring, weekly priority &amp; individual messages</summary><div id="qPlan"></div></details>
         <div class="ruleEditorBody">
           <details class="ruleSection" open>
             <summary><span class="sectionCopy">File identity and report instructions<small>Name the file format, control matching, and write what coaches should know.</small></span><span class="pill blue sectionState" id="identitySectionState">Setup</span></summary>
@@ -1788,12 +1802,14 @@ async function saveRuleObj(rule, options={}){
   }catch(error){ if(!options.commitStudio){rulesetDraftDirty=true;updateRulesetStatus();} throw error; }
   const idx=state.rules.findIndex(r=>r.id===rule.id);
   const previous=state.rules[idx];
-  const relevant=state.selectedOtherRuleIds?.has(rule.id)||state.dashboardFiles?.some(file=>file.ruleId===rule.id||(!file.ruleId&&[rule.baseName,previous?.baseName].some(name=>name&&String(file.fileName||'').toLowerCase().includes(name.toLowerCase()))));
+  const relevant=rule.plan||previous?.plan||state.selectedOtherRuleIds?.has(rule.id)||state.dashboardFiles?.some(file=>file.ruleId===rule.id||(!file.ruleId&&[rule.baseName,previous?.baseName].some(name=>name&&String(file.fileName||'').toLowerCase().includes(name.toLowerCase()))));
   if(relevant&&studioDefinition(previous)!==studioDefinition(rule))state.evaluationRevision=(state.evaluationRevision||0)+1;
   if(idx>=0) state.rules[idx]=rule; else state.rules.push(rule);
   refreshReportMatches();
-  rulesetDraftDirty=false; updateRulesetStatus();
+  if(!options.background)rulesetDraftDirty=false;
+  updateRulesetStatus();
   invalidateIndividualRunCache('individual message rules changed');
+  if(options.background)return rule;
   state.currentRuleId=rule.id;
   renderOpenRuleSetName(rule);
   updateRuleSectionStates();
@@ -1831,6 +1847,7 @@ function readRuleForm(){
   rule.coachingCorrective = coachingCorrectiveFormSnapshot();
   rule.correctiveContext = correctiveContextFormSnapshot();
   rule.individualMessage = individualRuleFormSnapshot(rule);
+  globalThis.QPlan?.read(rule);
   rule.guidance = { enabled:!!els.ruleGuidanceEnabled?.checked, title:(els.ruleGuidanceTitle?.value || 'How to understand this report').trim() || 'How to understand this report', html:sanitizeRichHtml(els.ruleGuidanceEditor?.innerHTML || '') };
   QualtricsWorkflow.invalidateSearch(rule);
   rule.criteria = rule.criteria || [];
@@ -1850,6 +1867,7 @@ function fillRuleForm(rule){
   els.ruleBaseName.value = rule?.baseName || '';
   if(els.ruleType) els.ruleType.value = rule?.ruleType || 'multiHeader';
   els.ruleAgentHeader.value = rule?.agentHeader || 'Agent Name';
+  globalThis.QPlan?.load(rule);
   if(els.ruleCriteriaLogic) els.ruleCriteriaLogic.value = rule?.criteriaLogic || 'and';
   if(els.countMin) els.countMin.value = Number(rule?.countRule?.minCount ?? 1);
   if(els.countLabel) els.countLabel.value = rule?.countRule?.label || 'Rows found';
@@ -2359,7 +2377,11 @@ function renderOtherRulePicker(){
 // A multi-sheet export is a collection of independent reports. Never apply
 // the container filename to every tab, even if it happens to match a rule.
 function reportIdentity(workbookName,sheetName,multi,excel,availableRules=state.rules){
-  const matches=name=>QualtricsWorkflow.matchingRules(name,availableRules);
+  const matches=name=>{
+    const basic=QualtricsWorkflow.matchingRules(name,availableRules);
+    if(!availableRules.some(r=>r.plan?.enabled))return basic;
+    return availableRules.filter(r=>QScore.active(r)?QScore.mapped(r,{workbookName,sheetName}):basic.includes(r));
+  };
   const fileName=multi?sheetName:workbookName;
   const rules=matches(fileName);
   if(!excel||multi||sheetName===fileName) return {fileName,rules,reviewRules:rules};
@@ -2485,7 +2507,8 @@ async function addDashboardFiles(files){
           const {fileName,workbookName,sheetName,multi,excel,rules,reviewRules}=source;
           try{
             const rule=rules.length===1?rules[0]:null;
-            const {headers,rows,headerIndex}=source.read((rule||reviewRules[0])?.agentHeader||'Agent Name');
+            const mappedHeader=reviewRules.flatMap(r=>r.plan?.metrics||[]).find(m=>QScore.matches(m,source))?.agent;
+            const {headers,rows,headerIndex}=source.read(mappedHeader||(rule||reviewRules[0])?.agentHeader||'Agent Name');
             if(!headers.length)throw Error('No headers found.');
             add({fileName,workbookName,sheetName,multi,excel,headers,rows,headerIndex,
               ruleId:rule?.id||'',status:rule?'matched':'unmatched',
@@ -6124,16 +6147,16 @@ renderReport=function(){
     const people=detail.querySelector('select');people.onchange=()=>{detail.lastElementChild.innerHTML=show(people.value?group.rows.filter(r=>r.repKey===people.value):group.rows);};
   };
 };
-makeEmailHtml=function(title,rows,isExec){
+makeEmailHtml=function(title,rows,isExec,team){
   rows=rows||[];
-  const content=isExec?simpleQualtricsOverallStripHtml(rows)+simpleQualtricsExecutiveMatrixHtml(rows)+simpleQualtricsExecutiveCoachTableHtml(rows):simpleQualtricsCoachOverviewHtml(rows)+simpleQualtricsRuleTableHtml(rows)+simpleQualtricsFollowUpHtml(rows);
+  const content=isExec?simpleQualtricsOverallStripHtml(rows)+simpleQualtricsExecutiveMatrixHtml(rows)+simpleQualtricsExecutiveCoachTableHtml(rows):team?.tiered?simpleQualtricsCoachOverviewHtml(rows)+WeeklyRuleMail.ranked(team,false,true)+'<h2>All qualifying results</h2>'+simpleQualtricsRuleTableHtml(rows)+simpleQualtricsFollowUpHtml(rows):simpleQualtricsCoachOverviewHtml(rows)+simpleQualtricsRuleTableHtml(rows)+simpleQualtricsFollowUpHtml(rows);
   return '<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{font-family:Segoe UI,Arial,sans-serif;color:#0f172a;line-height:1.35}table{max-width:100%}@media(max-width:700px){.opportunity-cards td{display:block;margin-bottom:8px}table{font-size:10px}td,th{padding:5px!important}}@media print{tr{break-inside:avoid;page-break-inside:avoid}}</style></head><body style="margin:0;padding:18px;background:#f8fafc"><div style="max-width:1120px;margin:0 auto;background:#fff;border:1px solid #e5e7eb;padding:18px"><h1 style="margin:0 0 4px;color:#0f172a">'+esc(title)+'</h1><div style="color:#64748b;font-weight:700;margin-bottom:12px">Report date: '+esc(state.report?.reportDate||'')+'</div>'+weeklyStatsFilterNoteHtml()+simpleQualtricsCorrectiveLegendHtml(rows)+content+'</div></body></html>';
 };
 // Reuse team populations and six-week snapshots across sections of one render.
 const renderReportWithoutCalculationCache=renderReport;
 renderReport=function(){ return withReportCalculationCache(()=>renderReportWithoutCalculationCache()); };
 const makeEmailHtmlWithoutCalculationCache=makeEmailHtml;
-makeEmailHtml=function(title,rows,isExec){ return withReportCalculationCache(()=>makeEmailHtmlWithoutCalculationCache(title,rows,isExec)); };
+makeEmailHtml=function(title,rows,isExec,team){ return withReportCalculationCache(()=>makeEmailHtmlWithoutCalculationCache(title,rows,isExec,team)); };
 const simpleQualtricsGenerateReportBefore=generateReport;
 generateReport=async function(){
   await simpleQualtricsGenerateReportBefore();
@@ -6152,7 +6175,14 @@ async function calculateOpportunityReport(weekly=null){
   const coachRenameGeneration=Number(state.allStarCoachRenameGeneration||0);
   const reportInputsCurrent=()=>evaluationRevision===(state.evaluationRevision||0)&&sourceIndexes===state.indexes&&coachRenameGeneration===Number(state.allStarCoachRenameGeneration||0)&&weeklyFilterRunRevision===(Number(state.weeklyStatsFilterRevision)||0)&&weeklyFilterRunSignature===JSON.stringify({filter:currentWeeklyStatsFilter(),date:els.reportDate?.value})&&weeklyStatsRunIndex===state.indexes?.weeklyByRep&&(!weekly||weekly.current());
   const performanceStarted=performance.now(), performanceTimings={}, performanceMark=(label,started)=>{ performanceTimings[label]=performance.now()-started; };
-  const files=weekly?.files || state.dashboardFiles;
+  let files=weekly?.files || state.dashboardFiles;
+  if(!weekly&&state.rules.some(r=>r.plan?.enabled)){
+    files=files.flatMap(file=>{
+      const list=state.rules.filter(r=>QScore.active(r)&&QScore.mapped(r,file));
+      const original=state.rules.find(r=>r.id===file.ruleId)||matchRuleForFile(file.fileName);
+      return [...(original&&!QScore.active(original)||!list.length?[file]:[]),...list.map(r=>({...file,ruleId:r.id}))];
+    });
+  }
   const rulesById=new Map(state.rules.map(rule=>[rule.id,rule]));
   // One sheet can serve multiple selected rules. Keep its original ID for
   // weights and order, and key the rule lookup by the mapped file object.
@@ -6185,8 +6215,26 @@ async function calculateOpportunityReport(weekly=null){
     const rec=reps.get(key); if(fileName) rec.fileNames.add(fileName); if(rawRow) rec.rawRows.push(rawRow); if(valueSummary) rec.dashboardValues.push(valueSummary); return rec;
   };
   performanceStageStarted=performance.now();
+  const joinedRules=new Set();
   for(let i=0;i<files.length;i++){
     const f=files[i]; const rule=ruleByFile.get(f);
+    if(rule?.plan?.enabled&&QScore.active(rule)){
+      if(joinedRules.has(rule.id))continue;
+      joinedRules.add(rule.id);
+      const tabs=files.filter(t=>ruleByFile.get(t)===rule);
+      const problem=QScore.issue(rule.plan,tabs);
+      if(problem)throw Error(rule.title+' — '+problem);
+      const ctx=await QScore.index(tabs,[rule],allStarBridgeYield);
+      let n=0;
+      for(const [key,id] of ctx.people){
+        if(++n%250===0)await allStarBridgeYield();
+        const x=QScore.evaluate(rule,ctx,key,reportDate);
+        if(!x.pass)continue;
+        const info=state.teamMap.get(key)||{},coach=info.coach||rowVal(id.raw,['Coach','Manager','Supervisor'])||'Unassigned';
+        addRepRecord(key,id.name,coach,info.team||coach,rule,tabs.map(t=>t.fileName).join(', '),id.raw,x.audit.join(' · '),reportSettingForFile(f,i+1));
+      }
+      continue;
+    }
     if(!rule){ unmatched.push(f.fileName); continue; }
     const reportSetting=reportSettingForFile(f,i+1);
     if(isHeaderCountRule(rule)){

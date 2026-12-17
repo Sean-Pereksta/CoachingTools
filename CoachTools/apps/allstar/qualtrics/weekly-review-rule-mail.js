@@ -46,13 +46,13 @@
   }
   function section(rule,index,mail){
     const [fg,bg]=palette(rule.rows[0]?.tone||'good');
-    const heading=mail ? anchor('Topic'+index)+link('Rule'+index,rule.name):disclosure(rule);
+    const heading=rule.classic?esc(rule.name):mail ? (rule.secondary?'':anchor('Topic'+index))+link('Rule'+index,rule.name):disclosure(rule);
     const caption=short(clean(rule.guidance || rule.description || rule.goal),95);
     const metric=average(rule);
     const body=rule.rows.map(row=>{
       const tone=palette(row.tone)[0];
       return '<tr><td width="24%" style="border-bottom:1px solid #dae3eb;padding:10px 6px;color:#164d70">'+
-        link(row.key,row.repName)+'<div style="font-size:13px;color:#53697d">'+esc(row.span)+'</div></td>'+
+        (rule.classic?esc(row.repName):link(row.key,row.repName))+'<div style="font-size:13px;color:#53697d">'+esc(row.span)+'</div></td>'+
         '<td width="25%" style="border-bottom:1px solid #dae3eb;padding:10px 5px"><b>'+esc(row.trend)+'</b>'+
         '<div style="font-size:13px;color:#53697d">'+esc(row.coaching)+'</div></td>'+
         '<td style="border-bottom:1px solid #dae3eb;padding:10px 5px"><div style="padding-left:10px;border-left:3px solid '+tone+'"><b style="color:'+tone+'">'+esc(row.title)+
@@ -64,7 +64,26 @@
       (metric?'<div style="color:'+(rule.changes.reduce((a,b)=>a+b,0)<0?'#ae2b3b':'#165d50')+'">'+esc(metric)+'</div>':'')+
       '</td></tr></table><table '+table+' style="font-size:15px;table-layout:fixed">'+body+'</table>';
   }
+  function ranked(team,mail=false,classic=false){
+    const show=team.rules.filter(r=>r.rows.length);
+    const sections=['Vitals','Coached · follow-up','Progress','Non-Vitals'].map((bucket,k)=>{
+      const body=show.map((g,i)=>{
+        const rows=g.rows.filter(r=>r.bucket===bucket).map(r=>({...r,detail:[r.detail,r.summary].filter(Boolean).join(' · ')}));
+        if(!rows.length)return '';
+        const first=show[i].rows.find(r=>r.bucket==='Vitals')?.bucket||['Coached · follow-up','Progress','Non-Vitals'].find(b=>g.rows.some(r=>r.bucket===b));
+        return section({...g,rows,secondary:first!==bucket,classic},i+1,mail);
+      }).join('');
+      return !body?'':'<h2 style="font-size:19px;margin:22px 0 5px;color:'+(k===0?'#9a3412':'#174763')+'">'+esc(bucket)+'</h2>'+body;
+    }).join('');
+    return '<div style="'+font+'">'+(classic?'':'<h2>'+esc(team.coach)+' · Week ending '+esc(team.week)+'</h2>'+metrics(team))+coverage(team)+sections+'</div>';
+  }
+  function coverage(team){
+    const all=team.rules.flatMap(g=>g.rows).filter(r=>!r.recovered);
+    const stat=rows=>rows.filter(r=>r.supported).length+' / '+rows.length;
+    return '<p style="font-size:14px;color:#24485b"><b>'+esc(team.coach)+'</b> · Coaching on file for the highest-ranked slots '+stat(all.filter(r=>r.topSlot))+' · All qualifying opportunities '+stat(all)+'</p>';
+  }
   function summary(team,mail=false){
+    if(team.tiered)return ranked(team,mail);
     const show=team.rules.filter(rule=>rule.rows.length);
     const focus=show.find(rule=>rule.flagged), top=focus?.rows[0];
     const title=focus?'Start with '+focus.name:show.length?'Recognize progress':'This week’s measured results';
@@ -124,7 +143,8 @@
   function report(review,coach,to=''){
     const executive=coach==null, teams=executive?review.teams:review.teams.filter(t=>t.coach===coach);
     if(!teams.length) throw Error('No measured team available for this email.');
-    const html=executive?root.WeeklyRuleLeadership.render(review):coachBody(teams[0]);
+    let html=executive?root.WeeklyRuleLeadership.render(review):coachBody(teams[0]);
+    if(executive&&teams.some(t=>t.tiered))html=html.replace(/<\/body>/i,()=>teams.filter(t=>t.tiered).map(coverage).join('')+'</body>');
     const name=executive?'Executive':clean(coach);
     const file=name.replace(/[<>:"/\\|?*]/g,'-').slice(0,90);
     return {audience:executive?'executive':'coach',coach,week:review.week,cutoff:review.cutoff,format:'byRule',
@@ -132,7 +152,7 @@
       html,text:root.WeeklyReviewEmails.opportunityText(html),
       included:teams.flatMap(t=>t.rules.flatMap(r=>r.rows.map(row=>({repId:row.repId,ruleId:r.id,coach:t.coach}))))};
   }
-  const api={report,summary,history,people};
+  const api={report,summary,history,people,ranked,coverage};
   root.WeeklyRuleMail=api;
   if(typeof module==='object'&&module.exports)module.exports=api;
 })(globalThis);

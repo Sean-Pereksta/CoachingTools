@@ -168,7 +168,7 @@
     const count=prior?.priorConcernCount || 0;
     const repeat=older ? 'Previous '+older.length+'-week run ended '+shortDate(older.at(-1).week)+'.' :
       count && active.length===1 ? count+' earlier flagged '+(count===1?'week.':'weeks.') : '';
-    const row={repName:person.name,repId:person.id,key:person.key,streak:active.length,trend,
+    const row={...(root.QScore?root.QScore.bucketInfo(current,matched.filter(e=>!e.checklist).at(-1)||last):{}),repName:person.name,repId:person.id,key:person.key,streak:active.length,trend,
       prior:count,delta,sessionCount:realSessions.length,recovered,
       span:recovered?lastRun.length+'-week run ended':active.length>1?active.length+' weeks in a row':repeat?'Flag returned':points.length===1?'First report':'First week',
       coaching:last ? (last.checklist?'Checklist ':realSessions.length>1?realSessions.length+' sessions · Last ':'Coached ')+shortDate(last.date) :
@@ -240,6 +240,7 @@
           description:(ev.criteria||[]).join(' '),
           measured:0,flagged:0,longest:0,onTime:0,due:0,followOnTime:0,followDue:0,changes:[],improved:0,cleared:0,rows:[]});
         const group=team.groups.get(id);
+        if(ev.order)group.order=ev.order;
         group.measured++;
         if(ev.pulled){person.flagged=true;group.flagged++;}
         history ||= model.history(obs.repId,obs.behaviorId);
@@ -257,6 +258,7 @@
         rule.rows.sort((a,b)=>a.priority-b.priority || b.streak-a.streak || a.repName.localeCompare(b.repName));
       }
       rules.sort((a,b)=>(a.rows[0]?.priority??10)-(b.rows[0]?.priority??10) || b.flagged-a.flagged || a.name.localeCompare(b.name));
+      if(root.QScore?.tiers(rules))team.tiered=true;
       const people=[...roster.values()];
       reviews.push({...team,rules,measured:people.length,flagged:people.filter(p=>p.flagged).length,
         people:people.filter(p=>shown.has(p.id)).sort((a,b)=>a.name.localeCompare(b.name))});
