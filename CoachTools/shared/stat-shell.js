@@ -34,8 +34,12 @@
   const settings = defaultViews();
   let mode = 'Retail', theme = themes[0], imports = {}, data, person, level, group, page;
   let sort = {}, current, busy = false;
+  const excluded = new Set();
+  let rowsPerPage = 40;
   try {
     const saved = JSON.parse(localStorage.getItem(storageKey) || '{}');
+    $('showPairs').checked = saved.showPairs === true;
+    if (Number.isInteger(saved.rowsPerPage) && saved.rowsPerPage > 0 && saved.rowsPerPage <= 40) rowsPerPage = saved.rowsPerPage;
     theme = themes.find(t => t.name === saved.theme) || theme;
     if (modes.includes(saved.mode)) mode = saved.mode;
     for (const view of modes) {
@@ -60,7 +64,8 @@
   }
   function save(message) {
     try {
-      localStorage.setItem(storageKey, JSON.stringify({ mode, theme: theme.name, settings }));
+      localStorage.setItem(storageKey, JSON.stringify({ mode, theme: theme.name, settings,
+        showPairs: $('showPairs').checked, rowsPerPage }));
       if (message) notify(message);
     } catch (_) { notify('Storage is unavailable. Changes apply for this session only.'); }
   }
@@ -209,6 +214,7 @@
     load([...event.dataTransfer.files]);
   });
   $('restart').onclick = () => {
+    excluded.clear();
     imports = {};
     data = current = person = null;
     for (const id of ['grid', 'personList', 'infoGrid', 'infoText', 'infoTitle', 'identity', 'period', 'team', 'message', 'exportNote']) $(id).replaceChildren();
@@ -249,6 +255,7 @@
   $('who').onclick = pick;
 
   function choose(selection) {
+    excluded.clear();
     person = selection;
     $('people').close();
     $('find').value = '';
@@ -264,10 +271,25 @@
     $('team').textContent = (person && person.type !== 'managers'
       ? (person.type === 'reps' ? 'Coach · ' + person.row.coach : 'Manager · ' + person.row.manager)
       : plural(coaches.size, 'coach')) + '  /  ' + plural(reps.length, 'rep');
-    const linked = reps.filter(r => r.wipersRow).length;
-    $('review').textContent = 'Wipers linked  ' + linked + ' / ' + reps.length + '  ›';
-    $('review').classList.toggle('warning', linked < reps.length);
     resetColumns();
+  }
+  function updateCoverage(list) {
+    let matched, total;
+    if (level === 'managers') {
+      matched = list.reduce((n, r) => n + (r.wipersCoverage?.matched || 0), 0);
+      total = list.reduce((n, r) => n + (r.wipersCoverage?.total || 0), 0);
+    } else {
+      matched = list.filter(r => r.wipersRow || r.wipersFromReps).length;
+      total = list.length;
+    }
+    $('review').textContent = 'Wipers · ' + matched + ' / ' + total + (level === 'reps' ? ' reps' : ' coaches') + '  ›';
+    $('review').classList.toggle('warning', matched < total);
+  }
+  function coverageLabel(row) {
+    const c = row.wipersCoverage;
+    if (c) return 'Wipers · ' + c.matched + '/' + c.total + ' coaches';
+    if (row.wipersFromReps) return 'Wipers · From rep counts';
+    return row.wipersRow ? 'Wipers row ' + row.wipersRow : row.reason || 'No Wipers match';
   }
   function scoped(type) {
     if (!person) return data[type];
@@ -285,7 +307,9 @@
     return metrics.filter(m => settings[mode][m.header].visible);
   }
   function resetColumns() {
+    if (level !== $('level').value) excluded.clear();
     level = $('level').value;
+    updateCoverage(scoped(level));
     group = selected().some(m => m.rate) ? 'rates' : 'counts';
     sort = { key: 'name', asc: true };
     page = 0;
@@ -300,6 +324,7 @@
   $('rates').onclick = () => changeGroup('rates');
   $('counts').onclick = () => changeGroup('counts');
   $('level').onchange = resetColumns;
+  $('showPairs').onchange = () => { page = 0; save(); render(); };
   $('find').oninput = () => render();
   $('next').onclick = () => { page++; render(); };
   $('prev').onclick = () => { page--; render(); };
@@ -330,7 +355,49 @@
   }
   function measure(row, m, ranking) {
     const n = row.stats[m.header], goal = settings[mode][m.header].goal;
-    return { text: format(n, m), rank: ranking?.get(row) ?? null, met: n == null || goal == null ? null : n >= goal };
+    const counts = m.rate && $('showPairs').checked && window.StatShell.rateCounts(row.stats, m.header);
+    const pair = counts ? counts.map(v => number.format(v)).join('/') : '';
+    return { text: format(n, m), rank: ranking?.get(row) ?? null, pair, met: n == null || goal == null ? null : n >= goal };
+  }
+  // Track source row objects so a sort, name search or repeated name cannot change a selection.
+  function selectionBox(row, content) {
+    const wrap = node('div', null, 'name-select');
+    const box = node('input', null, 'row-select');
+    box.type = 'checkbox';
+    box.title = row ? 'Include ' + row.name + ' in export' : 'Select or clear all matching rows for export';
+    box.setAttribute('aria-label', box.title);
+    const target = row ? [row] : current.rows;
+    box.onchange = () => {
+      for (const item of target) box.checked ? excluded.delete(item) : excluded.add(item);
+      if (!row && current.summary && current.list.length === target.length && box.checked) excluded.delete(current.summary);
+      updateSelection();
+    };
+    if (row) current.checks.set(row, box);
+    else current.selectAll = box;
+    wrap.append(box, content);
+    return wrap;
+  }
+  function updateSelection() {
+    const { rows, list, summary, checks, selectAll } = current;
+    const selectedRows = rows.filter(row => !excluded.has(row));
+    current.exportRows = selectedRows;
+    const count = selectedRows.length;
+    current.exportTotal = !!summary && count > 0 && count === list.length && !excluded.has(summary);
+    selectAll.checked = count > 0 && count === rows.length;
+    selectAll.indeterminate = count > 0 && count < rows.length;
+    selectAll.disabled = !rows.length;
+    for (const [row, box] of checks) {
+      box.disabled = row === summary && count !== list.length;
+      box.checked = row === summary ? current.exportTotal : !excluded.has(row);
+      if (row === summary) {
+        box.title = box.disabled ? 'Team total requires the full team' : 'Include the team total in export';
+        box.setAttribute('aria-label', box.title);
+      }
+      box.closest('tr').classList.toggle('excluded', !box.checked);
+    }
+    $('caption').textContent = count + ' of ' + rows.length + ' selected';
+    $('export').disabled = !count;
+    $('export').title = 'Export ' + count + ' ' + level + ' and the visible stats';
   }
   const status = val => val.met == null ? '' : val.met ? 'met' : 'miss';
   function headerCell(field, width) {
@@ -349,7 +416,7 @@
     label.append(node('i', !active ? ' ↕' : sort.asc ? ' ↑' : ' ↓'));
     b.append(label);
     if (field.header) b.append(node('small', getGoal(field) ? 'Goal ' + getGoal(field) : 'No goal'));
-    cell.append(b);
+    cell.append(field.key === 'name' ? selectionBox(null, b) : b);
     return cell;
   }
 
@@ -362,9 +429,15 @@
         const name = summary ? 'Team total' : row.name;
         const b = button(name, () => details(row), 'name');
         b.title = row.name + ' · View all selected stats';
-        td.append(b);
-        if (isMe) td.append(node('small', 'You'));
-        if (!summary && current.repeated.has(key(row.name))) td.append(node('small', 'KPI row ' + row.row));
+        const identity = node('div');
+        identity.append(b);
+        if (isMe) identity.append(node('small', 'You'));
+        if (!summary && current.repeated.has(key(row.name))) identity.append(node('small', 'KPI row ' + row.row));
+        if (row.wipersCoverage && current.columns.some(m => m.source === 'wipers')) {
+          const partial = row.wipersCoverage.matched < row.wipersCoverage.total;
+          identity.append(node('small', coverageLabel(row), partial ? 'coverage' : ''));
+        }
+        td.append(selectionBox(row, identity));
       } else {
         td.textContent = summary ? row.name : row[field.key];
         td.title = td.textContent;
@@ -376,9 +449,13 @@
       const td = node('td'), box = node('div', null, 'value ' + status(value));
       box.append(node('span', value.text));
       if (value.rank) box.append(node('small', '#' + value.rank, value.rank === 1 ? 'best' : ''));
+      if (value.pair) {
+        box.classList.add('with-pair');
+        box.append(node('span', value.pair, 'pair'));
+      }
       td.title = m.header + (value.rank ? ' · Rank ' + value.rank + ' of ' + current.ranks.get(m.header).size : '') +
         (value.met == null ? '' : value.met ? ' · Met goal' : ' · Below goal') +
-        (m.source === 'wipers' && !row.wipersRow ? ' · ' + (row.reason || 'No manager total in Wipers') : '');
+        (value.pair ? ' · ' + value.pair : '') + (m.source === 'wipers' ? ' · ' + coverageLabel(row) : '');
       td.append(box);
       tr.append(td);
     }
@@ -390,10 +467,13 @@
     const fields = rowFields(), list = scoped(level), chosen = selected();
     const all = chosen.filter(m => m.rate === (group === 'rates'));
     const width = $('viewport').clientWidth;
-    const nameWidth = Math.min(225, Math.max(122, Math.floor(width * .16)));
-    const otherWidth = Math.min(173, Math.max(118, Math.floor(width * .125)));
+    const withPairs = group === 'rates' && $('showPairs').checked;
+    const nameWidth = Math.min(withPairs ? 180 : 225, Math.max(122, Math.floor(width * .16)));
+    const otherWidth = Math.min(withPairs ? 148 : 173, Math.max(118, Math.floor(width * .125)));
     const available = width - nameWidth - (fields.length - 1) * otherWidth - 4;
-    const capacity = Math.max(1, Math.floor(available / (group === 'rates' ? 108 : 122)));
+    $('pairControl').hidden = group !== 'rates';
+    const statWidth = withPairs ? (level === 'reps' ? 134 : 160) : group === 'rates' ? 108 : 122;
+    const capacity = Math.max(1, Math.floor(available / statWidth));
     const pages = Math.ceil(all.length / capacity);
     page = Math.max(0, Math.min(page, pages - 1));
     const start = page * capacity, columns = all.slice(start, start + capacity);
@@ -417,14 +497,13 @@
     const summary = person?.type === 'coaches' ? person.row :
       person?.type === 'reps' ? data.coaches.find(c => key(c.coach) === key(person.row.coach) &&
         key(c.manager) === key(person.row.manager)) : null;
-    current = { fields, rows, columns, summary, repeated, list,
+    current = { fields, rows, columns, summary, repeated, list, checks: new Map(),
       ranks: new Map(chosen.map(m => [m.header, ranks(list, m.header)])) };
     for (const g of ['rates','counts']) {
       $(g).setAttribute('aria-pressed', group === g);
       $(g).disabled = !chosen.some(m => m.rate === (g === 'rates'));
     }
     $('scope').textContent = mode + ' ' + level;
-    $('caption').textContent = (needle ? rows.length + ' of ' : '') + list.length + ' ' + level;
     $('range').textContent = (start + 1) + '–' + (start + columns.length) + ' of ' + all.length + ' ' + group;
     $('rankNote').textContent = '# Rank within group · Blanks excluded';
     $('prev').disabled = page === 0;
@@ -453,7 +532,7 @@
     $('viewport').scrollTop = 0;
     const mine = grid.querySelector('.mine');
     if (mine && !$('find').value) mine.scrollIntoView({ block: 'nearest' });
-    $('export').disabled = !rows.length;
+    updateSelection();
   }
   let width = 0;
   new ResizeObserver(entries => {
@@ -476,17 +555,18 @@
     show('info');
   }
   function details(row) {
-    const subtitle = [row.manager, row.coach, row.reason, 'KPI row ' + row.row,
-      row.wipersRow && 'Wipers row ' + row.wipersRow].filter(Boolean);
-    info(row.name, subtitle.join('  ·  '), ['Stat', 'Result', 'Goal', 'Rank'], selected().map(m => {
+    const subtitle = [row.manager, row.coach, 'KPI row ' + row.row, coverageLabel(row)].filter(Boolean);
+    const pairs = $('showPairs').checked;
+    info(row.name, subtitle.join('  ·  '), ['Stat', 'Result', 'Goal', 'Rank', ...(pairs ? ['Counts'] : [])], selected().map(m => {
       const r = current.ranks.get(m.header), v = measure(row, m, r);
-      return [m.header, node('td', v.text, status(v)), getGoal(m) || '—', v.rank ? v.rank + ' / ' + r.size : '—'];
+      return [m.header, node('td', v.text, status(v)), getGoal(m) || '—', v.rank ? v.rank + ' / ' + r.size : '—',
+        ...(pairs ? [v.pair || '—'] : [])];
     }));
   }
   $('review').onclick = () => {
     const missing = metrics.filter(m => !data.headers.includes(m.header)).map(m => m.header);
     const text = data.matched + ' of ' + data.reps.length + ' reps linked across both exports by coach and rep name. ' +
-      'Repeated names within one team stay separate. Wipers has no manager totals. ' +
+      'Repeated names within one team stay separate. Manager Wipers rates use total accepted divided by total offered across linked KPI coaches. ' +
       (missing.length ? 'Missing columns · ' + missing.join(', ') : '');
     const wipers = metrics.filter(m => m.source === 'wipers');
     const issues = data.issues.slice().sort((a, b) => b.source.localeCompare(a.source) || a.row - b.row);
@@ -496,38 +576,63 @@
         ...wipers.map(m => format(i.stats?.[m.header], m)), i.reason]));
   };
 
-  function report(format) {
-    const columns = format === 'pdf' ? selected().sort((a,b) => Number(b.rate) - Number(a.rate)) : current.columns;
+  function report() {
+    // Freeze the visible columns, order and full-group ranks when opening the export dialog.
+    const { columns, exportRows, exportTotal } = current;
+    const hasWipers = columns.some(m => m.source === 'wipers');
     const encode = row => ({ name: row.name, coach: row.coach, manager: row.manager,
+      coverage: hasWipers && row.wipersCoverage ? coverageLabel(row) : '',
       values: columns.map(m => measure(row, m, current.ranks.get(m.header))) });
     return {
       title: $('identity').textContent,
-      subtitle: [person ? identities[person.type] : 'Organization', $('team').textContent,
-        (level !== 'reps' || $('find').value) && $('caption').textContent + ' shown'].filter(Boolean).join('  ·  '),
+      subtitle: [person ? identities[person.type] : 'Organization',
+        exportRows.length + ' of ' + current.list.length + ' ' + level,
+        group === 'rates' ? 'Rates' : 'Counts'].join('  ·  '),
       mode, theme, period: data.period, fields: current.fields,
       columns: columns.map(m => ({ header: m.header, label: m.label, goal: getGoal(m) })),
-      rows: current.rows.map(encode), rankNote: $('rankNote').textContent,
-      summary: current.summary && { ...encode(current.summary), name: 'Team total' }
+      rows: exportRows.map(encode), rankNote: $('rankNote').textContent,
+      summary: exportTotal ? { ...encode(current.summary), name: 'Team total' } : null
     };
   }
+  let snapshot;
+  function sheetCount() {
+    const valid = $('sheetLimit').validity.valid;
+    const count = valid ? Math.ceil(snapshot.rows.length / $('sheetLimit').valueAsNumber) : 0;
+    $('sheetCount').textContent = valid ? plural(count, 'sheet') +
+      (snapshot.summary ? ' · Includes team total' : '') : 'Enter a whole number from 1 to 40.';
+    formats.forEach(b => b.disabled = !valid);
+  }
+  $('sheetLimit').oninput = sheetCount;
   $('export').onclick = () => {
-    $('exportNote').textContent = mode + ' · ' + $('caption').textContent + ' · ' + theme.name +
-      ' · ' + window.StatShellLayouts[theme.name].label;
+    snapshot = report();
+    $('sheetLimit').value = rowsPerPage;
+    $('exportNote').textContent = mode + ' · ' + snapshot.rows.length + ' ' + level + ' · ' + theme.name;
+    $('exportColumns').textContent = snapshot.columns.map(m => m.label).join(' · ') +
+      (group === 'rates' && $('showPairs').checked ? ' · Counts after rank' : '');
+    sheetCount();
     $('exportStatus').textContent = '';
     show('formats');
   };
   const formats = document.querySelectorAll('[data-format]');
+  $('formats').onclose = () => { snapshot = null; };
   for (const b of formats) b.onclick = async () => {
+    if (!$('sheetLimit').reportValidity() || !snapshot) return;
+    rowsPerPage = $('sheetLimit').valueAsNumber;
+    save();
+    $('sheetLimit').disabled = true;
     formats.forEach(btn => btn.disabled = true);
     $('exportStatus').textContent = 'Preparing report…';
     try {
-      await window.exportStatShell(report(b.dataset.format), b.dataset.format);
+      await window.exportStatShell({ ...snapshot, rowsPerPage }, b.dataset.format);
       $('formats').close();
     } catch (error) {
       $('exportStatus').textContent = error.code === 'STAT_SHELL_FILE_ACCESS'
         ? 'This browser blocks local artwork. Open the full MyOne3.0 folder or print the table with Ctrl+P.'
         : error.message || 'Could not export this report. Try Print current columns.';
-    } finally { formats.forEach(btn => btn.disabled = false); }
+    } finally {
+      $('sheetLimit').disabled = false;
+      formats.forEach(btn => btn.disabled = false);
+    }
   };
 })();
 

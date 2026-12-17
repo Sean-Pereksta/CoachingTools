@@ -77,6 +77,23 @@ main { margin:auto; padding:clamp(12px,1.5vw,28px) clamp(12px,2.4vw,46px) 12px }
 .controls .switch { padding:3px }
 .controls .switch button { padding:5px 15px; font-size:13px }
 #caption { font-size:13px }
+.pair-control,.sheet-limit,.name-select { display:flex; align-items:center; gap:7px }
+.pair-control,.sheet-limit { font-weight:600; font-size:13px; cursor:pointer }
+.pair-control input,.row-select { width:16px; height:16px; min-height:16px; padding:0; margin:0; flex:none; cursor:pointer; accent-color:var(--ink) }
+.name-select > div { min-width:0 }
+.name-select button.name { display:block; overflow-wrap:anywhere }
+#grid .name-select { justify-content:flex-start }
+#grid th .name-select button { width:auto }
+#grid .name-select input:disabled { cursor:default }
+.sheet-limit { justify-content:space-between; padding:8px 12px; border-radius:10px; background:var(--pale) }
+#sheetLimit { width:78px }
+#exportColumns { font-size:13px }
+#formats { overflow:auto }
+.value.with-pair { max-width:290px; gap:4px; flex-wrap:wrap; padding-inline:3px; font-size:13px }
+.value.with-pair small { padding-inline:3px; min-width:20px }
+.value .pair { font-size:12px; font-weight:550; letter-spacing:-.02em }
+#grid .coverage { color:#805011; font-weight:600 }
+#grid tr.excluded .name { font-weight:450 }
 #find { margin-left:auto; width:210px }
 .pager { gap:4px }
 .pager button { font-size:22px; line-height:1; padding:5px 12px; min-height:37px }
@@ -205,6 +222,7 @@ dialog table th:first-child,#infoGrid td:first-child { text-align:left; padding-
 #statShellPrint { display:none }
 @page { size:landscape; margin:7mm }
 @media print {
+  #grid tr.excluded,.row-select { display:none!important }
   body:has(#statShellPrint) > :not(#statShellPrint) { display:none!important }
   #statShellPrint { display:block }
   #statShellPrint img { display:block; width:100%; height:98vh; object-fit:contain; break-inside:avoid }

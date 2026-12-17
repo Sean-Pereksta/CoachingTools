@@ -2,8 +2,7 @@
 (function (root) {
   'use strict';
 
-  const WIDTH = 1456, PDF_HEIGHT = 1030, SCALE = 2;
-  const HERO = 202, HEAD = 66, FOOT = 60, MARGIN = 26;
+  const MARGIN = 26, MAX_ROWS = 40, MAX_COLUMNS = 14;
   // Row pitch includes the space between rows. The same measurement drives pagination.
   const layouts = {
     'Summit':      { style: 'summit', row: 52, label: 'Ivory cards with mountain tabs', sheet: '#123936', rule: '#ba994c' },
@@ -34,8 +33,17 @@
     const fields = report.fields;
     if (report.summary) rows.unshift(report.summary);
     const { theme } = report;
-    const { row: pitch, style, sheet, rule } = layouts[theme.name] || layouts.Summit;
-    const height = pdf ? PDF_HEIGHT : HERO + HEAD + pitch * rows.length + FOOT;
+    const { row: normalPitch, style, sheet, rule } = layouts[theme.name] || layouts.Summit;
+    const hasPairs = rows.some(row => row.values.slice(first, last).some(v => v.pair));
+    const minStat = hasPairs ? 156 : 128;
+    const WIDTH = Math.max(1456, 2 * MARGIN + fields.length * 162 + columns.length * minStat);
+    const pageHeight = Math.round(WIDTH * 210 / 297);
+    const compact = pdf && 328 + normalPitch * rows.length > pageHeight;
+    const HERO = compact ? 102 : 202, HEAD = compact ? 47 : 66, FOOT = compact ? 38 : 60;
+    const pitch = compact ? Math.min(40, (pageHeight - HERO - HEAD - FOOT) / rows.length) : normalPitch;
+    const height = pdf ? pageHeight : HERO + HEAD + pitch * rows.length + FOOT;
+    // Keep the complete roster in one image, even for tall themes on smaller devices.
+    const SCALE = Math.min(2, Math.sqrt(15900000 / (WIDTH * height)));
     const canvas = document.createElement('canvas');
     canvas.width = WIDTH * SCALE;
     canvas.height = height * SCALE;
@@ -59,7 +67,7 @@
       ctx.textAlign = align;
       ctx.font = weight + ' ' + size + 'px "Segoe UI", Arial, sans-serif';
       // Keep full names in narrow identity columns. Fit each line to its own cell.
-      if (wrap && ctx.measureText(s).width > width && s.includes(' ')) {
+      if (wrap && pitch >= 38 && ctx.measureText(s).width > width && s.includes(' ')) {
         const split = s.lastIndexOf(' ', s.length / 2);
         const at = split > 0 ? split : s.indexOf(' ');
         ctx.font = weight + ' 14px "Segoe UI", Arial, sans-serif';
@@ -87,14 +95,14 @@
     shade.addColorStop(0.37, theme.ink);
     shade.addColorStop(0.66, theme.ink + '00');
     box(0, 0, WIDTH, HERO, shade);
-    [7, 13, 20].forEach((h, i) => box(36 + i * 8, 46 - h, 5, h, theme.accent, 2));
-    text('STAT SHELL   /   ' + report.mode.toUpperCase(), 70, 36, 485, 16, 700, theme.accent);
-    text(report.title, 34, 85, 630, 42, 700, '#ffffff');
-    text(report.subtitle, 36, 130, 600, 20, 600, '#ffffff');
-    text(report.period, 36, 167, 575, 17, 500, '#edf6f7');
+    [7, 13, 20].forEach((h, i) => box(36 + i * 8, (compact ? 30 : 46) - h, 5, h, theme.accent, 2));
+    text('STAT SHELL   /   ' + report.mode.toUpperCase(), 70, compact ? 21 : 36, 485, 16, 700, theme.accent);
+    text(report.title, 34, compact ? 51 : 85, 630, compact ? 30 : 42, 700, '#ffffff');
+    text(report.subtitle, 36, compact ? 82 : 130, 600, compact ? 16 : 20, 600, '#ffffff');
+    text(report.period, compact ? 305 : 36, compact ? 21 : 167, compact ? 300 : 575, compact ? 14 : 17, 500, '#edf6f7');
 
     const innerWidth = WIDTH - 2 * MARGIN;
-    const identityWidth = Math.min(282, (innerWidth - columns.length * 128) / fields.length);
+    const identityWidth = Math.min(282, (innerWidth - columns.length * minStat) / fields.length);
     const gridStart = MARGIN + identityWidth * fields.length;
     const colWidth = (WIDTH - MARGIN - gridStart) / columns.length;
     const dark = style === 'violet' || style === 'rain';
@@ -106,21 +114,43 @@
     box(0, HERO, WIDTH, 2, theme.accent);
     box(0, HERO + HEAD - 2, WIDTH, 2, rule);
     function fieldStart(i) {
-      return MARGIN + identityWidth * i + (i === 0 && style === 'summit' ? 40 : 10);
+      return MARGIN + identityWidth * i + (!compact && i === 0 && style === 'summit' ? 40 : 10);
     }
     fields.forEach((field, i) => {
       text(field.label, fieldStart(i), HERO + HEAD / 2, identityWidth - 24, 17, 700, heading);
     });
     columns.forEach((col, i) => {
       const x = gridStart + colWidth * (i + 0.5);
-      text(col.label, x, HERO + (col.goal ? 21 : 33), colWidth - 10, 16, 700, heading, 'center');
-      if (col.goal) text('Goal ' + col.goal, x, HERO + 45, colWidth - 10, 14, 600,
+      text(col.label, x, HERO + HEAD / 2 - (col.goal ? compact ? 9 : 12 : 0), colWidth - 10, compact ? 15 : 16, 700, heading, 'center');
+      if (col.goal) text('Goal ' + col.goal, x, HERO + HEAD / 2 + (compact ? 9 : 12), colWidth - 10, compact ? 13 : 14, 600,
         style === 'notes' ? '#845520' : theme.accent, 'center');
     });
 
     // Row shapes are independent of cell values, including blanks and team summaries.
     function rowBase(y, index, total) {
       const mid = y + pitch / 2;
+      if (compact) {
+        const gap = style === 'notes' ? 0 : style === 'rain' ? 1 : 2;
+        const height = pitch - gap;
+        const top = y + gap / 2;
+        if (style === 'violet') {
+          box(14, top, gridStart - 17, height, total ? '#695089' : '#281c48f5', 4);
+        } else if (style === 'rain') {
+          box(0, top, WIDTH, height, total ? '#08675c' : index % 2 ? '#074458ef' : '#082e44ef');
+        } else {
+          const cream = style === 'notes' || style === 'summit';
+          const paper = cream ? ['#fffcf5fa', '#f5f1e5fa'] : ['#fffffff7', '#edf5fcfa'];
+          box(14, top, WIDTH - 28, height, total ? '#ffedbd' : paper[index % 2], style === 'summit' ? 6 : 0);
+          if (style === 'day') box(14, top, identityWidth + 5, height, theme.ink, 3);
+          if (style === 'city') box(14, top, gridStart - 15, height, total ? '#ffc661' : '#ffe7b4', 3);
+          if (style === 'notes') {
+            box(14, y + pitch - 1, WIDTH - 28, 1, '#b9c6bf');
+            for (let c = 0; c < columns.length; c++) box(gridStart + c * colWidth, y, 1, pitch, '#ded5bf');
+          }
+        }
+        box(14, top, total ? 9 : 4, height, rule, 2);
+        return;
+      }
       switch (style) {
         case 'summit': {
           box(14, y + 4, WIDTH - 28, pitch - 8, total ? '#ffedbd' : '#fffcf3f5', 11);
@@ -173,6 +203,33 @@
       const startX = x - width / 2;
       const color = status?.text || ink;
       const firstRank = value.rank === 1;
+      if (compact || value.pair) {
+        // Inline slots keep counts immediately after the original group rank in every theme.
+        const h = Math.min(pitch - 4, compact ? 26 : 34);
+        const pairWidth = value.pair ? Math.min(width * .46, 14 + value.pair.length * 7) : 0;
+        const valueWidth = width - tagWidth - pairWidth;
+        const light = style === 'violet';
+        const fill = light ? !status ? '#342555fa' : value.met ? '#12463ffa' : '#59213efa'
+          : status?.fill || (style === 'rain' ? '#22556c' : style === 'day' ? '#e0edff' : null);
+        const fg = light ? !status ? '#efeaff' : value.met ? '#92ffcf' : '#ffb8ce' : color;
+        if (style === 'notes' || style === 'city') {
+          if (status) box(startX, mid - h / 2, 3, h, color, 1);
+        } else if (fill) {
+          box(startX, mid - h / 2, width, h, fill, style === 'rain' ? h / 2 : 4);
+        }
+        text(value.text, startX + valueWidth / 2, mid, valueWidth - 6, compact ? 14 : 17, 700, fg, 'center');
+        if (tag) {
+          const tx = startX + valueWidth;
+          const tagHeight = Math.min(h, 22);
+          box(tx, mid - tagHeight / 2, tagWidth, tagHeight, firstRank ? '#ffdf90' : style === 'day' ? theme.ink : '#ffffffea',
+            style === 'rain' ? tagHeight / 2 : 4);
+          text(tag, tx + tagWidth / 2, mid, tagWidth - 3, compact ? 12 : 13, 700,
+            !firstRank && style === 'day' ? '#fff' : theme.ink, 'center');
+        }
+        if (pairWidth) text(value.pair, startX + width - pairWidth / 2, mid, pairWidth - 4,
+          compact ? 13 : 14, 600, fg, 'center');
+        return;
+      }
       if (style === 'violet') {
         const fill = !status ? '#342555f5' : value.met ? '#12463ff5' : '#59213ef5';
         const light = !status ? '#efeaff' : value.met ? '#92ffcf' : '#ffb8ce';
@@ -234,8 +291,15 @@
         const left = fieldStart(i);
         const right = MARGIN + (i + 1) * identityWidth - 12;
         const nameInk = style === 'day' ? '#ffffff' : ink;
-        text(row[field.key], left, mid, right - left, 16, summary || !i ? 700 : 500,
-          i ? secondary : nameInk, 'left', true);
+        const coverage = !i && row.coverage;
+        if (coverage && pitch >= 38) {
+          text(row[field.key], left, mid - 8, right - left, 15, 700, nameInk);
+          text(coverage, left, mid + 8, right - left, 12, 500, nameInk);
+        } else {
+          text(row[field.key], left, mid, right - left - (coverage ? 112 : 0), compact ? 14 : 16,
+            summary || !i ? 700 : 500, i ? secondary : nameInk, 'left', true);
+          if (coverage) text(coverage, right, mid, 108, 12, 500, nameInk, 'right');
+        }
       });
       columns.forEach((col, i) => {
         const center = gridStart + colWidth * (i + 0.5);
@@ -278,13 +342,9 @@
     try { await image.decode(); }
     catch { throw Error('Unable to load the background. Check the local artwork and try again.'); }
     await document.fonts?.ready;
-    // Keep every raster under 16 megapixels, including when the manager has hundreds of reps.
-    const pitch = (layouts[report.theme.name] || layouts.Summit).row;
-    const maxHeight = pdf || print ? PDF_HEIGHT : Math.floor(16000000 / (WIDTH * SCALE * SCALE));
-    const capacity = Math.min(48, Math.floor((maxHeight - HERO - HEAD - FOOT) / pitch) - Number(!!report.summary));
-    // Balance multi-page reports so the last page doesn't contain a lone rep.
-    const rowLimit = Math.ceil(report.rows.length / Math.ceil(report.rows.length / capacity));
-    const groups = Math.ceil(report.columns.length / 7);
+    const rowLimit = Number.isInteger(report.rowsPerPage)
+      ? Math.min(MAX_ROWS, Math.max(1, report.rowsPerPage)) : MAX_ROWS;
+    const groups = Math.ceil(report.columns.length / MAX_COLUMNS);
     const pages = Math.ceil(report.rows.length / rowLimit) * groups;
     const fileName = 'Stat-Shell-' + report.mode + '-' + report.theme.name.replace(/ /g, '-') + '-' + new Date().toISOString().slice(0, 10);
     const doc = pdf ? new root.jspdf.jsPDF({ orientation: 'landscape', unit: 'pt', format: 'a4' }) : null;
@@ -292,8 +352,8 @@
     let page = 0;
     for (let start = 0; start < report.rows.length; start += rowLimit) {
       const end = Math.min(start + rowLimit, report.rows.length);
-      for (let first = 0; first < report.columns.length; first += 7) {
-        const canvas = drawPage(report, image, start, end, first, first + 7, ++page, pages, pdf || print);
+      for (let first = 0; first < report.columns.length; first += MAX_COLUMNS) {
+        const canvas = drawPage(report, image, start, end, first, first + MAX_COLUMNS, ++page, pages, pdf || print);
         try {
           if (print) {
             const sheet = new Image();

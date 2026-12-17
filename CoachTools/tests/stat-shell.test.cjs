@@ -17,6 +17,25 @@ function parse(rows) {
 const accepted = 'Wipers Accepted VAPs';
 const offered = 'Wipers Offered VAPs';
 const rate = 'Wipers Acceptance Rate';
+test('pairs rates with source counts and only sums complete overall appointment data', () => {
+  const { rateCounts } = require('../shared/stat-shell-core.js');
+  const stats = {
+    'Commercial Appointments': 1, 'Commercial Opportunities': 2,
+    'Consumer Appointments': 0, 'Consumer Opportunities': 0,
+    'Insurance Appointments': 6, 'Insurance Opportunities': 7,
+    'SMS Accepted': 3, 'SMS Opportunities': 4, 'Email Accepted': 7, 'Email Opportunities': 8,
+    'ITAC ACCEPTED': 2, 'ITAC OFFERED': 5, [accepted]: 4, [offered]: 17
+  };
+  assert.deepEqual(rateCounts(stats, 'Appt Rate'), [7, 9]);
+  assert.deepEqual(rateCounts(stats, 'Consumer Appointment Rate'), [0, 0]);
+  assert.deepEqual(rateCounts(stats, 'SMS Rate'), [3, 4]);
+  assert.deepEqual(rateCounts(stats, 'Email Rate'), [7, 8]);
+  assert.deepEqual(rateCounts(stats, 'ITAC Rate'), [2, 5]);
+  assert.deepEqual(rateCounts(stats, rate), [4, 17]);
+  assert.equal(rateCounts(stats, accepted), null);
+  stats['Commercial Opportunities'] = null;
+  assert.equal(rateCounts(stats, 'Appt Rate'), null);
+});
 const kpiHeaders = [
   'Appt Rate', 'Commercial Appointment Rate', 'Commercial Appointments',
   'Commercial Opportunities', 'Consumer Appointment Rate', 'Consumer Appointments',
@@ -141,4 +160,82 @@ test('matches normalized names, keeps unmapped rows for review and rejects mixed
   assert.equal(result.matched, 4);
   assert.ok(result.issues.some(i => i.source === 'wipers' && i.name === 'Unknown'));
   assert.throws(() => kpi([[null,null,null,'Sam','Last week',0.55]]), /period/i);
+});
+
+test('managers pool unique coach totals from KPI assignments in any Wipers order', () => {
+  const a = kpi([
+    [null, null, 'Gold', 'Total', 'Total', '60%'], rep('Jules', '25%'),
+    [null, null, 'GOLD', 'Total', 'Total', '60%'], rep('Max', '90%')
+  ]);
+  const b = wipers([
+    [null, '  gold ', 'Total', 6, 80, '7.5%'],
+    [null, null, 'Jules', 4, 5, '80%'],
+    [null, 'Not in KPI', 'Total', 99, 100, '99%']
+  ]);
+  const { managers, coaches } = join(a, b);
+  assert.equal(coaches.filter(c => c.stats[accepted] === 6 && c.manager === 'North').length, 1);
+  const [north, south] = managers;
+  assert.deepEqual(north.wipersCoverage, { matched: 2, total: 2 });
+  assert.deepEqual([north.stats[accepted], north.stats[offered], north.stats[rate]], [10, 100, 10]);
+  assert.equal(north.stats['Appt Rate'], 70);
+  assert.equal(south.stats[rate], 30);
+  assert.equal(ranks(managers, rate).get(south), 1);
+  assert.equal(a.managers[0].stats[accepted], undefined);
+  // New KPI upload, same Wipers file. Gold no longer belongs to North.
+  assert.equal(join(kpi(), b).managers[0].stats[accepted], 4);
+});
+
+test('reports partial coach coverage without inventing zeros for missing teams', () => {
+  const a = kpi([[null, null, 'Gold', 'Total', 'Total', '60%'], rep('Jules', '25%')]);
+  const b = parse([
+    [null, 'COACH_FULL_NAME', 'EMPLOYEE_FULL_NAME', accepted, offered, rate],
+    [null, 'Red', 'Total', 0, 0, null]
+  ]);
+  const { managers: [north, south], issues } = join(a, b);
+  assert.deepEqual(north.wipersCoverage, { matched: 1, total: 2 });
+  assert.deepEqual([north.stats[accepted], north.stats[offered], north.stats[rate]], [0, 0, null]);
+  assert.deepEqual(south.wipersCoverage, { matched: 0, total: 1 });
+  assert.deepEqual([south.stats[accepted], south.stats[offered], south.stats[rate]], [null, null, null]);
+  assert.ok(issues.some(i => i.name === 'Gold' && i.reason === 'No Wipers row'));
+});
+
+test('retains standalone coach rates without guessing a manager denominator', () => {
+  const b = parse([
+    [null, 'COACH_FULL_NAME', 'EMPLOYEE_FULL_NAME', accepted, offered, rate],
+    [null, 'Red', 'Total', null, null, '31%'],
+    [null, 'Blue', 'Total', 7, 10, null]
+  ]);
+  const result = join(kpi(), b);
+  assert.deepEqual(result.coaches.map(c => c.stats[rate]), [31, 70]);
+  assert.deepEqual(result.managers.map(m => m.stats[rate]), [null, 70]);
+});
+
+test('does not assign a shared coach to two managers or count duplicate Wipers totals', () => {
+  const a = kpi([[null, null, 'BLUE', 'Total', 'Total', '65%'], rep('Chris', '25%')]);
+  const b = wipers([[null, ' Red ', 'Total', 4, 20, '20%']]);
+  const { managers, issues } = join(a, b);
+  assert.ok(managers.every(m => m.wipersCoverage.matched === 0 && m.stats[accepted] === null));
+  assert.ok(issues.some(i => i.coach === 'Blue' && /multiple KPI managers/.test(i.reason)));
+  assert.ok(issues.some(i => i.coach === 'Red' && /Multiple Wipers/.test(i.reason)));
+});
+
+test('falls back to rep counts only when the Wipers entries form a reliable team', () => {
+  const a = kpi(), b = parse([
+    [null, 'COACH_FULL_NAME', 'EMPLOYEE_FULL_NAME', accepted, offered, rate],
+    [null, 'Red', 'Robin', 0, 10, '0%'],
+    [null, 'Red', 'Alex', 3, 5, '60%'],
+    [null, 'Blue', 'Total', null, 8, null],
+    [null, null, 'Alex', 1, 8, '12.5%']
+  ]);
+  const result = join(a, b);
+  assert.deepEqual(result.managers.map(m => m.stats[rate]), [20, 12.5]);
+  assert.ok(result.coaches.every(c => c.wipersFromReps));
+  b.reps[0].name = 'Alex';
+  b.coaches[0].stats[offered] = 9;
+  const invalid = join(a, b);
+  assert.ok(invalid.managers.every(m => m.stats[rate] === null));
+  assert.ok(invalid.issues.some(i => i.reason.includes('disagree')));
+  b.reps[0].name = 'Robin';
+  b.reps[0].stats[accepted] = null;
+  assert.equal(join(a, b).managers[0].stats[accepted], null);
 });

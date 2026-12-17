@@ -141,7 +141,9 @@
     if (tables.length > 1) throw Error('Multiple scorecards found. Use a single export per workbook.');
     if (!tables.length) throw Error('No scorecard headers found. Use the original KPI or Wipers export.');
     const data = tables[0];
-    if (!data.reps.length) throw Error('No reps found. Expand the coach rows and export again.');
+    if (!data.reps.length && !(data.kind === 'wipers' && data.coaches.length)) {
+      throw Error('No reps found. Expand the coach rows and export again.');
+    }
     if (data.periods.length > 1) throw Error('Multiple KPI periods found. Export one period for the comparison.');
     return data;
   }
@@ -156,33 +158,122 @@
     return map;
   }
 
+  const accepted = 'Wipers Accepted VAPs', offered = 'Wipers Offered VAPs', rate = 'Wipers Acceptance Rate';
+
+  function validCounts(stats) {
+    return Number.isSafeInteger(stats[accepted]) && Number.isSafeInteger(stats[offered]) &&
+      stats[accepted] >= 0 && stats[accepted] <= stats[offered];
+  }
+
+  function pooledCounts(rows) {
+    let a = 0, o = 0;
+    for (const { stats } of rows) {
+      a += stats[accepted];
+      o += stats[offered];
+    }
+    return { [accepted]: rows.length ? a : null, [offered]: rows.length ? o : null,
+      [rate]: o ? Number((100 * a / o).toFixed(10)) : null };
+  }
+
+  // Rebuild the roster from this KPI import only. A Wipers coach has no manager
+  // column, so a name mapped to more than one KPI manager cannot be assigned.
+  function teamWipers(kpi, wipers, used, issues) {
+    const byCoach = item => key(item.coach);
+    const owners = new Map(), rosters = new Map(), linked = new Map();
+    for (const item of [...kpi.coaches, ...kpi.reps]) {
+      const id = byCoach(item), manager = key(item.manager);
+      if (!id || !manager) continue;
+      if (!rosters.has(manager)) rosters.set(manager, new Map());
+      const roster = rosters.get(manager);
+      if (!roster.has(id)) roster.set(id, item);
+      if (!owners.has(id)) owners.set(id, manager);
+      else if (owners.get(id) !== manager) owners.set(id, null);
+    }
+    const totals = groupBy(wipers.coaches, byCoach), people = groupBy(wipers.reps, byCoach);
+    for (const roster of rosters.values()) {
+      for (const [id, item] of roster) {
+        const matches = totals.get(id) || [], reps = people.get(id) || [];
+        const source = matches[0];
+        let result;
+        if (!owners.get(id)) result = { reason: 'Coach under multiple KPI managers' };
+        else if (matches.length > 1) result = { reason: 'Multiple Wipers coach totals' };
+        else if (source && validCounts(source.stats)) {
+          // A subtotal already includes all reps. Never add their values again.
+          used.add(source);
+          result = { stats: { ...source.stats, [rate]: source.stats[offered]
+            ? source.stats[rate] ?? pooledCounts([source])[rate] : null }, wipersRow: source.row };
+        } else if (!reps.length) {
+          result = { reason: source ? 'Incomplete Wipers counts' : 'No Wipers row' };
+        } else if (new Set(reps.map(r => key(r.name))).size !== reps.length ||
+          !reps.every(r => validCounts(r.stats))) {
+          result = { reason: 'Repeated or incomplete Wipers rep rows' };
+        } else {
+          const pooled = pooledCounts(reps);
+          // A surviving count on a partial subtotal must agree with the rep rows.
+          if (source && [accepted, offered].some(h => source.stats[h] != null && source.stats[h] !== pooled[h])) {
+            result = { reason: 'Coach and rep Wipers counts disagree' };
+          } else {
+            result = { stats: pooled, wipersFromReps: true };
+            if (source) used.add(source);
+          }
+        }
+        if (result.reason) {
+          issues.push({ ...item, source: 'kpi', reason: result.reason });
+          // A source rate alone can still be displayed for its coach, but cannot
+          // be weighted with other coaches without both counts.
+          if (owners.get(id) && matches.length === 1) {
+            used.add(source);
+            result.stats = source.stats;
+            result.wipersRow = source.row;
+          }
+        }
+        linked.set(id, result);
+      }
+    }
+    const coaches = kpi.coaches.map(item => {
+      const id = byCoach(item), match = linked.get(id);
+      if (!match || !item.manager) return { ...item, reason: 'Missing KPI manager' };
+      if (rosters.get(key(item.manager)).get(id) !== item) {
+        const reason = 'Repeated KPI coach row';
+        issues.push({ ...item, source: 'kpi', reason });
+        return { ...item, reason };
+      }
+      return { ...item, ...match, stats: { ...item.stats, ...match.stats } };
+    });
+    const managers = kpi.managers.map(item => {
+      const roster = rosters.get(key(item.name));
+      const matches = roster ? [...roster.keys()].map(id => linked.get(id)).filter(row => !row.reason) : [];
+      return { ...item, stats: { ...item.stats, ...pooledCounts(matches) },
+        wipersCoverage: { matched: matches.length, total: roster?.size || 0 } };
+    });
+    return { coaches, managers };
+  }
+
   function join(kpi, wipers) {
     const issues = [], used = new Set();
     for (const data of [kpi, wipers]) {
       for (const item of data.skipped) issues.push({ ...item, source: data.kind });
     }
+    const { coaches, managers } = teamWipers(kpi, wipers, used, issues);
     // Never match by row order or assign the same Wipers measurements twice.
-    function combine(list, identify) {
-      const left = groupBy(kpi[list], identify), right = groupBy(wipers[list], identify);
-      return kpi[list].map(item => {
-        const id = identify(item);
-        const matches = right.get(id) || [];
-        if (left.get(id).length !== 1 || matches.length > 1 || !matches.length) {
-          const reason = !matches.length ? 'No Wipers row' : 'Repeated name';
-          issues.push({ ...item, source: 'kpi', reason });
-          return { ...item, reason };
-        }
-        const match = matches[0];
-        used.add(match);
-        return { ...item, stats: { ...item.stats, ...match.stats }, wipersRow: match.row };
-      });
-    }
-    const coaches = combine('coaches', item => key(item.coach));
-    const reps = combine('reps', item => pairKey(item.coach, item.name));
+    const identify = item => pairKey(item.coach, item.name);
+    const left = groupBy(kpi.reps, identify), right = groupBy(wipers.reps, identify);
+    const reps = kpi.reps.map(item => {
+      const id = identify(item);
+      const matches = right.get(id) || [];
+      if (left.get(id).length !== 1 || matches.length !== 1) {
+        const reason = !matches.length ? 'No Wipers row' : 'Repeated name';
+        issues.push({ ...item, source: 'kpi', reason });
+        return { ...item, reason };
+      }
+      const match = matches[0];
+      used.add(match);
+      return { ...item, stats: { ...item.stats, ...match.stats }, wipersRow: match.row };
+    });
     for (const item of [...wipers.coaches, ...wipers.reps]) {
       if (!used.has(item)) issues.push({ ...item, source: 'wipers', reason: 'Unlinked Wipers row' });
     }
-    return { reps, coaches, managers: kpi.managers, issues, matched: reps.filter(r => r.wipersRow).length,
+    return { reps, coaches, managers, issues, matched: reps.filter(r => r.wipersRow).length,
       period: kpi.periods[0] || '', headers: [...kpi.headers, ...wipers.headers] };
   }
 
@@ -198,6 +289,28 @@
     return result;
   }
 
-  return { metrics, modes, defaultViews, key, parseRows, parseWorkbook, join, ranks };
+  const countFields = new Map([
+    ['Commercial Appointment Rate', ['Commercial Appointments', 'Commercial Opportunities']],
+    ['Consumer Appointment Rate', ['Consumer Appointments', 'Consumer Opportunities']],
+    ['Insurance Appointment Rate', ['Insurance Appointments', 'Insurance Opportunities']],
+    ['Email Rate', ['Email Accepted', 'Email Opportunities']],
+    ['SMS Rate', ['SMS Accepted', 'SMS Opportunities']],
+    ['ITAC Rate', ['ITAC ACCEPTED', 'ITAC OFFERED']],
+    [rate, [accepted, offered]]
+  ]);
+
+  // Pair the displayed rate with source counts, never counts inferred from a rounded rate.
+  function rateCounts(stats, header) {
+    if (header === 'Appt Rate') {
+      const parts = ['Commercial', 'Consumer', 'Insurance'].map(group =>
+        rateCounts(stats, group + ' Appointment Rate'));
+      if (parts.includes(null)) return null;
+      return [0, 1].map(i => parts.reduce((sum, part) => sum + part[i], 0));
+    }
+    const counts = countFields.get(header)?.map(h => stats[h]);
+    return counts?.every(n => Number.isSafeInteger(n) && n >= 0) ? counts : null;
+  }
+
+  return { metrics, modes, defaultViews, key, parseRows, parseWorkbook, join, ranks, rateCounts };
 });
 
