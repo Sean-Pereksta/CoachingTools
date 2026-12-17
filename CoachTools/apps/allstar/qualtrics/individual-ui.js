@@ -446,7 +446,8 @@ function individualMetricConfig(source){
   return {metric:'custom',customHeader:raw,customValueHeader:raw,customSourceMode:'column',lookbackWeeks:10,dateMode:'relative'};
 }
 function individualStatObservation(rep,source,reportDate){
-  const config=individualMetricConfig(source), selected=authoritativeLookbackSeries(rep.repKey,config,reportDate,10), item=selected.valued[selected.valued.length-1];
+  const config=individualMetricConfig(source), {end}=statRuleRange(config,reportDate);
+  const selected=authoritativeLookbackSeries(rep.repKey,config,end,10), item=selected.valued[selected.valued.length-1];
   const label=metricLabel(config.metric,config.customHeader||source);
   if(!item) return {missing:true,label,reason:`No resolved ${label} value for this representative`};
   return {missing:false,value:item.value,raw:item.value,formatted:formatMetricValue(label,item.value),label,source:item.source||source,isPercent:isPercentHeader(label)};
@@ -782,9 +783,7 @@ function individualPreflight(){
     if(!config.concern.enabled&&!config.strength.enabled&&!rule.plan?.messages?.some(m=>m.enabled)) issues.push('No Individual Message outcome enabled');
     for(const side of [config.concern,config.strength].filter(side=>side.enabled)){
       if(side.sourceType==='legacy'){
-        if(isStatRule(rule)) requireMaster('weeklyStats','Weekly Stats');
-        if(isStatCountRule(rule)) requireMaster(rule.statCount?.source||'qa','Count source');
-        if(isCoachingCorrectiveRule(rule)){ requireMaster('coaching','Documented Coaching'); if(rule.coachingCorrective?.requireChecklist) requireMaster('checklist','Checklist'); }
+        for(const key of ruleKeySources(rule))requireMaster(key,statCountSourceLabel(key));
       }
       for(const item of [side,...(side.variables||[])]){
         if(item.sourceType==='scopedReportField'){

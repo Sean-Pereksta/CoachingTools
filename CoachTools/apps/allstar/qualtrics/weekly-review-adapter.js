@@ -64,12 +64,27 @@
       goal,direction,overrideGoal,minSample:Math.max(1,Number(conf.minSample)||1),valueHeader,percentage,conf};
   }
   function rules(settings = {}) {
+    const map=reportFilesByRule();
     return state.rules.map(rule => ({...descriptor(reviewRule(rule), settings),
-      selected:matchedFiles(rule).length>0 || state.selectedOtherRuleIds.has(rule.id)}));
+      selected:map.has(rule.id) || state.selectedOtherRuleIds.has(rule.id)}));
   }
-  function matchedFiles(rule) {
-    return state.dashboardFiles.filter(file => file.status !== 'error' &&
-      (file.ruleId === rule.id || (rule.plan&&!QScore.active(rule)?reportIdentity(file.workbookName||file.fileName,file.sheetName,file.multi,file.excel,[rule]).reviewRules.length:individualRulesForFile(file).some(other => other.id === rule.id))));
+  // Use the same worksheet matches in readiness, weekly evidence and email exports.
+  // Extra sources configured only for individual messages cannot trigger a weekly rule.
+  function reportFilesByRule() {
+    const map=new Map(), reports=state.rules.filter(ruleNeedsReportFile);
+    const byId=new Map(reports.map(r=>[r.id,r]));
+    for(const file of state.dashboardFiles){
+      if(file.status==='error'||!file.rows?.length)continue;
+      const {reviewRules}=reportIdentity(file.workbookName||file.fileName,file.sheetName,file.multi,file.excel,reports);
+      const ids=new Set(reviewRules.map(r=>r.id));
+      const assigned=byId.get(file.ruleId);
+      if(assigned&&!QScore.active(assigned))ids.add(assigned.id);
+      for(const id of ids){
+        if(!map.has(id))map.set(id,[]);
+        map.get(id).push(file);
+      }
+    }
+    return map;
   }
   function fileLabel(file) {
     return [file.workbookName || file.fileName, file.sheetName].filter((v,i,a) => v && a.indexOf(v) === i).join(' / ');
@@ -299,7 +314,8 @@
     const newest = check.values?.at(-1);
     if (!newest) return gap('No eligible values for “' + check.label + '” in the saved rule date range.');
     const from = addDays(end,-6); from.setHours(0,0,0,0);
-    if (cfg.dateMode!=='fixed' && newest.date < from) return gap('No measured ' + check.label + ' in this reporting week.');
+    // QA evaluations can be intermittent. Honor the same saved lookback as Classic.
+    if (slot!=='qa' && cfg.dateMode!=='fixed' && newest.date < from) return gap('No measured ' + check.label + ' in this reporting week.');
     const isPercentage = d.percentage || isPercentHeader(check.label);
     const result = check.avg * (isPercentage ? 100 : 1);
     const below = d.overrideGoal ? (d.direction === 'lower' ? result > d.goal : result < d.goal) : check.meets;
@@ -545,11 +561,12 @@
     const rosterIndex=state.individualRosterRows?.length ? QualtricsIndividualMessages.buildRosterIndex(state.individualRosterRows) : null;
     for (const base of knownRepUniverse().values()) people.set(base.repKey,{repId:base.repKey,repName:base.repName,coach:base.coach,team:base.team});
     const tracked=Array.isArray(settings.trackedRuleIds) ? new Set(settings.trackedRuleIds) : null;
+    const reportFiles=reportFilesByRule();
     for (const saved of state.rules) {
       if(tracked&&!tracked.has(saved.id))continue;
       await checkpoint();
       const rule=reviewRule(saved);
-      const files=matchedFiles(rule);
+      const files=reportFiles.get(rule.id)||[];
       if (tracked ? !tracked.has(rule.id) : !(files.length || state.selectedOtherRuleIds.has(rule.id))) continue;
       const d=descriptor(rule,settings);
       const advanced=rule.plan?.enabled&&QScore.active(rule);
@@ -698,5 +715,5 @@
     return {observations,events,roster,readiness,exclusions,coachingSource,ruleGuidance,priorConcerns:state.history,
       legacyAppearances:state.concernHistoryLoad?.names?.length ? legacyNames() : []};
   }
-  root.WeeklyReviewAdapter={rules,evaluate,context,legacyHistory,invalidate,setReportingWeek};
+  root.WeeklyReviewAdapter={rules,reportFilesByRule,evaluate,context,legacyHistory,invalidate,setReportingWeek};
 })(window);

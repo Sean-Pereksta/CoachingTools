@@ -553,7 +553,7 @@ label{color:#526174;font-size:10.5px}input,select,textarea{border-color:#d6dee8;
             <summary><span class="sectionCopy">Live representative preview<small>Confirm the selected file rule is pulling the intended people.</small></span><span class="pill blue sectionState">Validation</span></summary>
             <div class="ruleSectionContent">
               <div class="row"><div class="sub">Check Preview only this sample to test a single sheet. Otherwise matching reports take priority. Names resolve against the four key files.</div><span class="spacer"></span><button class="btn blue" id="refreshRulePreviewBtn">Detailed Preview</button><button type="button" class="btn primary" id="sampleKeyRuleBtn">Test rule</button><button type="button" class="btn" id="fullKeyRuleBtn">Run full preview</button><button type="button" class="btn" id="cancelKeyRuleTest" hidden>Cancel test</button></div>
-              <div id="keyRuleTestResult" role="status" aria-live="polite"></div><div id="ruleNamePreview" class="previewBox empty">Add the four key files first, then build or select a rule to preview pulled names.</div>
+              <div id="keyRuleTestResult" role="status" aria-live="polite"></div><div id="ruleNamePreview" class="previewBox empty">Load the sources for your rule, then select it to preview matching names.</div>
             </div>
           </details>
 
@@ -660,7 +660,7 @@ label{color:#526174;font-size:10.5px}input,select,textarea{border-color:#d6dee8;
   <section class="view" id="view-reportfiles">
     <div class="stepBanner">
       <strong>Step 2 — Report Files</strong>
-      <span class="sub">Drop the Qualtrics dashboard/report exports here. Matching saved rules will apply automatically, and unmatched report files can be turned into a new rule set from this page.</span>
+      <span class="sub">Upload exports for report-based rules. Matching saved rules are selected automatically. For key file rules only, skip the upload and select the rules below.</span>
     </div>
     <div id="qtFileStats"></div>
     <div class="card reportConfigCard">
@@ -673,7 +673,7 @@ label{color:#526174;font-size:10.5px}input,select,textarea{border-color:#d6dee8;
       <div class="list" id="dashboardFileList" style="margin-top:12px"></div>
     </div>
     <div class="card">
-      <div class="row"><div><h2 style="margin:0">Add Other Types</h2><div class="sub">Select saved four-key-file rules to run alongside the uploaded report files. Stat Rules, Stat Count, and Documented Coaching → Corrective rules do not require a separate dashboard export.</div></div><span class="spacer"></span><button class="btn small" id="selectAllOtherRulesBtn">Select All</button><button class="btn small" id="clearOtherRulesBtn">Clear</button></div>
+      <div class="row"><div><h2 style="margin:0">Add Other Types</h2><div class="sub">Select key file rules to run on their own or alongside report files. Call Quality uses 90-day QA and needs no report upload.</div></div><span class="spacer"></span><button class="btn small" id="selectAllOtherRulesBtn">Select All</button><button class="btn small" id="clearOtherRulesBtn">Clear</button></div>
       <div id="otherRulePicker" class="otherRulePicker"></div>
     </div>
     <div class="card">
@@ -2996,6 +2996,13 @@ function renderUploadReadiness(){
 function statRuleRange(config, reportDate, forcedEnd=null){
   const end=forcedEnd instanceof Date && !isNaN(forcedEnd) ? forcedEnd : (config?.dateMode==='fixed' && parseDate(config.endDate) ? parseDate(config.endDate) : reportDate);
   const start=config?.dateMode==='fixed' && !forcedEnd && parseDate(config.startDate) ? parseDate(config.startDate) : addDays(end,-7*Math.max(1,Number(config?.lookbackWeeks||10)));
+  // QA rows include interaction times. Include the whole reporting day without
+  // mutating the date used by other rules or changing a forced coaching cutoff.
+  if(config?.metric==='callQuality'&&!forcedEnd){
+    const through=new Date(end);
+    through.setHours(23,59,59,999);
+    return {start,end:through};
+  }
   return {start,end};
 }
 function expectedWeekCount(start,end){ const keys=new Set(); for(let d=new Date(start);d<=end;d=addDays(d,1)) keys.add(weekKeyForDate(d)); return keys.size; }
@@ -3457,8 +3464,8 @@ function renderRuleNamePreview(){
   const reportDate=parseDate(els.reportDate?.value) || new Date();
   if(isCoreDataRule(rule)){
     els.ruleNamePreview.className='previewBox';
-    const missing=isStatRule(rule)?(!state.weeklyStatsRows.length&&!state.qaRows.length):isStatCountRule(rule)?!statCountSourceRows(rule.statCount?.source).length:(!state.coachingRows.length||!state.checklistRows.length);
-    els.ruleNamePreview.innerHTML=(missing?`<div class="note">Load the needed four key files to fully validate this rule.</div>`:'')+coreRulePreviewHtml(rule,reportDate);
+    const missing=ruleKeySources(rule).filter(source=>!statCountSourceRows(source).length);
+    els.ruleNamePreview.innerHTML=(missing.length?`<div class="note">Load ${missing.map(statCountSourceLabel).join(', ')} to check this rule.</div>`:'')+coreRulePreviewHtml(rule,reportDate);
     return;
   }
   const sources=previewSourceRowsForRule(rule);
@@ -3536,7 +3543,7 @@ function rowMeetsRule(row, rule){
   const logic=String(rule.criteriaLogic||'and').toLowerCase();
   return logic==='or' ? crit.some(c=>criterionPass(row,c)) : crit.every(c=>criterionPass(row,c));
 }
-function getAgentFromRow(row, rule){ return String(row[rule.agentHeader] || rowVal(row,['Agent Name','Associate Name','Representative','Rep','CSR Name','Name']) || '').trim(); }
+function getAgentFromRow(row, rule){ return String(row[rule.agentHeader] || rowVal(row,['Agent Name','Associate Name','Representative Name','Rep Name','Agent','Representative','Rep','CSR Name','Name']) || '').trim(); }
 function coachingMatchInfo(c, rule){
   if(rule?.ruleType==='coachingCorrective'){
     const matches=coachingTopicMatches(c,rule.coachingCorrective||{});
@@ -5972,6 +5979,14 @@ function simpleQualtricsRuleCoachingLabel(source){
 }
 function simpleQualtricsRuleTableHtml(rows){
   const sources=simpleQualtricsRuleSources(rows), th='border:1px solid #cbd5e1;padding:8px;text-align:left;vertical-align:top;font-size:11px;white-space:normal;overflow-wrap:anywhere', td='border:1px solid #dbe2ea;padding:8px;vertical-align:top;font-size:11px;white-space:normal;overflow-wrap:anywhere;word-break:normal;line-height:1.4';
+  if(state.report?.coachingUnavailable){
+    const headings=['Rule','Breakdown','Representatives identified'].map(label=>'<th style="'+th+'">'+label+'</th>').join('');
+    const body=sources.map(source=>{
+      const names=simpleQualtricsAnnotatedNames(source,new Set(),false);
+      return '<tr><td style="'+td+'">'+esc(source.dataSource||source.ruleTitle)+'</td><td style="'+td+'">'+simpleQualtricsRuleDescription(source)+'</td><td style="'+td+'">'+simpleQualtricsNamesHtml(names)+'</td></tr>';
+    }).join('');
+    return '<table style="width:100%;border-collapse:collapse"><thead><tr>'+headings+'</tr></thead><tbody>'+body+'</tbody></table>';
+  }
   const body=sources.map(function(source){
     const coachedKeys=simpleQualtricsCoachedRepKeys(source);
     const coached=simpleQualtricsAnnotatedNames(source,coachedKeys,true);
@@ -6099,13 +6114,14 @@ function simpleQualtricsIdentifiedMeta(count){
   return bands.slice().reverse().find(band=>Number(count)>=band.min)||bands[0];
 }
 function simpleQualtricsCoachingClarifierHtml(){
+  if(state.report?.coachingUnavailable)return '<p><strong>Coaching history unavailable.</strong> These representatives matched the selected rules. Verify recent coaching before following up.</p>';
   return '<div style="margin:8px 0;padding:9px 11px;border:1px solid #cbd5e1;border-left:4px solid #2563eb;border-radius:8px;background:#f8fafc;color:#334155;font-size:11px;line-height:1.45"><strong>About These Coaching Insights</strong><div>This section is not intended to measure whether coaching is occurring overall. It identifies specific performance areas where representatives are showing lower results so leaders can better focus coaching attention and maximize the impact of their approach.</div></div>';
 }
 function simpleQualtricsIdentifiedLegendHtml(){
   return '<div style="margin-top:7px;font-size:10px;color:#334155"><strong>Team strength</strong><br>'+[0,5,10,15,20].map(function(count){const band=simpleQualtricsIdentifiedMeta(count);return '<span style="display:inline-block;white-space:nowrap;margin:2px 3px 2px 0;padding:2px 5px;border-radius:4px;background:'+band.background+';color:'+band.color+';border:1px solid '+band.color+'">'+band.label+'</span>';}).join('')+'</div>';
 }
 function simpleQualtricsCoachOverviewHtml(rows){
-  const coverage=urgencyCoachingCoverage(rows||[]), reps=new Set((rows||[]).map(function(row){ return row.repKey; }).filter(Boolean)), needs=simpleQualtricsTopNeeds(rows), stories=simpleQualtricsSuccessStories(rows);
+  const coverage=urgencyCoachingCoverage(rows||[]), reps=new Set((rows||[]).map(function(row){ return row.repKey; }).filter(Boolean)), needs=state.report?.coachingUnavailable?[]:simpleQualtricsTopNeeds(rows), stories=simpleQualtricsSuccessStories(rows);
   const meta=simpleQualtricsRateMeta(coverage), identified=simpleQualtricsIdentifiedMeta(reps.size), cards=[];
   cards.push('<td valign="top" style="border:1px solid #dbe2ea;border-top:5px solid '+meta.color+';border-radius:10px;padding:10px;background:'+meta.background+'"><div style="font-size:10px;color:#475569;font-weight:1000;text-transform:uppercase">Overall Coaching Rate</div><div style="font-size:26px;font-weight:1000;color:'+meta.color+';margin-top:4px">'+meta.text+'</div></td>');
   cards.push('<td valign="top" style="border:1px solid #dbe2ea;border-top:5px solid '+identified.color+';border-radius:10px;padding:10px;background:'+identified.background+'"><div style="font-size:10px;color:#475569;font-weight:1000;text-transform:uppercase">Representatives Identified</div><div style="font-size:26px;font-weight:1000;color:'+identified.color+';margin-top:4px">'+reps.size+'</div>'+simpleQualtricsIdentifiedLegendHtml()+'</td>');
@@ -6192,8 +6208,9 @@ async function calculateOpportunityReport(weekly=null){
   const coachRenameGeneration=Number(state.allStarCoachRenameGeneration||0);
   const reportInputsCurrent=()=>evaluationRevision===(state.evaluationRevision||0)&&sourceIndexes===state.indexes&&coachRenameGeneration===Number(state.allStarCoachRenameGeneration||0)&&weeklyFilterRunRevision===(Number(state.weeklyStatsFilterRevision)||0)&&weeklyFilterRunSignature===JSON.stringify({filter:currentWeeklyStatsFilter(),date:els.reportDate?.value})&&weeklyStatsRunIndex===state.indexes?.weeklyByRep&&(!weekly||weekly.current());
   const performanceStarted=performance.now(), performanceTimings={}, performanceMark=(label,started)=>{ performanceTimings[label]=performance.now()-started; };
-  let files=weekly?.files || state.dashboardFiles;
-  if(!weekly&&state.rules.some(r=>r.plan?.enabled)){
+  const selectedSheets=weekly?.files || globalThis.WeeklyFlow?.reportSheets();
+  let files=selectedSheets || state.dashboardFiles;
+  if(!selectedSheets&&state.rules.some(r=>r.plan?.enabled)){
     files=files.flatMap(file=>{
       const list=state.rules.filter(r=>QScore.active(r)&&QScore.mapped(r,file));
       const original=state.rules.find(r=>r.id===file.ruleId)||matchRuleForFile(file.fileName);
@@ -6381,7 +6398,7 @@ async function calculateOpportunityReport(weekly=null){
   for(const arr of byCoach.values()) arr.sort((a,b)=>b.concernScore-a.concernScore || ((b.history?.dateCount||0)-(a.history?.dateCount||0)));
   const alarmSortedByCoach = new Map([...byCoach.entries()].sort((a,b)=>compareAlarmStats(summaryStats(a[1],reportDate,teamPopulationByCoach),summaryStats(b[1],reportDate,teamPopulationByCoach)) || String(a[0]).localeCompare(String(b[0]))));
   if(weeklyFilterRunRevision!==(Number(state.weeklyStatsFilterRevision)||0)||weeklyFilterRunSignature!==JSON.stringify({filter:currentWeeklyStatsFilter(),date:els.reportDate?.value})||weeklyStatsRunIndex!==state.indexes?.weeklyByRep){ markWeeklyStatsFilterResultsStale(); setProgress(null); toast('Weekly Stats, filter settings, or report date changed. Generate the report again.'); return; }
-  const report={ runId:uid(), reportDate:ymd(reportDate), generatedAt:new Date().toISOString(), unmatched, flagged, allFlagged:audienceFlagged, byCoach:alarmSortedByCoach, byCoachAll, teamPopulationByCoach, followUpWatchlist:followUpWatchlist.filter(function(item){ return reportAudienceAllowsCoach(item.coach,audience); }), excludedCoaches, minPeople, urgencyCatalog:buildUrgencyCatalog(selectedCoreRules,files), audience:{...audience,label:reportAudienceLabel(audience)}, audienceExcludedRecords:allFlagged.length-audienceFlagged.length, hireDateFilter:normalizeHireDateSettings(hireCfg), hireDateExcludedRecords:hireDateExcluded.length, hireDateExcludedPeople:new Set(hireDateExcluded.map(r=>r.repKey)).size, weeklyStatsFilter:currentWeeklyStatsFilter(), weeklyStatsExcludedPeople:new Set(weeklyStatsExcluded.map(r=>r.repKey)).size };
+  const report={ coachingUnavailable:!files.length&&!state.coachingRows?.length, runId:uid(), reportDate:ymd(reportDate), generatedAt:new Date().toISOString(), unmatched, flagged, allFlagged:audienceFlagged, byCoach:alarmSortedByCoach, byCoachAll, teamPopulationByCoach, followUpWatchlist:followUpWatchlist.filter(function(item){ return reportAudienceAllowsCoach(item.coach,audience); }), excludedCoaches, minPeople, urgencyCatalog:buildUrgencyCatalog(selectedCoreRules,files), audience:{...audience,label:reportAudienceLabel(audience)}, audienceExcludedRecords:allFlagged.length-audienceFlagged.length, hireDateFilter:normalizeHireDateSettings(hireCfg), hireDateExcludedRecords:hireDateExcluded.length, hireDateExcludedPeople:new Set(hireDateExcluded.map(r=>r.repKey)).size, weeklyStatsFilter:currentWeeklyStatsFilter(), weeklyStatsExcludedPeople:new Set(weeklyStatsExcluded.map(r=>r.repKey)).size };
   if(coachRenameGeneration!==Number(state.allStarCoachRenameGeneration||0)){setProgress(null);return;}
   if(weekly){
     if(!reportInputsCurrent()||initialSignature!==emailEvaluationSignature())throw Error('The source files changed. Generate the weekly report again.');
@@ -7250,14 +7267,7 @@ function renderEmailWorkflowStatus(){
   globalThis.WeeklyFlow?.schedule();
   const uploads=state.dashboardFiles||[], files=uploads.filter(file=>file.status==='matched'&&file.rows?.length), rules=(state.rules||[]).filter(rule=>isCoreDataRule(rule)&&state.selectedOtherRuleIds?.has(rule.id));
   const missing=new Set(), hasSource=source=>!!(state.masterRows?.[source]?.length||state[`${source}Rows`]?.length);
-  for(const rule of rules){
-    if(rule.ruleType==='statRule'){ const source=rule.statRule?.metric==='callQuality'?'qa':'weeklyStats'; if(!hasSource(source)) missing.add(source); }
-    if(rule.ruleType==='statCount'){ const source=rule.statCount?.source||'qa'; if(!hasSource(source)) missing.add(source); }
-    if(rule.ruleType==='coachingCorrective'){
-      if(!hasSource('coaching')) missing.add('coaching');
-      if(rule.coachingCorrective?.requireChecklist&&!hasSource('checklist')) missing.add('checklist');
-    }
-  }
+  for(const source of rules.flatMap(ruleKeySources))if(!hasSource(source))missing.add(source);
   const ready=!!(files.length||rules.length)&&files.length===uploads.length&&!missing.size;
   if(els.emailDataStatus){
     const labels={qa:'QA',weeklyStats:'Weekly Stats',coaching:'Documented Coaching',checklist:'Checklist'};
@@ -7270,12 +7280,22 @@ function renderEmailWorkflowStatus(){
   if(els.saveHistoryBtn) els.saveHistoryBtn.disabled=!state.report||!!state.report.historySaved||!!state.emailWorkflowRunning;
   for(const id of ['reviewReportBtn','exportEmailCoachingNeedsBtn']) if(els[id]) els[id].disabled=!!state.emailWorkflowRunning||!!state.individualReviewRun||!!state.individualCoachingExportRun;
 }
+function ruleKeySources(rule){
+  const metricSource=metric=>metric==='callQuality'?'qa':'weeklyStats';
+  if(rule.ruleType==='statRule')return [metricSource(rule.statRule?.metric)];
+  if(rule.ruleType==='statCount')return [rule.statCount?.source||'qa'];
+  if(rule.ruleType!=='coachingCorrective')return [];
+  const cfg=rule.coachingCorrective||{}, sources=['coaching'];
+  if(cfg.requireChecklist)sources.push('checklist');
+  if(cfg.buildUp?.enabled)sources.push(metricSource(cfg.buildUp.metric));
+  return sources;
+}
 function emailEvaluationSignature(){
   const controls=['reportDate','globalCoachLookback','historyWindowDays','historySortWeight','impactRecentLookbackDays','minTeamReportReps'];
   return JSON.stringify({
     controls:controls.map(id=>els[id]?.value),weekly:currentWeeklyStatsFilter(),audience:currentReportAudience(),
     sources:state.keySlotInfo,scope:state.allStarScope,files:state.dashboardFiles.map(file=>[file.id,file.ruleId,file.fileName,file.rows?.length]),
-    rules:QualtricsWorkflow.fingerprint(state.rules.filter(rule=>state.selectedOtherRuleIds.has(rule.id)||state.dashboardFiles.some(file=>file.ruleId===rule.id||(!file.ruleId&&rule.baseName&&file.fileName.toLowerCase().includes(rule.baseName.toLowerCase()))))),selected:[...state.selectedOtherRuleIds].sort(),
+    rules:QualtricsWorkflow.fingerprint(globalThis.WeeklyFlow?.selected()||state.rules.filter(rule=>state.selectedOtherRuleIds.has(rule.id)||state.dashboardFiles.some(file=>file.ruleId===rule.id||(!file.ruleId&&rule.baseName&&file.fileName.toLowerCase().includes(rule.baseName.toLowerCase()))))),selected:[...state.selectedOtherRuleIds].sort(),
     settings:[state.reportSettings.orderEnabled,state.reportSettings.weightsEnabled,...[
       ...state.dashboardFiles.map(file=>reportItemKeyForFile(file)),
       ...state.rules.filter(rule=>state.selectedOtherRuleIds.has(rule.id)).map(rule=>reportItemKeyForRule(rule))
