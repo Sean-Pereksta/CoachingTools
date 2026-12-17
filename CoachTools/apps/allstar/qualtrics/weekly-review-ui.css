@@ -284,3 +284,22 @@ body.qt-flow {
 .qpExtras .qpAdd{display:block;line-height:1.35}
 
 .individualRuleGrid .individualSide{padding-bottom:20px}
+
+/* Direct cross-file comparisons share the width of the rule editor. */
+.qpDirect{border:1px solid #cbdced;padding:12px;border-radius:10px;background:white;min-width:0;margin:4px 0}
+.qpDirectTitle{font-size:12px;font-weight:700;color:#225597}
+.qpSourceStatus{color:#526d88;font-size:12px;line-height:1.5}
+.qpDirect .qpRow{margin:7px 0}
+.qpDirect .qpRow:last-child{margin-bottom:0}
+.qpDirect .qpRow>label{flex:1 1 155px}
+.qpSummary{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.qpSummary>div:first-child{flex:1 1 170px}
+.qpSummary small,.qpSummary b{display:block;line-height:1.5}
+.qpSummary small{font-size:12px;color:#4b6682}
+.qpSummary .qpRow{margin:0;gap:3px}
+.qpSummary .btn{padding:6px 8px}
+.qpNested{border-left:3px solid #7a9ec4;padding:3px 0 5px 12px;margin-block:6px}
+.qpJoin{font-size:11px;color:#225597;font-weight:700;margin:5px 10px}
+.qpAdvanced{margin-top:14px;border-top:1px solid #d7e3f1;padding-top:6px}
+.qpAdvanced>summary{font-size:14px}
+.qpAdvanced:not([open])>:not(summary),#qpSources:not([open])>:not(summary){display:none!important}

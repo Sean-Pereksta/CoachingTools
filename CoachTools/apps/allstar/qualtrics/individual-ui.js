@@ -492,10 +492,10 @@ function individualLegacyObservation(rep,rule,reportDate,cache,context){
   if(!cache.has(rule.id)){
     const map=new Map(), add=(base,observation)=>{ if(base?.repKey) map.set(base.repKey,Object.assign({missing:false,matched:true,label:rule.title,score:1},observation||{})); };
     if(rule.plan?.enabled&&QScore.active(rule)){
-      const target=rule.plan.metrics.find(m=>m.id===rule.plan.target);
+      const target=rule.plan.metrics.find(m=>m.id===QScore.targetFor(rule.plan).id);
       for(const person of context.scopeIndex.representatives){
         const x=QScore.evaluate(rule,context.planIndex||{result:new Map()},person.repKey,reportDate);
-        if(x.pass)add(person,{value:x.value,raw:x.value,formatted:x.tokens.get(target.name),label:target.name,score:x.score});
+        if(x.pass)add(person,{value:x.value,raw:x.value,formatted:x.displayValue,label:target?.name||rule.title,score:x.score});
       }
     }else if(isStatRule(rule)) for(const repItem of context.scopeIndex.representatives){ const check=evaluateStatRuleForRep(repItem.repKey,rule.statRule,reportDate); if(check.meets) add(repItem,individualLegacyRecordValue(rule,{check})); }
     else if(isStatCountRule(rule)) for(const base of buildStatCountRecords(rule,reportDate)) add(base,individualLegacyRecordValue(rule,base));

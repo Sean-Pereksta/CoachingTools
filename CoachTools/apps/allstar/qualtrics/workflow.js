@@ -103,8 +103,53 @@ globalThis.QScore=(()=>{
   'use strict';
   const norm=v=>String(v??'').trim().toLowerCase(), finite=Number.isFinite;
   const active=r=>r?.plan?.enabled && r.ruleType==='multiHeader';
-  const matches=(m,f)=>!!norm(m.book)&&norm(f.workbookName||f.fileName).includes(norm(m.book))&&(!m.sheet||norm(f.sheetName)===norm(m.sheet));
+  // New rows use partial, case-insensitive matches. Legacy worksheet mappings
+  // keep their original exact binding until the source is edited.
+  const headers=f=>f.headers||Object.keys(f.rows?.[0]||{});
+  const clean=v=>norm(v).replace(/\s+/g,' ');
+  const agentNames=['agent name','associate name','rep name','representative name','employee name','representative','agent','rep','csr name','name','employee','associate'];
+  const column=(m,f)=>headers(f).find(h=>h===m.column)??headers(f).find(h=>clean(h)===clean(m.column));
+  const repColumn=(m,f)=>headers(f).find(h=>clean(h)===clean(m.agent||'Agent Name'))||headers(f).find(h=>agentNames.includes(clean(h)));
+  const operators={lt:'Less than',lte:'Less than or equal to',gt:'Greater than',gte:'Greater than or equal to',eq:'Equals',neq:'Does not equal',between:'Between',outside:'Not between',contains:'Contains',notContains:'Does not contain',blank:'Is blank',notBlank:'Is not blank'};
+  const rangeOp=op=>op==='between'||op==='outside';
+  const unary=op=>op==='blank'||op==='notBlank';
+  const sourceMode=m=>m.matchBy||(m.sheet?'both':'file');
+  function sourceReady(m){
+    const mode=sourceMode(m);
+    return !!((mode==='sheet'||norm(m.book))&&(mode==='file'||norm(m.sheet)));
+  }
+  function matches(m,f){
+    if(!sourceReady(m))return false;
+    const mode=sourceMode(m);
+    return (mode==='sheet'||norm(f.workbookName||f.fileName).includes(norm(m.book)))&&
+      (mode==='file'||(m.matchBy?norm(f.sheetName).includes(norm(m.sheet)):norm(f.sheetName)===norm(m.sheet)));
+  }
+  const uses=(m,f)=>matches(m,f)&&(!m.matchBy||!m.column||column(m,f)!=null);
+  // Workbook intake asks for matches before any sheet headers have been read.
   const mapped=(r,f)=>r.plan?.metrics?.some(m=>m.kind==='field'&&matches(m,f));
+  const leaves=g=>g.items.flatMap(c=>c.items?leaves(c):[c]);
+  function validCondition(c){
+    if(!Object.hasOwn(operators,c.op))return false;
+    if(unary(c.op))return true;
+    if(!norm(c.value))return false;
+    if(['eq','neq','contains','notContains'].includes(c.op))return true;
+    return number(c.value)!=null&&(!rangeOp(c.op)||number(c.value2)!=null);
+  }
+  // No configuration is needed to show a measured threshold in the weekly report.
+  // A compound OR, text or range rule has no single numeric goal.
+  function targetFor(p){
+    if(!p.autoTarget)return {id:p.target,goal:number(p.goal),direction:p.direction};
+    const simple=g=>g.items.length&&(!g.items.slice(1).length||g.logic!=='or')&&g.items.every(c=>!c.items||simple(c));
+    const items=p.mode==='points'||!simple(p.filter)?[]:leaves(p.filter);
+    const c=items.find(c=>['lt','lte'].includes(c.op))||items.find(c=>['gt','gte'].includes(c.op));
+    return c?{id:c.metric,goal:number(c.value),direction:c.op.startsWith('gt')?'lower':'higher'}:
+      {id:'',goal:0,direction:'lower',flag:true};
+  }
+  function inferPercent(m,c){
+    return (rangeOp(c.op)?[c.value,c.value2]:[c.value]).some(v=>String(v??'').includes('%'))||
+      (typeof isPercentHeader==='function'?isPercentHeader(m.column):/%|percent|rate\b/i.test(m.column));
+  }
+
   const number=(v,pct=false)=>{
     const s=norm(v).replace(/,/g,'');
     if(!s || !/^[+-]?(?:\d+\.?\d*|\.\d+)%?$/.test(s))return null;
@@ -119,19 +164,36 @@ globalThis.QScore=(()=>{
     if(m.range==='previous')return [back(13),back(7)];
     return [back((m.range==='days'?+m.days:7)-1),day(end)];
   }
+  function enabledMetrics(p,scoring){
+    if(!p.metrics.some(m=>m.matchBy))return p.metrics;
+    const refs=new Set();
+    if(scoring&&p.mode!=='points')for(const c of leaves(p.filter))refs.add(c.metric);
+    if((scoring||p.scoreMessages)&&p.mode!=='conditions')for(const c of p.points)refs.add(c.metric);
+    if(!p.autoTarget)refs.add(p.target);
+    refs.add(p.rank);
+    for(const msg of p.messages||[])if(msg.enabled){
+      for(const c of leaves(msg.filter))refs.add(c.metric);
+      for(const m of p.metrics)if(msg.body?.includes('{'+m.name+'}'))refs.add(m.id);
+    }
+    for(const m of p.metrics)if(m.kind==='formula'){refs.add(m.left);refs.add(m.right);}
+    return p.metrics.filter(m=>!m.matchBy||refs.has(m.id));
+  }
   function issue(p,files,scoring=true){
     const ids=new Set(),names=new Set(['score','firstname','coach']);
-    for(const m of p.metrics){
+    for(const m of enabledMetrics(p,scoring||p.enabled)){
       if(!norm(m.name)||names.has(norm(m.name))||/[{}]/.test(m.name))return 'Use a distinct label for each measure.';
       names.add(norm(m.name));
       if(m.kind==='field'){
-        const tabs=files.filter(f=>matches(m,f));
-        if(!tabs.length)return 'Missing source for '+m.name;
-        if(new Set(tabs.map(f=>f.sheetName)).size>1&&!m.sheet)return 'Choose a sheet for '+m.name;
+        if(!sourceReady(m))return 'Enter the file or sheet name for '+m.name+'.';
+        if(!norm(m.column))return 'Choose a header for '+m.name+'.';
+        const tabs=files.filter(f=>uses(m,f));
+        if(!tabs.length)return files.some(f=>matches(m,f))?'Header not found: '+m.column:'Missing source for '+m.name;
+        if(!m.matchBy&&new Set(tabs.map(f=>f.sheetName)).size>1&&!m.sheet)return 'Choose a sheet for '+m.name;
         const dated=p.windows&&m.range!=='all';
         if(dated&&m.range==='custom'&&(!parseDate(m.from)||!parseDate(m.to)||m.from>m.to))return 'Check dates for '+m.name;
         if(dated&&m.range==='days'&&!(+m.days>0))return 'Enter days for '+m.name;
-        for(const key of [m.column,m.agent,...(dated?[m.date]:[])]){
+        if(m.matchBy&&tabs.some(f=>!repColumn(m,f)))return 'Check the representative header for '+m.name+' under Advanced settings.';
+        for(const key of [...(m.matchBy?[]:[m.column,m.agent]),...(dated?[m.date]:[])]){
           if(!key||tabs.some(f=>!(f.headers||Object.keys(f.rows[0]||{})).includes(key)))return 'Check '+(key||'column')+' for '+m.name;
         }
       }else if(m.kind==='formula'&&(!ids.has(m.left)||(!ids.has(m.right)&&!m.constant)))return 'Choose earlier measures for '+m.name;
@@ -139,11 +201,11 @@ globalThis.QScore=(()=>{
     }
     if(!scoring)return '';
     if(p.limit!==''&&(!Number.isInteger(+p.limit)||+p.limit<=0))return 'Enter a positive whole number of Vitals or leave blank.';
-    if(!ids.has(p.target))return 'Select a coaching measure.';
-    if(number(p.goal)==null)return 'Enter a target goal in points (15 for 15%).';
-    const bad=g=>!g.items.length||g.items.some(c=>c.items?bad(c):!ids.has(c.metric)||number(c.value)==null);
+    if(!p.autoTarget&&!ids.has(p.target))return 'Select a coaching measure.';
+    if(!p.autoTarget&&number(p.goal)==null)return 'Enter a target goal in points (15 for 15%).';
+    const bad=g=>!g.items.length||g.items.some(c=>c.items?bad(c):!ids.has(c.metric)||!validCondition(c));
     if(p.mode!=='points'&&bad(p.filter))return 'Complete the qualification conditions.';
-    if(p.mode!=='conditions'&&(!p.points.length||p.points.some(c=>!ids.has(c.metric)||number(c.value)==null||number(c.points)==null)||number(p.minimum)==null))return 'Complete the point conditions and minimum.';
+    if(p.mode!=='conditions'&&(!p.points.length||p.points.some(c=>!ids.has(c.metric)||!validCondition(c)||number(c.points)==null)||number(p.minimum)==null))return 'Complete the point conditions and minimum.';
     return '';
   }
   function add(index,file,raw,id){
@@ -156,11 +218,12 @@ globalThis.QScore=(()=>{
     const result=new Map(), people=new Map(), byName=new Map();
     let count=0;
     for(const file of files){
-      const sources=rules.flatMap(r=>r.plan?.metrics||[]).filter(m=>matches(m,file));
+      const sources=rules.flatMap(r=>r.plan?.metrics||[]).filter(m=>uses(m,file));
       if(!sources.length)continue;
+      const who=repColumn(sources[0],file)||sources[0].agent;
       for(const raw of file.rows||[]){
         if(++count%400===0)await checkpoint();
-        const name=raw[sources[0].agent]||individualReportRepresentative(raw,{agentHeader:sources[0].agent});
+        const name=raw[who]||(typeof individualReportRepresentative==='function'&&individualReportRepresentative(raw,{agentHeader:who}));
         const id=resolveIdentityFromRow(raw,name);
         if(!id.key||!name||(!id.stable&&typeof isLikelyFullName==='function'&&!isLikelyFullName(name)))continue;
         const key=repKey(name);
@@ -184,11 +247,15 @@ globalThis.QScore=(()=>{
   function field(m,ctx,key,end,windows){
     const vals=[],range=windows&&m.range!=='all'?windowFor(m,end):null;
     for(const [file,map] of ctx.result){
-      if(!matches(m,file))continue;
+      if(!uses(m,file))continue;
+      const header=m.matchBy?column(m,file):m.column;
       for(const row of map.get(key)||[]){
         const d=m.date?parseDate(row[m.date]):null;
         if(range&&(!d||d<range[0]||new Date(d.getFullYear(),d.getMonth(),d.getDate()).getTime()>range[1]))continue;
-        const value=number(row[m.column],m.pct);
+        const raw=row[header];
+        let value=number(raw,m.pct);
+        // A real row with an empty cell is different from an absent representative.
+        if(value==null&&m.matchBy&&m.agg==='last')value=String(raw??'').trim();
         if(value!=null)vals.push({value,time:d?.getTime()||0});
       }
     }
@@ -199,9 +266,22 @@ globalThis.QScore=(()=>{
     return m.agg==='sum'?total:total/vals.length;
   }
   function compare(a,c){
-    const b=number(c.value);
-    if(!finite(a)||b==null)return null;
-    return ({lt:a<b,lte:a<=b,gt:a>b,gte:a>=b,eq:a===b,neq:a!==b})[c.op]??null;
+    if(a==null)return null;
+    const s=norm(a),op=c.op;
+    if(unary(op))return op==='blank'?!s:!!s;
+    if(!s||!validCondition(c))return null;
+    if(op==='contains'||op==='notContains')return s.includes(norm(c.value))===(op==='contains');
+    const b=number(c.value),x=finite(a)?a:number(a);
+    if(op==='eq'||op==='neq'){
+      const equal=x!=null&&b!=null?Math.abs(x-b)<1e-8:s===norm(c.value);
+      return op==='eq'?equal:!equal;
+    }
+    if(x==null||b==null)return null;
+    if(rangeOp(op)){
+      const end=number(c.value2);
+      return (x>=Math.min(b,end)&&x<=Math.max(b,end))===(op==='between');
+    }
+    return ({lt:x<b,lte:x<=b,gt:x>b,gte:x>=b})[op]??null;
   }
   function group(g,values){
     if(!g.items?.length)return null;
@@ -211,7 +291,7 @@ globalThis.QScore=(()=>{
   }
   function evaluate(rule,ctx,key,end){
     const p=rule.plan,values=new Map(),tokens=new Map(),audit=[];
-    for(const m of p.metrics){
+    for(const m of enabledMetrics(p,p.enabled)){
       let v=null;
       if(m.kind==='field')v=field(m,ctx,key,end,p.windows);
       else if(m.kind==='coaching'){
@@ -221,11 +301,11 @@ globalThis.QScore=(()=>{
         const a=values.get(m.left),b=m.constant?number(m.constant):values.get(m.right);
         if(finite(a)&&finite(b))v=({add:a+b,sub:a-b,mul:a*b,div:b?a/b:null,rate:b?100*a/b:null})[m.op];
       }
-      v=finite(v)?Math.round(v*1e8)/1e8:null;
+      v=finite(v)?Math.round(v*1e8)/1e8:typeof v==='string'?v:null;
       values.set(m.id,v);
-      const display=v==null?null:String(+v.toFixed(2))+(m.pct||m.op==='rate'?'%':'');
+      const display=v==null?null:typeof v==='string'?v:String(+v.toFixed(2))+(m.pct||m.op==='rate'?'%':'');
       tokens.set(m.name,display);
-      audit.push(m.name+' '+(display??'unavailable'));
+      audit.push(m.name+' '+(display===''?'(blank)':display??'unavailable'));
     }
     const gate=p.mode==='points'?true:group(p.filter,values);
     let score=0;
@@ -237,15 +317,18 @@ globalThis.QScore=(()=>{
       if(pass){score+=Number(c.points);if(c.band)bands.add(c.band);audit.push((+c.points>=0?'+':'')+c.points+' pts');}
     }
     if(p.mode!=='conditions')tokens.set('Score',score);
-    const value=values.get(p.target),missing=gate==null||score==null||!finite(value);
-    const pass=!missing&&gate&&(p.mode==='conditions'||score>=+p.minimum);
-    const goal=number(p.goal),gap=Math.max(0,(goal-value)*(p.direction==='lower'?-1:1));
-    return {values,tokens,audit,score,pass,missing,value,goal,severity:p.mode==='conditions'?gap/Math.max(1,Math.abs(goal)):score/Math.max(1,Math.abs(+p.minimum))};
+    const target=targetFor(p),qualified=!!gate&&(p.mode==='conditions'||score>=+p.minimum);
+    const value=target.flag?Number(qualified):values.get(target.id);
+    const missing=gate==null||score==null||!finite(value);
+    const pass=!missing&&qualified;
+    const goal=target.goal,gap=Math.max(0,(goal-value)*(target.direction==='lower'?-1:1));
+    const displayValue=target.flag?(missing?'Unavailable':pass?'Matched':'Cleared'):tokens.get(p.metrics.find(m=>m.id===target.id)?.name);
+    return {values,tokens,audit,score,pass,missing,value,displayValue,goal,severity:p.mode==='conditions'?gap/Math.max(1,Math.abs(goal)):score/Math.max(1,Math.abs(+p.minimum))};
   }
   function description(p){
     const names=new Map(p.metrics.map(m=>[m.id,m.name]));
-    const op={lt:'<',gt:'>',lte:'≤',gte:'≥',eq:'=',neq:'≠'};
-    const show=c=>c.items?'('+c.items.map(show).join(c.logic==='or'?' OR ':' AND ')+')':(names.get(c.metric)||'?')+' '+op[c.op]+' '+c.value;
+    const op={...operators,lt:'<',gt:'>',lte:'≤',gte:'≥',eq:'=',neq:'≠'};
+    const show=c=>c.items?'('+c.items.map(show).join(c.logic==='or'?' OR ':' AND ')+')':(names.get(c.metric)||'?')+' '+op[c.op]+(unary(c.op)?'':' '+c.value)+(rangeOp(c.op)?' and '+c.value2:'');
     return [p.mode!=='points'?show(p.filter):'',p.mode!=='conditions'?'Score ≥ '+p.minimum+' · '+p.points.map(c=>show(c)+' ('+c.points+' pts)').join(', '):''].filter(Boolean).join(' AND ');
   }
   function ordering(rule,e){
@@ -311,18 +394,19 @@ globalThis.QScore=(()=>{
       }
     }
   }
-  return {trigger,apply,description,active,mapped,matches,issue,index,evaluate,compare,group,ordering,tiers,bucketInfo,number};
+  return {headers,column,repColumn,operators,rangeOp,unary,sourceMode,sourceReady,validCondition,targetFor,inferPercent,leaves,trigger,apply,description,active,mapped,matches,issue,index,evaluate,compare,group,ordering,tiers,bucketInfo,number};
 })();
 
 // One draft, rendered next to the matching, placement and message settings it extends.
 globalThis.QPlan=(()=>{
   'use strict';
   let p,id,dirty=false,revision=0;
+  let editing=new Set(),advancedOpen=false,sourcesOpen=false;
   const byId=name=>document.getElementById(name);
   const clone=x=>JSON.parse(JSON.stringify(x));
   const group=()=>({logic:'and',items:[]});
   const condition=()=>({metric:p.metrics[0]?.id||'',op:'lt',value:'',points:'10',band:''});
-  const fresh=()=>({metrics:[],messages:[],points:[],filter:group(),priority:'3',limit:'',rank:'balanced',mode:'conditions',minimum:'60',direction:'higher',goal:'',target:''});
+  const fresh=()=>({autoTarget:true,metrics:[],messages:[],points:[],filter:group(),priority:'3',limit:'',rank:'balanced',mode:'conditions',minimum:'60',direction:'higher',goal:'',target:''});
   const modes={conditions:'Conditions',points:'Weighted points',hybrid:'Conditions + points'};
   const scoring=()=>!!p?.enabled&&els.ruleType?.value==='multiHeader';
   const sentence=()=>scoring()?'Multi-file scoring · '+(QScore.description(p).replace(/\(\)/g,'Add a condition')||'Choose your measures'):'';
@@ -338,6 +422,7 @@ globalThis.QPlan=(()=>{
   function load(rule){
     if(typeof document==='undefined'||!byId('qPlan'))return;
     id=rule?.id;p=clone(rule?.plan||fresh());dirty=!!rule?.plan;revision++;
+    editing=new Set();advancedOpen=false;sourcesOpen=false;
     byId('qTest').replaceChildren();
     draw();
   }
@@ -369,6 +454,7 @@ globalThis.QPlan=(()=>{
   }
   function draw(){
     if(!p)return;
+    if(byId('qpAdvanced')&&id===state.currentRuleId){advancedOpen=byId('qpAdvanced').open;sourcesOpen=byId('qpSources')?.open;}
     const bindings=[],actions=[],files=state.dashboardFiles.filter(f=>f.status!=='error');
     const e=s=>esc(String(s??''));
     const options=(items,v)=>Object.entries(items).map(([key,name])=>'<option value="'+e(key)+'" '+(String(v)===key?'selected':'')+'>'+e(name)+'</option>').join('');
@@ -392,8 +478,8 @@ globalThis.QPlan=(()=>{
     const build=(g,opts,depth=0)=>box(row(field(g,'logic','Match',{and:'All · AND',or:'Any · OR'}),button('+ Condition',()=>g.items.push(condition())),depth<5?button('+ Group',()=>g.items.push(group())):'')+
       g.items.map(c=>c.items?build(c,opts,depth+1)+remove(g.items,c):row(cond(c,opts),remove(g.items,c))).join(''));
     const columns=m=>{
-      const tabs=files.filter(f=>QScore.matches({...m,sheet:''},f));
-      return {sheets:tabs.map(f=>f.sheetName),headers:tabs.filter(f=>QScore.matches(m,f)).flatMap(f=>f.headers||[])};
+      const tabs=files.filter(f=>QScore.sourceMode(m)==='sheet'||!m.book||QScore.matches({...m,matchBy:'file'},f));
+      return {sheets:tabs.map(f=>f.sheetName),headers:tabs.filter(f=>QScore.matches(m,f)).flatMap(f=>QScore.headers(f))};
     };
     const metric=(m,i)=>{
       const {sheets,headers}=columns(m),previous=measures(p.metrics.slice(0,i));
@@ -411,6 +497,134 @@ globalThis.QPlan=(()=>{
       p.metrics.push({kind,id:uid(),name:'Measure '+n,book:'',sheet:'',agent:els.ruleAgentHeader.value||'Agent Name',column:'',range:'all',agg:'last',op:kind==='formula'?'rate':'',left:'',right:''});
       if(p.metrics.length===1)p.target=p.metrics[0].id;
       return 'qpMeasure'+(p.metrics.length-1);
+    }
+    // Each row edits its own source in place. Metric IDs remain stable for messages,
+    // saved reports and formulas, but users do not need to create a measure first.
+    const sourceTypes={file:'File name',sheet:'Sheet name',both:'File and sheet name'};
+    const shortOp={...QScore.operators,lt:'<',lte:'≤',gt:'>',gte:'≥',eq:'=',neq:'≠'};
+    const findMetric=c=>p.metrics.find(m=>m.id===c.metric);
+    const allRows=()=>[...QScore.leaves(p.filter),...p.points];
+    const hasRef=m=>allRows().some(c=>c.metric===m.id)||
+      p.messages.some(msg=>QScore.leaves(msg.filter).some(c=>c.metric===m.id)||msg.body?.includes('{'+m.name+'}'))||
+      p.metrics.some(x=>x.left===m.id||x.right===m.id)||p.rank===m.id||(!p.autoTarget&&m.id===p.target);
+    function prune(rows){
+      const removed=new Set(rows.map(c=>c.metric));
+      p.metrics=p.metrics.filter(m=>!removed.has(m.id)||!m.matchBy||hasRef(m));
+    }
+    function directName(m){
+      const base=(m.column||'').replace(/[{}]/g,'').trim()||'New column';
+      let name=base,n=2;
+      const used=new Set(['score','firstname','coach',...p.metrics.filter(x=>x!==m).map(x=>x.name.toLowerCase())]);
+      while(used.has(name.toLowerCase()))name=base+' '+n++;
+      return name;
+    }
+    function updateSource(m,c){
+      if(!m?.matchBy)return;
+      const name=directName(m);
+      if(m.name!==name){
+        const old='{'+m.name+'}';
+        for(const msg of p.messages)if(msg.body)msg.body=msg.body.split(old).join('{'+name+'}');
+        m.name=name;
+      }
+      m.pct=QScore.inferPercent(m,c);
+    }
+    function createRow(items,original){
+      const src=original&&findMetric(original);
+      const m=src?clone(src):{kind:'field',matchBy:'file',book:'',sheet:'',column:'',agent:'Agent Name',range:'all',agg:'last',pct:false};
+      if(m.kind==='field'){
+        m.id=uid();m.matchBy=QScore.sourceMode(m);m.name=directName(m);p.metrics.push(m);
+      }
+      const c={...(original?clone(original):condition()),metric:m.id,value2:original?.value2||''};
+      items.splice(original?items.indexOf(original)+1:items.length,0,c);
+      editing.add(c);
+      return 'qpDirect'+allRows().indexOf(c);
+    }
+    function removeRow(items,c){
+      const children=c.items?QScore.leaves(c):[c];
+      items.splice(items.indexOf(c),1);
+      children.forEach(item=>editing.delete(item));prune(children);
+    }
+    const ready=(m,c)=>m&&(m.kind!=='field'||QScore.sourceReady(m)&&m.column?.trim())&&QScore.validCondition(c);
+    function origin(m){
+      if(!m)return 'Choose a source';
+      if(m.kind!=='field')return m.kind==='formula'?'Calculation':'Coaching';
+      const mode=QScore.sourceMode(m);
+      return [mode!=='sheet'?'File · '+m.book:'',mode!=='file'?'Sheet · '+m.sheet:''].filter(Boolean).join('  /  ');
+    }
+    function status(m){
+      if(!m||m.kind!=='field'||!QScore.sourceReady(m))return '';
+      if(!files.length)return 'You can type a header now and upload reports in step 2 later.';
+      const tabs=files.filter(f=>QScore.matches(m,f));
+      if(!tabs.length)return 'No matching file or sheet loaded.';
+      const n=tabs.filter(f=>!m.column||QScore.column(m,f)!=null).length;
+      if(!n)return 'Header not found in the matching reports.';
+      return n+' matching sheet'+(n===1?'':'s')+(n>1?' · Use both names to narrow the match.':'');
+    }
+    const opValue=c=>shortOp[c.op]+(QScore.unary(c.op)?'':' '+c.value)+(QScore.rangeOp(c.op)?' and '+c.value2:'');
+    const sourceFields=(m,c)=>{
+      const mode=QScore.sourceMode(m),{sheets,headers}=columns(m);
+      const proxy={mode};
+      const selection=field(proxy,'mode','Match by',sourceTypes,'text',true);
+      bindings.at(-1).source=m;
+      return row(selection,mode==='sheet'?'':field(m,'book','File name includes',files.map(f=>f.workbookName||f.fileName)),
+        mode==='file'?'':field(m,'sheet','Sheet name includes',sheets))+
+        row(field(m,'column','Header',headers),field(c,'op','Operator',QScore.operators,'text',true))+
+        '<div class="qpSourceStatus" aria-live="polite">'+e(status(m))+'</div>';
+    };
+    function directRow(c,items,points){
+      const m=findMetric(c),index=allRows().indexOf(c),key='qpDirect'+index;
+      const open=editing.has(c)||!ready(m,c);
+      const actions=button('Duplicate',()=>createRow(items,c))+button('Remove',()=>removeRow(items,c),'qpRemove');
+      const wrap=s=>'<section class="qpDirect" id="'+key+'">'+s+'</section>';
+      if(!open)return wrap('<div class="qpSummary"><div><small>'+e(origin(m))+'</small><b>'+e(m.column||m.name)+' '+e(opValue(c))+(points?' · '+e(c.points)+' pts':'')+'</b></div>'+
+        row(button('Edit',()=>{editing.add(c);return key;}),actions)+'</div>');
+      const src=m?.kind==='field'?sourceFields(m,c):
+        row(field(c,'metric','Calculation',measures()),field(c,'op','Operator',QScore.operators,'text',true));
+      const values=QScore.unary(c.op)?'':row(field(c,'value','Value'),QScore.rangeOp(c.op)?field(c,'value2','Value 2'):'');
+      const score=points?row(field(c,'points','Points ±',null,'number'),field(c,'band','Band (optional)')):'';
+      const done=()=>{
+        if(!ready(m,c)){toast('Enter the source, header and comparison values.');return false;}
+        editing.delete(c);
+      };
+      return wrap('<div class="qpDirectTitle">'+(points?'Point condition':'Condition')+' '+(index+1)+'</div>'+
+        src+values+score+row(button('Done',done,'blue'),actions));
+    }
+    const extraMetrics=p.metrics.filter(m=>m.kind!=='field');
+    function directGroup(g,level=0){
+      const children=g.items.map((c,i)=>(i?'<div class="qpJoin">'+(g.logic==='or'?'OR':'AND')+'</div>':'')+
+        (c.items?'<div class="qpNested">'+directGroup(c,level+1)+button('Remove group',()=>removeRow(g.items,c),'qpRemove')+'</div>':directRow(c,g.items,false))).join('');
+      return row(field(g,'logic',level?'Match this group':'Match representatives when',{and:'All conditions are met (AND)',or:'Any condition is met (OR)'},'text',true))+
+        children+row(button('+ Add condition',()=>createRow(g.items),'blue'),
+        level<5?button('+ Add AND/OR group',()=>{const sub=group();sub.logic=g.logic==='and'?'or':'and';g.items.push(sub);return createRow(sub.items);}):'',
+        extraMetrics.length?button('+ Calculated condition',()=>{const c={...condition(),metric:extraMetrics[0].id};g.items.push(c);editing.add(c);}):'');
+    }
+    const weighted=p.mode!=='conditions';
+    function advancedControls(){
+      const toggles={weighted,pointsOnly:p.mode==='points',calculations:p.calculations||extraMetrics.length>0,tracking:!p.autoTarget};
+      const toggle=(k,label,cb)=>{
+        const markup=check(toggles,k,label,true);bindings.at(-1).toggle=cb;return markup;
+      };
+      const pointOptions=toggle('weighted','Enable weighted point scoring',on=>{p.mode=on?'hybrid':'conditions';})+
+        (weighted?'<div class="qpBox">'+toggle('pointsOnly','Qualify by points alone',on=>{p.mode=on?'points':'hybrid';})+
+        '<p>Leave the band blank to add every matching row. Rows in the same band award the first match only.</p>'+
+        p.points.map(c=>directRow(c,p.points,true)).join('')+
+        row(button('+ Add point condition',()=>createRow(p.points)),field(p,'minimum','Minimum score',null,'number'),check(p,'scoreMessages','Use score in messages',true))+'</div>':'');
+      const dates=check(p,'windows','Use different date ranges',true);
+      const calculations=toggle('calculations','Add calculated measurements',on=>{p.calculations=on;})+
+        (toggles.calculations?row(button('+ Calculation',()=>add('formula')),button('+ Days since coaching',()=>add('coaching'))):'');
+      const track=toggle('tracking','Choose a specific coaching target',on=>{p.autoTarget=!on;})+
+        (!p.autoTarget?row(field(p,'target','Coaching target',measures()),field(p,'goal','Goal'),field(p,'direction','Better when',{higher:'Higher',lower:'Lower'})):'');
+      const settings=p.metrics.map((m,i)=>{
+        if(m.kind!=='field')return metric(m,i);
+        if(!allRows().some(c=>c.metric===m.id))return metric(m,i);
+        const {headers}=columns(m);
+        return box('<b>'+e(m.name)+'</b>'+row(field(m,'agent','Representative header',headers),field(m,'agg','Combine rows',{last:'Latest / last row',sum:'Sum',avg:'Average',count:'Numeric count'}),field(m,'date','Date column',headers))+
+          (p.windows?row(field(m,'range','Window',{all:'Uploaded rows',week:'Report week',previous:'Previous week',days:'Last N days',month:'Month to date',custom:'Date range'},'text',true),
+            m.range==='days'?field(m,'days','Days'):m.range==='custom'?field(m,'from','From',null,'date')+field(m,'to','Through',null,'date'):''):''));
+      }).join('');
+      return '<details class="qpHelp qpAdvanced" id="qpAdvanced"'+(advancedOpen?' open':'')+'><summary>Advanced settings</summary>'+
+        pointOptions+dates+calculations+track+'<details class="qpHelp" id="qpSources"'+(sourcesOpen||p.windows||extraMetrics.length?' open':'')+'><summary>Column settings and calculations</summary>'+
+        settings+row(button('+ File column',()=>add('field')))+'</details></details>';
     }
     const destOptions=()=>state.rules.filter(r=>r.id!==id&&r.id!==state.currentRuleId).map(r=>'<option value="'+e(r.id)+'">'+e(r.title)+'</option>').join('');
     const selectDest=(key)=>'<select aria-label="Destination rule" id="qpCopy'+key+'"><option value="">Choose destination rule</option>'+destOptions()+'</select>';
@@ -490,21 +704,19 @@ globalThis.QPlan=(()=>{
     const markup={
       qPlan:multi?'<div class="qpSwitch">'+row(
         button('Single-file conditions',()=>{p.enabled=false;},!advanced?'qpSelected':''),
-        button('Multi-file scoring',()=>{p.enabled=true;},advanced?'qpSelected':''))+
-        '<div class="qpHint">'+(advanced?'Join reports by representative. Your single-file conditions are saved separately.':'Use columns from the same row. For multiple workbooks, calculations or points, choose Multi-file scoring.')+'</div></div>':'',
-      qpMeasures:sharedMeasures?'<h3>'+(advanced?'Measures and sources':'Measures for individual messages')+'</h3>'+
+        button('Multi-file scoring',()=>{
+          if(!p.enabled&&!p.target&&!p.goal)p.autoTarget=true;
+          p.enabled=true;
+          if(!p.filter.items.length&&p.mode!=='points')createRow(p.filter.items);
+        },advanced?'qpSelected':''))+
+        '<div class="qpHint">'+(advanced?'Type part of a file or sheet name. Choose a header or type it in. Use 15% for percentages.':'Use columns from the same row. For multiple workbooks, calculations or points, choose Multi-file scoring.')+'</div></div>':'',
+      qpMeasures:sharedMeasures&&!advanced?'<h3>'+(advanced?'Measures and sources':'Measures for individual messages')+'</h3>'+
         '<p class="qpHint">Use the files in step 2. Enter 15 for 15%. Give each measure a short name.</p>'+
         row(check(p,'windows','Different timelines',true),button('Refresh sources',()=>{draw();return false;},'qpLink'))+
         p.metrics.map(metric).join('')+measureTools+
         (!advanced&&p.messages.length?row(button('Back to messages',()=> 'individualRuleSection','qpLink')):''):'',
-      qpQualification:advanced?'<h3>Who qualifies?</h3>'+
-        row(field(p,'mode','Scoring method',modes,'text',true),field(p,'target','Coaching target',measures()))+
-        row(field(p,'goal','Goal'),field(p,'direction','Better when',{higher:'Higher',lower:'Lower'}))+
-        (p.mode==='points'?'':build(p.filter,measures()))+
-        (p.mode==='conditions'?'':'<h4>Point rules</h4><p class="qpHint">Use the same band name to award only the first match. Leave it blank to add every match.</p>'+
-        p.points.map(c=>box(row(cond(c))+row(field(c,'points','Points ±'),field(c,'band','Band'),remove(p.points,c)))).join('')+
-        row(button('+ Point condition',()=>p.points.push(condition())),field(p,'minimum','Minimum score'),check(p,'scoreMessages','Use score in messages',true)))+
-        '<p id="qpSentence" class="qpHint"></p>':'',
+      qpQualification:advanced?(p.mode==='points'?'<p>Weighted points determine who qualifies.</p>':directGroup(p.filter))+
+        advancedControls()+'<p id="qpSentence" class="qpHint"></p>':'',
       qpCheck:advanced||p.messages.length?row(button(advanced?'Test scoring and messages':'Test extra messages',test,'blue')):'',
       qpPriority:(!advanced?check(p,'prioritize','Customize weekly priority and Vitals',true):'')+
         (advanced||p.prioritize?row(field(p,'priority','Rule priority',{'5':'5 · Critical','4':'4 · High','3':'3 · Standard','2':'2 · Development','1':'1 · Supplemental'}),field(p,'limit','Vitals per coach',null,'number'),field(p,'rank','Rank by',ranking))+
@@ -515,10 +727,31 @@ globalThis.QPlan=(()=>{
       const t=ev.target,b=bindings[t.dataset.bind];if(!b)return;
       const {o,k}=b;
       o[k]=t.type==='checkbox'?t.checked:t.value;
+      if(b.toggle)b.toggle(o[k]);
+      if(b.source)b.source.matchBy=o[k];
+      const card=t.closest('.qpDirect');
+      if(card){
+        const c=allRows()[Number(card.id.slice('qpDirect'.length))],m=c&&findMetric(c);
+        if(m?.kind==='field'){
+          if(!m.matchBy&&['book','sheet','column'].includes(k))m.matchBy=QScore.sourceMode(m);
+          if(['column','value','value2','op'].includes(k))updateSource(m,c);
+          const info=card.querySelector('.qpSourceStatus');if(info)info.textContent=status(m);
+        }
+      }
+      if(k==='column'&&card){
+        const index=p.metrics.indexOf(o);
+        for(const option of document.querySelectorAll('.qpMount select option'))if(option.value===o.id)
+          option.textContent=o.name+(option.parentElement.dataset.fieldKey==='rank'?' · high first':'');
+        for(const menu of document.querySelectorAll('[data-token]'))if(menu.options[index+3])menu.options[index+3].textContent=o.name;
+        for(const [j,entry] of bindings.entries())if(entry.k==='body'){
+          const area=document.querySelector('.qpMount textarea[data-bind="'+j+'"]');
+          if(area&&area.value!==entry.o.body)area.value=entry.o.body;
+        }
+      }
       if(k==='book'||k==='sheet'){
         const {sheets,headers}=columns(o);
         for(const [i,other] of bindings.entries())if(other.o===o&&['sheet','column','date','agent'].includes(other.k))
-          byId('qp'+i).innerHTML=suggestions(other.k==='sheet'?sheets:headers);
+          if(byId('qp'+i))byId('qp'+i).innerHTML=suggestions(other.k==='sheet'?sheets:headers);
       }
       if(k==='name'&&p.metrics.includes(o)){
         for(const option of document.querySelectorAll('.qpMount select option'))if(option.value===o.id)
@@ -579,7 +812,9 @@ globalThis.QPlan=(()=>{
       try{
         const result=fn();if(result?.then){await result;return;}
         if(result===false)return;
-        if(result==='qpMeasures'||result==='individualRuleSection'){jump(result);return;}
+        if(result==='qpMeasures'||result==='individualRuleSection'){
+          if(advanced&&result==='qpMeasures')jump('qpSources');else jump(result);return;
+        }
         changed();draw();
         if(typeof result==='string'&&byId(result)){
           jump(result);byId(result).querySelector('input')?.select();
@@ -591,6 +826,9 @@ globalThis.QPlan=(()=>{
       node.innerHTML=html;node.hidden=!html;
       node.oninput=input;node.onchange=change;node.onclick=click;
     }
+    const extra=byId('qpAdvanced'),sources=byId('qpSources');
+    if(extra)extra.ontoggle=()=>{if(extra.isConnected)advancedOpen=extra.open;};
+    if(sources)sources.ontoggle=()=>{if(sources.isConnected)sourcesOpen=sources.open;};
     sync();
   }
   async function test(){

@@ -554,8 +554,8 @@
       const d=descriptor(rule,settings);
       const advanced=rule.plan?.enabled&&QScore.active(rule);
       if(advanced){
-        const m=rule.plan.metrics.find(m=>m.id===rule.plan.target);
-        Object.assign(d,{goal:QScore.number(rule.plan.goal),valueHeader:m?.name,direction:rule.plan.direction,percentage:!!m?.pct||m?.op==='rate'});
+        const target=QScore.targetFor(rule.plan),m=rule.plan.metrics.find(m=>m.id===target.id);
+        Object.assign(d,{goal:target.goal,valueHeader:m?.name||'Rule match',direction:target.direction,percentage:!!m?.pct||m?.op==='rate'});
       }
       d.secondary=advanced?[]:secondaryCriteria(rule,d);
       d.measureLabel=isStatRule(rule) ? metricLabel(rule.statRule.metric,rule.statRule.customHeader)
@@ -601,7 +601,7 @@
           else{
             const x=QScore.evaluate(rule,planIndex,canonical(person.repId),end);
             evidence=x.missing?gap('A required measure is unavailable. '+x.audit.join(' · ')):
-              {measured:true,savedRuleMatched:x.pass,below:x.pass,result:x.value,denominator:1,sampleLabel:'joined representative',displayValue:x.tokens.get(d.valueHeader),evidence:x.audit,order:QScore.ordering(rule,x)};
+              {measured:true,savedRuleMatched:x.pass,below:x.pass,result:x.value,denominator:1,sampleLabel:'joined representative',displayValue:x.displayValue,evidence:x.audit,order:QScore.ordering(rule,x)};
           }
         }else if (rule.reviewStat) evidence=individualStatResult(person,rule,d,end);
         else if (rows) {
