@@ -9,6 +9,7 @@ const url=require('node:url'),path=require('node:path'),assert=require('node:ass
  page.on('pageerror',err=>errors.push(err.message));
  page.setDefaultTimeout(10000);
  await page.goto(url.pathToFileURL(path.join(__dirname,'../allstar.html')).href); await page.waitForFunction(()=>typeof openQualtricsEmailWorkspace==='function');await page.evaluate(()=>openQualtricsEmailWorkspace());const f=page.frameLocator('#qualtricsEmailFrame');await f.locator('.tabBtn[data-tab=rules]').click();
+assert.equal(await f.locator('body').evaluate(el=>el.ownerDocument.URL),'about:srcdoc','Test the shipped Allstar bundle, not the standalone fallback');
 await f.locator('.tabBtn[data-tab=reportfiles]').click();
 await f.locator('#dashboardInput').setInputFiles(['KPI Scorecard','Language Behaviors'].map((name,i)=>({name:name+'.csv',mimeType:'text/csv',buffer:Buffer.from('Agent Name,'+(i?'Clarifying Questions':'Consumer Appointment Rate')+'\r\nSam One,'+(i?'8%':'61%')+'\r\nAlex Two,'+(i?'16%':'51%')+'\r\n')})));
 await f.locator('#dashboardInput').evaluate(()=>new Promise(resolve=>{
@@ -18,6 +19,8 @@ await f.locator('#qtNew').click();await f.locator('#ruleTitle').fill('Discovery'
 const q=f.locator('#matchingSection'),btn=label=>q.getByRole('button',{name:label,exact:true}).click();
 await f.locator('.qpNav [data-qp-jump=matchingSection]').click();
 await btn('Multi-file scoring');
+assert.ok(await f.locator('#qpSource #qpUploadReports').isVisible(),'Multi-file setup must retain report uploads');
+assert.ok(await f.locator('#qpSource #ruleGuidanceEditor').isVisible(),'Show the email description in setup');
 assert.ok(!await f.locator('#criteriaHeader').isVisible());
 assert.ok(!await f.locator('#ruleBaseName').isVisible());
 const field=(label,i=0)=>q.locator('.qpDirect').nth(i).getByLabel(label,{exact:true});
