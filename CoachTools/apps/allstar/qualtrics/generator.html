@@ -248,7 +248,9 @@ label{color:#526174;font-size:10.5px}input,select,textarea{border-color:#d6dee8;
                 <label id="ruleDisplayTextTemplateField" class="hidden">Display text template<input id="ruleDisplayTextTemplate" placeholder="{value} scheduling when providing Afterpay"></label>
               </div>
               <div id="ruleDisplayColumnHelp" class="sub">Display column is off by default. When enabled for a report-file rule, the selected imported Excel value becomes the rule-specific evidence beside each representative name. Optionally use {value} in the Display Text Template, such as “{value} scheduling when providing Afterpay.” Coached trend and the not-coached KPI average still use the associated overall KPI.</div>
-              <div id="qpSourceNote" hidden class="qpHint">Choose the workbooks and worksheets under Matching &amp; scoring. Use report files uploaded in step 2.</div>
+              <div id="qpSourceNote" hidden class="qpHint"><button type="button" id="qpUploadReports" class="btn blue">Upload report files</button>
+                <span id="qpUploadStatus" role="status"></span>
+                <div>Select one or more files at once. Uploads are shared with Step 2. Choose a file and header below or type part of their names.</div></div>
               <div class="qpSingle">
               <div class="note" id="ruleMatchNote"><strong>File matching:</strong> any report filename or multi-sheet workbook tab containing the text above will use this complete rule set, including its formatted coach instructions.</div>
               <div class="row">
@@ -256,6 +258,25 @@ label{color:#526174;font-size:10.5px}input,select,textarea{border-color:#d6dee8;
                 <label class="switchLabel"><input type="checkbox" id="sampleOnly"> Preview only this sample</label><span class="pill" id="sampleHint">No sample loaded.</span>
                 <span class="pill blue hidden" id="sampleHeaderHint"></span>
               </div>
+              </div>
+              <div class="row"><div><h3 style="margin:0">Rule description for coach emails</h3><div class="sub">Explain why representatives qualify and what the coach should review.</div></div><span class="spacer"></span><label class="switchLabel"><input id="ruleGuidanceEnabled" type="checkbox" checked> Include in reports and emails</label></div>
+              <label>Description heading<input id="ruleGuidanceTitle" placeholder="How to understand this report"></label>
+              <div class="guidanceBuilder">
+                <div class="guidancePane">
+                  <div class="guidanceToolbar" aria-label="Instruction formatting toolbar">
+                    <button class="formatBtn" type="button" data-rich-cmd="bold" title="Bold"><strong>B</strong></button>
+                    <button class="formatBtn" type="button" data-rich-cmd="italic" title="Italic"><em>I</em></button>
+                    <button class="formatBtn" type="button" data-rich-cmd="underline" title="Underline"><u>U</u></button>
+                    <button class="formatBtn" type="button" data-rich-cmd="insertUnorderedList" title="Bulleted list">• List</button>
+                    <button class="formatBtn" type="button" data-rich-cmd="insertOrderedList" title="Numbered list">1. List</button>
+                    <button class="formatBtn" type="button" id="ruleGuidanceLinkBtn" title="Add link">Link</button>
+                    <span class="spacer"></span>
+                    <button class="btn small" type="button" id="clearRuleGuidanceBtn">Clear</button>
+                  </div>
+                  <div id="ruleGuidanceEditor" class="ruleGuidanceEditor" role="textbox" aria-label="Rule description for coach emails" aria-multiline="true" contenteditable="true" data-placeholder="Explain what this file measures, why a representative appears, what the percentages mean, and what action the coach should take..."></div>
+                  <div class="ruleSectionActions"><span class="sub">Pasted bold text, lists, links, spacing, and basic text formatting are retained.</span><span class="spacer"></span><button class="btn primary" type="button" id="saveGuidanceBtn">Save description</button></div>
+                </div>
+                <div class="guidancePane"><div class="row"><strong>Coach report preview</strong><span class="spacer"></span><span class="pill blue">This rule only</span></div><div id="ruleGuidancePreview" class="guidancePreview emptyPreview">Add instructions to preview how they will appear above this file.</div></div>
               </div>
             </div>
           </details>
@@ -444,27 +465,6 @@ label{color:#526174;font-size:10.5px}input,select,textarea{border-color:#d6dee8;
             <summary><span class="sectionCopy">Weekly email priority<small>Order this rule and limit Vitals separately for each coach.</small></span><span class="pill sectionState" id="qpPriorityBadge">Default</span></summary>
             <div class="ruleSectionContent">
               <div class="qpMount" id="qpPriority"></div>
-              <details class="qpHelp"><summary>Coach instructions and formatting</summary>
-              <div class="row"><div><h3 style="margin:0">Formatted coach instructions for this file</h3><div class="sub">The saved formatting is shown above this file’s representatives in every generated coach report and exported coach email.</div></div><span class="spacer"></span><label class="switchLabel"><input id="ruleGuidanceEnabled" type="checkbox" checked> Show in reports</label></div>
-              <label>Instruction heading<input id="ruleGuidanceTitle" placeholder="How to understand this report"></label>
-              <div class="guidanceBuilder">
-                <div class="guidancePane">
-                  <div class="guidanceToolbar" aria-label="Instruction formatting toolbar">
-                    <button class="formatBtn" type="button" data-rich-cmd="bold" title="Bold"><strong>B</strong></button>
-                    <button class="formatBtn" type="button" data-rich-cmd="italic" title="Italic"><em>I</em></button>
-                    <button class="formatBtn" type="button" data-rich-cmd="underline" title="Underline"><u>U</u></button>
-                    <button class="formatBtn" type="button" data-rich-cmd="insertUnorderedList" title="Bulleted list">• List</button>
-                    <button class="formatBtn" type="button" data-rich-cmd="insertOrderedList" title="Numbered list">1. List</button>
-                    <button class="formatBtn" type="button" id="ruleGuidanceLinkBtn" title="Add link">Link</button>
-                    <span class="spacer"></span>
-                    <button class="btn small" type="button" id="clearRuleGuidanceBtn">Clear</button>
-                  </div>
-                  <div id="ruleGuidanceEditor" class="ruleGuidanceEditor" contenteditable="true" data-placeholder="Explain what this file measures, why a representative appears, what the percentages mean, and what action the coach should take..."></div>
-                  <div class="ruleSectionActions"><span class="sub">Pasted bold text, lists, links, spacing, and basic text formatting are retained.</span><span class="spacer"></span><button class="btn primary" type="button" id="saveGuidanceBtn">Save Instructions</button></div>
-                </div>
-                <div class="guidancePane"><div class="row"><strong>Coach report preview</strong><span class="spacer"></span><span class="pill blue">This file only</span></div><div id="ruleGuidancePreview" class="guidancePreview emptyPreview">Add instructions to preview how they will appear above this file.</div></div>
-              </div>
-              </details>
             </div>
           </details>
 
@@ -1623,7 +1623,8 @@ async function openExcelWorkbook(file){
 }
 function readExcelSheet(wb,sheetName,preferredHeader){
   const aoa=XLSX.utils.sheet_to_json(wb.Sheets[sheetName],{header:1,defval:'',raw:false});
-  return {sheetName,aoa,...aoaToRows(aoa,detectHeaderRow(aoa,preferredHeader))};
+  const firstRow=wb.Sheets[sheetName]['!ref'] ? XLSX.utils.decode_range(wb.Sheets[sheetName]['!ref']).s.r : 0;
+  return {sheetName,aoa,firstRow,...aoaToRows(aoa,detectHeaderRow(aoa,preferredHeader))};
 }
 async function readFileAsWorkbookRows(file, preferredHeader='Agent Name'){
   if(file?.__selectedSheets){
@@ -2521,9 +2522,11 @@ async function addDashboardFiles(files){
           try{
             const rule=rules.length===1?rules[0]:null;
             const mappedHeader=reviewRules.flatMap(r=>r.plan?.metrics||[]).find(m=>QScore.matches(m,source))?.agent;
-            const {headers,rows,headerIndex}=source.read(mappedHeader||(rule||reviewRules[0])?.agentHeader||'Agent Name');
+            const {headers,rows,headerIndex,aoa,firstRow=0}=source.read(mappedHeader||(rule||reviewRules[0])?.agentHeader||'Agent Name');
             if(!headers.length)throw Error('No headers found.');
+            // Symbols survive report copies but keep raw input out of JSON exports and saved rules.
             add({fileName,workbookName,sheetName,multi,excel,headers,rows,headerIndex,
+              [QScore.rawSheet]:{aoa,firstRow},
               ruleId:rule?.id||'',status:rule?'matched':'unmatched',
               matchSignature:reportMatchSignature(reviewRules)});
           }catch(error){add({fileName,workbookName,sheetName,error:String(error.message||error),rows:[],headers:[],status:'error'});}
@@ -2535,6 +2538,7 @@ async function addDashboardFiles(files){
       autoSelectUploadedRules(added);
       saveReportSettings();invalidateIndividualScopeIndex('report files changed');renderDashboardFileList();
     }
+    if(added.length)globalThis.QPlan?.draw();
     const errors=added.filter(f=>f.status==='error').length;
     setStatus((added.length-errors)+' report(s) added.'+(errors?' '+errors+' failed. See Report Files.':''));
     return added;
@@ -7553,6 +7557,7 @@ function bind(){
   if(els.selectAllOtherRulesBtn) els.selectAllOtherRulesBtn.onclick=()=>{ state.rules.filter(isCoreDataRule).forEach(r=>state.selectedOtherRuleIds.add(r.id)); saveOtherRuleSelection(); renderOtherRulePicker(); toast('Selected all four-key-file rules.'); };
   if(els.clearOtherRulesBtn) els.clearOtherRulesBtn.onclick=()=>{ state.selectedOtherRuleIds.clear(); saveOtherRuleSelection(); renderOtherRulePicker(); toast('Cleared Other Type rule selections.'); };
   if(els.refreshReportFilePreviewBtn) els.refreshReportFilePreviewBtn.onclick=()=>{ renderDashboardFileList(); renderRuleNamePreview(); toast('Report-file rule preview refreshed. Open Build Rules to see the pulled-name table.'); };
+  $('qpUploadReports').onclick=()=>els.dashboardInput.click();
   els.dashboardInput.onchange=e=>{const files=Array.from(e.target.files);e.target.value='';return addDashboardFiles(files);};
   els.dashboardDrop.onclick=e=>{if(e.target!==els.dashboardInput){e.preventDefault();els.dashboardInput.click();}};
   ['dragenter','dragover'].forEach(ev=>els.dashboardDrop.addEventListener(ev,e=>{e.preventDefault(); els.dashboardDrop.classList.add('drag');}));

@@ -108,7 +108,36 @@ globalThis.QScore=(()=>{
   const headers=f=>f.headers||Object.keys(f.rows?.[0]||{});
   const clean=v=>norm(v).replace(/\s+/g,' ');
   const agentNames=['agent name','associate name','rep name','representative name','employee name','representative','agent','rep','csr name','name','employee','associate'];
-  const column=(m,f)=>headers(f).find(h=>h===m.column)??headers(f).find(h=>clean(h)===clean(m.column));
+  const rawSheet=Symbol('report input');
+  const layouts=new WeakMap();
+  // A report can feed several rules, each with its own header row.
+  function layout(m,f){
+    if(!m.headerRow)return f;
+    const raw=f[rawSheet],index=Number(m.headerRow)-1-(raw?.firstRow||0);
+    if(index===f.headerIndex)return f;
+    if(!Number.isInteger(index)||index<0||!raw?.aoa?.[index]?.some(v=>String(v??'').trim()))return {headers:[],rows:[]};
+    if(!layouts.has(raw))layouts.set(raw,new Map());
+    const cache=layouts.get(raw);
+    if(!cache.has(index)){
+      // Typing a row number should only read its headings. Parse data on scoring.
+      const view=aoaToRows([raw.aoa[index]],0);
+      view.headerIndex=index;
+      let parsed;
+      Object.defineProperty(view,'rows',{enumerable:true,get:()=>parsed??=aoaToRows(raw.aoa,index).rows});
+      cache.set(index,view);
+    }
+    return cache.get(index);
+  }
+  function candidates(m,f){
+    const list=headers(layout(m,f)),key=clean(m.column);
+    const exact=list.find(h=>h===m.column)??list.find(h=>clean(h)===key);
+    if(exact)return [exact];
+    return key&&m.headerIncludes?list.filter(h=>clean(h).includes(key)):[];
+  }
+  function column(m,f){
+    const found=candidates(m,f);
+    return found.length===1?found[0]:undefined;
+  }
   const repColumn=(m,f)=>headers(f).find(h=>clean(h)===clean(m.agent||'Agent Name'))||headers(f).find(h=>agentNames.includes(clean(h)));
   const operators={lt:'Less than',lte:'Less than or equal to',gt:'Greater than',gte:'Greater than or equal to',eq:'Equals',neq:'Does not equal',between:'Between',outside:'Not between',contains:'Contains',notContains:'Does not contain',blank:'Is blank',notBlank:'Is not blank'};
   const rangeOp=op=>op==='between'||op==='outside';
@@ -186,7 +215,8 @@ globalThis.QScore=(()=>{
       if(m.kind==='field'){
         if(!sourceReady(m))return 'Enter the file or sheet name for '+m.name+'.';
         if(!norm(m.column))return 'Choose a header for '+m.name+'.';
-        const tabs=files.filter(f=>uses(m,f));
+        if(files.some(f=>matches(m,f)&&candidates(m,f).length>1))return 'Several headers contain “'+m.column+'”. Choose a full header.';
+        const tabs=files.filter(f=>uses(m,f)).map(f=>layout(m,f));
         if(!tabs.length)return files.some(f=>matches(m,f))?'Header not found: '+m.column:'Missing source for '+m.name;
         if(!m.matchBy&&new Set(tabs.map(f=>f.sheetName)).size>1&&!m.sheet)return 'Choose a sheet for '+m.name;
         const dated=p.windows&&m.range!=='all';
@@ -217,10 +247,20 @@ globalThis.QScore=(()=>{
   async function index(files,rules,checkpoint){
     const result=new Map(), people=new Map(), byName=new Map();
     let count=0;
-    for(const file of files){
-      const sources=rules.flatMap(r=>r.plan?.metrics||[]).filter(m=>uses(m,file));
-      if(!sources.length)continue;
-      const who=repColumn(sources[0],file)||sources[0].agent;
+    function* inputs(){
+      for(const source of files){
+        const seen=new Set();
+        for(const m of rules.flatMap(r=>r.plan?.metrics||[])){
+          if(!uses(m,source))continue;
+          const data=layout(m,source),who=repColumn(m,data)||m.agent;
+          const key=JSON.stringify([data.headerIndex,who]);
+          if(seen.has(key))continue;
+          seen.add(key);
+          yield {file:{...source,...data,source,who},who};
+        }
+      }
+    }
+    for(const {file,who} of inputs()){
       for(const raw of file.rows||[]){
         if(++count%400===0)await checkpoint();
         const name=raw[who]||(typeof individualReportRepresentative==='function'&&individualReportRepresentative(raw,{agentHeader:who}));
@@ -247,8 +287,11 @@ globalThis.QScore=(()=>{
   function field(m,ctx,key,end,windows){
     const vals=[],range=windows&&m.range!=='all'?windowFor(m,end):null;
     for(const [file,map] of ctx.result){
-      if(!uses(m,file))continue;
-      const header=m.matchBy?column(m,file):m.column;
+      const source=file.source||file;
+      if(!uses(m,source))continue;
+      const data=layout(m,source);
+      if(file.source&&(file.headerIndex!==data.headerIndex||file.who!==(repColumn(m,data)||m.agent)))continue;
+      const header=m.matchBy?column(m,source):m.column;
       for(const row of map.get(key)||[]){
         const d=m.date?parseDate(row[m.date]):null;
         if(range&&(!d||d<range[0]||new Date(d.getFullYear(),d.getMonth(),d.getDate()).getTime()>range[1]))continue;
@@ -394,7 +437,7 @@ globalThis.QScore=(()=>{
       }
     }
   }
-  return {headers,column,repColumn,operators,rangeOp,unary,sourceMode,sourceReady,validCondition,targetFor,inferPercent,leaves,trigger,apply,description,active,mapped,matches,issue,index,evaluate,compare,group,ordering,tiers,bucketInfo,number};
+  return {rawSheet,layout,candidates,headers,column,repColumn,operators,rangeOp,unary,sourceMode,sourceReady,validCondition,targetFor,inferPercent,leaves,trigger,apply,description,active,mapped,matches,issue,index,evaluate,compare,group,ordering,tiers,bucketInfo,number};
 })();
 
 // One draft, rendered next to the matching, placement and message settings it extends.
@@ -433,6 +476,7 @@ globalThis.QPlan=(()=>{
     byId('qpRowRules').hidden=advanced;
     for(const b of byId('qPlan').querySelectorAll('.qpSwitch button'))b.setAttribute('aria-pressed',String(b.classList.contains('qpSelected')));
     byId('qpSourceNote').hidden=!advanced;
+    byId('qpRowRules').classList.toggle('hidden',advanced);
     byId('qpSource').classList.toggle('qpLinked',advanced);
     if(multi){
       const total=currentRule()?.criteria?.length||0;
@@ -456,6 +500,8 @@ globalThis.QPlan=(()=>{
     if(!p)return;
     if(byId('qpAdvanced')&&id===state.currentRuleId){advancedOpen=byId('qpAdvanced').open;sourcesOpen=byId('qpSources')?.open;}
     const bindings=[],actions=[],files=state.dashboardFiles.filter(f=>f.status!=='error');
+    const upload=byId('qpUploadStatus');
+    if(upload)upload.textContent=files.length+' report sheet'+(files.length===1?'':'s')+' loaded';
     const e=s=>esc(String(s??''));
     const options=(items,v)=>Object.entries(items).map(([key,name])=>'<option value="'+e(key)+'" '+(String(v)===key?'selected':'')+'>'+e(name)+'</option>').join('');
     const button=(label,fn,css='')=>'<button type="button" class="btn '+css+'" data-act="'+(actions.push(fn)-1)+'">'+e(label)+'</button>';
@@ -464,7 +510,7 @@ globalThis.QPlan=(()=>{
       const list=Array.isArray(choices)?choices:null;
       const html=choices&&!list?'<select'+attr+'>'+options(choices,v)+'</select>':
         type==='area'?'<textarea rows="4"'+attr+'>'+e(v)+'</textarea>':
-        '<input type="'+type+'"'+attr+(type==='checkbox'?(v?' checked':''):' value="'+e(v)+'"')+(list?' list="qp'+n+'"':'')+(k==='limit'?' min="1" step="1" placeholder="All"':'')+'>'+
+        '<input type="'+type+'"'+attr+(type==='checkbox'?(v?' checked':''):' value="'+e(v)+'"')+(list?' list="qp'+n+'"':'')+(k==='headerRow'?' min="1" step="1" placeholder="Auto"':k==='limit'?' min="1" step="1" placeholder="All"':'')+'>'+
         (list?'<datalist id="qp'+n+'">'+suggestions(list)+'</datalist>':'');
       return type==='checkbox'?'<label class="qpToggle">'+html+e(label)+'</label>':'<label>'+e(label)+html+'</label>';
     };
@@ -479,7 +525,8 @@ globalThis.QPlan=(()=>{
       g.items.map(c=>c.items?build(c,opts,depth+1)+remove(g.items,c):row(cond(c,opts),remove(g.items,c))).join(''));
     const columns=m=>{
       const tabs=files.filter(f=>QScore.sourceMode(m)==='sheet'||!m.book||QScore.matches({...m,matchBy:'file'},f));
-      return {sheets:tabs.map(f=>f.sheetName),headers:tabs.filter(f=>QScore.matches(m,f)).flatMap(f=>QScore.headers(f))};
+      const matched=tabs.filter(f=>QScore.matches(m,f));
+      return {sheets:tabs.map(f=>f.sheetName),matched,headers:matched.flatMap(f=>QScore.headers(QScore.layout(m,f)))};
     };
     const metric=(m,i)=>{
       const {sheets,headers}=columns(m),previous=measures(p.metrics.slice(0,i));
@@ -530,7 +577,7 @@ globalThis.QPlan=(()=>{
     }
     function createRow(items,original){
       const src=original&&findMetric(original);
-      const m=src?clone(src):{kind:'field',matchBy:'file',book:'',sheet:'',column:'',agent:'Agent Name',range:'all',agg:'last',pct:false};
+      const m=src?clone(src):{kind:'field',matchBy:'file',headerIncludes:true,book:'',sheet:'',column:'',agent:'Agent Name',range:'all',agg:'last',pct:false};
       if(m.kind==='field'){
         m.id=uid();m.matchBy=QScore.sourceMode(m);m.name=directName(m);p.metrics.push(m);
       }
@@ -538,6 +585,17 @@ globalThis.QPlan=(()=>{
       items.splice(original?items.indexOf(original)+1:items.length,0,c);
       editing.add(c);
       return 'qpDirect'+allRows().indexOf(c);
+    }
+    // Repair saved placeholder conditions without replacing valid calculations.
+    if(scoring()){
+      if(p.mode!=='points'&&!p.filter.items.length)createRow(p.filter.items);
+      for(const c of allRows())if(!findMetric(c)){
+        const source=[];
+        createRow(source);
+        editing.delete(source[0]);
+        c.metric=source[0].metric;
+        editing.add(c);
+      }
     }
     function removeRow(items,c){
       const children=c.items?QScore.leaves(c):[c];
@@ -553,22 +611,50 @@ globalThis.QPlan=(()=>{
     }
     function status(m){
       if(!m||m.kind!=='field'||!QScore.sourceReady(m))return '';
-      if(!files.length)return 'You can type a header now and upload reports in step 2 later.';
+      if(!files.length)return 'Upload report files in Step 1 or type a header now.';
       const tabs=files.filter(f=>QScore.matches(m,f));
       if(!tabs.length)return 'No matching file or sheet loaded.';
+      if(m.headerRow&&!tabs.some(f=>QScore.layout(m,f).headers.length))return 'No headers on row '+m.headerRow+'. Select another row or clear to detect automatically.';
+      if(tabs.some(f=>QScore.candidates(m,f).length>1))return 'Several headers match. Choose a full header.';
       const n=tabs.filter(f=>!m.column||QScore.column(m,f)!=null).length;
+      if(tabs.length===1){
+        const f=tabs[0],detected=(QScore.layout(m,f).headerIndex??0)+1+(f[QScore.rawSheet]?.firstRow||0);
+        return (m.headerRow?'Header row ':'Detected header row ')+detected+' · '+(m.column?(QScore.column(m,f)||'Header not found'):'Choose a header');
+      }
       if(!n)return 'Header not found in the matching reports.';
       return n+' matching sheet'+(n===1?'':'s')+(n>1?' · Use both names to narrow the match.':'');
     }
     const opValue=c=>shortOp[c.op]+(QScore.unary(c.op)?'':' '+c.value)+(QScore.rangeOp(c.op)?' and '+c.value2:'');
+    const pickerOptions=(label,list)=>'<option value="">'+e(label)+'</option>'+[...new Set(list.filter(Boolean))].map(x=>'<option>'+e(x)+'</option>').join('');
+    function pick(m,key,label,list){
+      const index=bindings.length;
+      return field(m,key,label,list)+'<label>Choose '+(key==='book'?'uploaded file':'header')+
+        '<select aria-label="Choose '+(key==='book'?'uploaded file':'header')+'" data-pick="'+index+'">'+pickerOptions('Select from list…',list)+'</select></label>';
+    }
+    function rowOptions(tabs,selected){
+      const rows=new Map();
+      for(const f of tabs){
+        const raw=f[QScore.rawSheet];
+        if(!raw?.aoa)continue;
+        for(let i=0;i<Math.min(50,raw.aoa.length);i++){
+          const sample=raw.aoa[i].filter(v=>String(v??'').trim()).slice(0,3).join(' · ').slice(0,85);
+          if(sample)rows.set(i+1+raw.firstRow,sample);
+        }
+      }
+      if(+selected>0&&!rows.has(+selected))rows.set(+selected,'Manual selection');
+      return '<option value="">Auto-detect</option>'+[...rows].map(([n,title])=>'<option value="'+n+'"'+(n===+selected?' selected':'')+'>'+n+' — '+e(title)+'</option>').join('');
+    }
     const sourceFields=(m,c)=>{
-      const mode=QScore.sourceMode(m),{sheets,headers}=columns(m);
+      const mode=QScore.sourceMode(m),{sheets,headers,matched}=columns(m);
       const proxy={mode};
       const selection=field(proxy,'mode','Match by',sourceTypes,'text',true);
       bindings.at(-1).source=m;
-      return row(selection,mode==='sheet'?'':field(m,'book','File name includes',files.map(f=>f.workbookName||f.fileName)),
-        mode==='file'?'':field(m,'sheet','Sheet name includes',sheets))+
-        row(field(m,'column','Header',headers),field(c,'op','Operator',QScore.operators,'text',true))+
+      const source=row(selection,mode==='sheet'?'':pick(m,'book','File name includes',files.map(f=>f.workbookName||f.fileName)),
+        mode==='file'?'':field(m,'sheet','Sheet name includes',sheets));
+      const index=bindings.length;
+      const override=field(m,'headerRow','Header row (blank for auto)',null,'number');
+      return source+row(pick(m,'column','Header',headers),field(c,'op','Operator',QScore.operators,'text',true))+
+        row(override,'<label>Choose header row<select aria-label="Choose header row" data-pick="'+index+'" data-rows>'+rowOptions(matched,m.headerRow)+'</select></label>')+
         '<div class="qpSourceStatus" aria-live="polite">'+e(status(m))+'</div>';
     };
     function directRow(c,items,points){
@@ -709,7 +795,7 @@ globalThis.QPlan=(()=>{
           p.enabled=true;
           if(!p.filter.items.length&&p.mode!=='points')createRow(p.filter.items);
         },advanced?'qpSelected':''))+
-        '<div class="qpHint">'+(advanced?'Type part of a file or sheet name. Choose a header or type it in. Use 15% for percentages.':'Use columns from the same row. For multiple workbooks, calculations or points, choose Multi-file scoring.')+'</div></div>':'',
+        '<div class="qpHint">'+(advanced?'Choose a file and header or type part of each name. Clear the header row for automatic detection. Use 15% for percentages.':'Use columns from the same row. For multiple workbooks, calculations or points, choose Multi-file scoring.')+'</div></div>':'',
       qpMeasures:sharedMeasures&&!advanced?'<h3>'+(advanced?'Measures and sources':'Measures for individual messages')+'</h3>'+
         '<p class="qpHint">Use the files in step 2. Enter 15 for 15%. Give each measure a short name.</p>'+
         row(check(p,'windows','Different timelines',true),button('Refresh sources',()=>{draw();return false;},'qpLink'))+
@@ -733,6 +819,7 @@ globalThis.QPlan=(()=>{
       if(card){
         const c=allRows()[Number(card.id.slice('qpDirect'.length))],m=c&&findMetric(c);
         if(m?.kind==='field'){
+          if(k==='column')m.headerIncludes=true;
           if(!m.matchBy&&['book','sheet','column'].includes(k))m.matchBy=QScore.sourceMode(m);
           if(['column','value','value2','op'].includes(k))updateSource(m,c);
           const info=card.querySelector('.qpSourceStatus');if(info)info.textContent=status(m);
@@ -748,8 +835,15 @@ globalThis.QPlan=(()=>{
           if(area&&area.value!==entry.o.body)area.value=entry.o.body;
         }
       }
-      if(k==='book'||k==='sheet'){
-        const {sheets,headers}=columns(o);
+      if(k==='book'||k==='sheet'||k==='headerRow'){
+        const {sheets,headers,matched}=columns(o);
+        if(card){
+          const menu=card.querySelector('[data-rows]');
+          if(menu)menu.innerHTML=rowOptions(matched,o.headerRow);
+          const col=card.querySelector('input[data-field-key="column"]')?.dataset.bind;
+          const picker=card.querySelector('select[data-pick="'+col+'"]');
+          if(picker)picker.innerHTML=pickerOptions('Select from list…',headers);
+        }
         for(const [i,other] of bindings.entries())if(other.o===o&&['sheet','column','date','agent'].includes(other.k))
           if(byId('qp'+i))byId('qp'+i).innerHTML=suggestions(other.k==='sheet'?sheets:headers);
       }
@@ -761,6 +855,15 @@ globalThis.QPlan=(()=>{
     }
     function change(ev){
       const t=ev.target,b=bindings[t.dataset.bind];
+      if(t.dataset.pick!=null){
+        const target=t.closest('.qpDirect').querySelector('input[data-bind="'+t.dataset.pick+'"]');
+        if(t.value||t.hasAttribute('data-rows')){
+          target.value=t.value;
+          target.dispatchEvent(new Event('input',{bubbles:true}));
+        }
+        if(!t.hasAttribute('data-rows'))t.value='';
+        return;
+      }
       if(t.hasAttribute('data-sheet')){
         const select=t.closest('.qpQuick').querySelector('[data-column]'),file=files[t.value];
         select.disabled=!file;

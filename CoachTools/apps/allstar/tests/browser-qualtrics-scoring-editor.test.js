@@ -76,7 +76,7 @@ assert.match(await f.locator('#qTest').innerText(),/Strength · Great work 16%/)
 await f.locator('#saveRuleBtn').click();
 await f.locator('#ruleList .sourceLeaf').first().waitFor({state:'attached'});
 
-await f.locator('#qtNew').click();assert.equal(await f.locator('.qpMessage').count(),0);
+await f.locator('#qtNew').click();await f.locator('.qpMessage').first().waitFor({state:'detached'});assert.equal(await f.locator('.qpMessage').count(),0);
 const leaf=f.locator('#ruleList .sourceLeaf').first();
 if(!await leaf.isVisible())await f.locator('#ruleList .sourceToggle').first().click();
 await leaf.click();await f.locator('#qpStrength textarea').waitFor();
@@ -173,7 +173,59 @@ await btn('Test scoring and messages');
 await f.locator('#qTest select').waitFor();
 assert.match(await f.locator('#qTest').innerText(),/0 qualified/);
 
+
+{
+// Upload two reports directly from setup and override a misleading title row.
+await f.locator('#qtNew').click();
+await f.locator('#qpQualification .qpDirect').first().waitFor({state:'detached'});
+await f.locator('#ruleTitle').fill('Setup upload');
+await btn('Multi-file scoring');
+const description='Review appointment results alongside discovery questions.';
+await f.locator('#qpSource #ruleGuidanceEditor').fill(description);
+const workbook=await f.locator('#qpSource').evaluate(()=>{
+  const wb=XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb,XLSX.utils.aoa_to_sheet([
+    [],['Agent Name','Incorrect','Heading'],['Report','Date'],['Rep Name','Appointment Rate'],['Sam One','61%']
+  ]),'Results');
+  return XLSX.write(wb,{type:'base64',bookType:'xlsx'});
+});
+const [chooser]=await Promise.all([page.waitForEvent('filechooser'),f.locator('#qpUploadReports').click()]);
+assert.ok(chooser.isMultiple());
+await chooser.setFiles([
+  {name:'December KPI.xlsx',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer:Buffer.from(workbook,'base64')},
+  {name:'December Discovery.csv',mimeType:'text/csv',buffer:Buffer.from('Agent Name,Questions\nSam One,8%')}
+]);
+const direct=q.locator('.qpDirect').first();
+await direct.getByLabel('Choose uploaded file',{exact:true}).selectOption({label:'December KPI.xlsx'});
+await direct.getByLabel('Choose header row',{exact:true}).selectOption('4');
+await direct.getByLabel('Choose header',{exact:true}).selectOption({label:'Appointment Rate'});
+assert.equal(await field('Header').inputValue(),'Appointment Rate');
+await field('Header').fill('pointment');
+await field('Operator').selectOption('gt');
+await field('Value').fill('50%');
+await item(0,'Done').click();
+await btn('+ Add condition');
+assert.equal(await field('Match by',1).inputValue(),'file');
+await field('Choose uploaded file',1).selectOption({label:'December Discovery.csv'});
+await field('Choose header',1).selectOption({label:'Questions'});
+await field('Value',1).fill('15%');
+await item(1,'Done').click();
+await btn('Test scoring and messages');
+await f.locator('#qTest select').waitFor();
+assert.match(await f.locator('#qTest').innerText(),/1 qualified/);
+await f.locator('#saveRuleBtn').click();
+await f.locator('#ruleList .sourceLeaf').filter({hasText:'Setup upload'}).first().waitFor({state:'attached'});
+const saved=await f.locator('#qpSource').evaluate(()=>{
+  const rule=state.rules.find(r=>r.title==='Setup upload');
+  fillRuleForm(JSON.parse(JSON.stringify(rule)));
+  return [WeeklyReviewEmails.guidanceContent(rule.guidance).text,simpleQualtricsRuleDescription({ruleId:rule.id})];
+});
+assert.ok(saved.every(text=>text.includes(description)));
+await item(0,'Edit').click();
+assert.equal(await field('Choose header row').inputValue(),'4');
+assert.equal(await field('File name includes').inputValue(),'December KPI.xlsx');
+}
 assert.deepEqual(errors,[]);
-console.log('PASS embedded scoring, weekly priority, independent messages, save and reopen, responsive layout and quick report mapping');
+console.log('PASS embedded scoring, weekly priority, independent messages, save and reopen, responsive layout quick report mapping, batch upload, header overrides and email description');
 }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exitCode=1});
