@@ -372,7 +372,13 @@ function allStarStorageWorker(){
         const {stores,writes,references,checks,jobId,revision}=data.commit;
         for(const [writeIndex,field,arrayIndex,length] of references){
           if(arrays[arrayIndex]?.length!==length)throw new Error('Incomplete storage batch.');
-          writes[writeIndex].record.value[field]=arrays[arrayIndex];
+          const path=Array.isArray(field)?field:[field];
+          let parent=writes[writeIndex].record.value;
+          for(const part of path.slice(0,-1)){
+            if(!Object.prototype.hasOwnProperty.call(parent,part))throw new Error('Invalid storage batch path.');
+            parent=parent[part];
+          }
+          parent[path.at(-1)]=arrays[arrayIndex];
         }
         transaction=db.transaction(stores,'readwrite');
         transaction.oncomplete=()=>{db.close();self.postMessage({committed:true});};
@@ -395,8 +401,11 @@ function allStarStorageWorker(){
   };
 }
 async function prepareAllstarStorageWriter(job,db){
-  if(!job||job.normalized<10000||!['qa','qa_direct','checklist','documented_coaching','comp_calls'].includes(job.source)||
-     typeof Worker==='undefined'||typeof Blob==='undefined'||localStorage.getItem('allStarWorkerStorage.v1')!=='on')return null;
+  if(!job||typeof Worker==='undefined'||typeof Blob==='undefined')return null;
+  const preference=localStorage.getItem('allStarWorkerStorage.v1');
+  if(job.monthlyUpload){
+    if(job.normalized<1000||preference==='off')return null;
+  }else if(job.normalized<10000||!['qa','qa_direct','checklist','documented_coaching','comp_calls'].includes(job.source)||preference!=='on')return null;
   const writes=[],arrays=[],references=[],indices=new Map();
   let worker,url,respond,reject,timer,committing=false,closed=false;
   const close=()=>{closed=true;clearTimeout(timer);worker?.terminate();if(url)URL.revokeObjectURL(url);};
@@ -422,10 +431,31 @@ async function prepareAllstarStorageWriter(job,db){
       const writeIndex=writes.length;
       if([IMPORT_CACHE_SOURCE_STORE,IMPORT_CACHE_BOOK_STORE].includes(store)&&record.value){
         const value={...record.value};
-        for(const [field,array] of Object.entries(value)){
-          if(!Array.isArray(array)||array.length<500)continue;
-          if(!indices.has(array)){indices.set(array,arrays.length);arrays.push(array);}
-          references.push([writeIndex,field,indices.get(array),array.length]);delete value[field];
+        const separate=(object,path=[])=>{
+          for(const [field,array] of Object.entries(object)){
+            if(!Array.isArray(array)||array.length<(job.monthlyUpload?64:500))continue;
+            if(!indices.has(array)){indices.set(array,arrays.length);arrays.push(array);}
+            references.push([writeIndex,[...path,field],indices.get(array),array.length]);
+            delete object[field];
+          }
+        };
+        // A monthly metadata record also contains each original export and
+        // historical snapshots. Keep those row arrays out of the final message.
+        const detachBundle=(bundle,path)=>{
+          const source=(file,parts)=>{
+            if(!file)return file;
+            const copy={...file};
+            separate(copy,[...path,...parts]);
+            return copy;
+          };
+          return {...bundle,opportunity:source(bundle.opportunity,['opportunity']),
+            wipers:bundle.wipers.map((f,i)=>source(f,['wipers',i]))};
+        };
+        separate(value);
+        if(job.monthlyUpload&&value.monthlyBundle){
+          value.monthlyBundle=detachBundle(value.monthlyBundle,['monthlyBundle']);
+          value.monthlyHistory=Object.fromEntries(Object.entries(value.monthlyHistory||{}).map(
+            ([key,bundle])=>[key,detachBundle(bundle,['monthlyHistory',key])]));
         }
         record={...record,value};
       }
@@ -443,12 +473,14 @@ async function prepareAllstarStorageWriter(job,db){
             // Account for wide text fields. A single large row travels alone.
             const row=array[offset++];
             for(const value of Object.values(row||{}))bytes+=typeof value==='string'?32+value.length*2:32;
-          }while(offset<array.length&&offset-start<768&&bytes<524288&&performance.now()-since<8);
+          }while(offset<array.length&&offset-start<(job.monthlyUpload?96:768)&&bytes<524288&&performance.now()-since<8);
           await request({batch:{index,offset:start,rows:array.slice(start,offset)}});
           job.lastProgressAt=Date.now();
+          job.monthlyProgress?.('Saving batch '+(index+1)+' of '+arrays.length+' · '+offset+' / '+array.length+' rows');
         }
       }
       assertAllStarImportActive();
+      job.monthlyProgress?.('Verifying saved monthly data…');
       importJobStage(job,'Verifying');updateProgress('Verifying saved Allstar sources…',94,{force:true});
       assertAllStarImportActive();
       committing=true;

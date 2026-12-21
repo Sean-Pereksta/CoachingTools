@@ -1034,16 +1034,16 @@
     if(!candidates.length)return analysis;
     analysis.recognized=analysis.recognized.filter(e=>!candidates.includes(e));analysis.needsReview=analysis.needsReview.filter(e=>!candidates.includes(e));
     try{
-      const sources=[];
+      const sources=[],job={get cancelled(){return !!options.isCancelled?.();}};
       for(const entry of candidates){
         const wb=entry.rawWorkbook,before=sources.length;
         let fallback;
         for(const sn of entry.parsed.workbook.sheets){
-          const aoa=wb?root.XLSX.utils.sheet_to_json(wb.Sheets[sn],{header:1,defval:'',raw:false}):entry.parsed.workbook.data[sn].aoa;
-          if(M.detect(aoa))sources.push(M.source(aoa,entry.file.name));
+          const aoa=wb?await root.CoachToolsMonthlyReview.sheetRows(wb,sn,job):entry.parsed.workbook.data[sn].aoa;
+          if(M.detect(aoa))sources.push(await M.sourceAsync(aoa,entry.file.name,undefined,job));
           else if(!fallback||aoa.length>fallback.length)fallback=aoa;
         }
-        if(before===sources.length&&fallback)sources.push(M.source(fallback,entry.file.name));
+        if(before===sources.length&&fallback)sources.push(await M.sourceAsync(fallback,entry.file.name,undefined,job));
       }
       const existing=[];
       for(const area of ['retail','referral']){
@@ -1063,15 +1063,15 @@
         const saved=existing.find(e=>e.area===requested)?.bundle;
         // A legacy mixed source may contain the other category's overlapping files.
         const safe=saved&&(saved.uploadArea===requested||(!saved.uploadArea&&saved.scope===requested));
-        initial=M.forArea(safe?saved:M.create(requested),requested);
+        initial={...M.draft(safe?saved:M.create(requested)),scope:requested,uploadArea:requested};
       }else if(existing.length===1)initial=existing[0].bundle;
       else if(existing.length===2&&JSON.stringify(existing[0].bundle)===JSON.stringify(existing[1].bundle))initial=existing[0].bundle;
       initial=initial||M.create('mixed');
       const bundle=await root.CoachToolsMonthlyReview.review({bundle:initial,sources,existingBundles:existing,uploadArea:requested||undefined,previousRoster:root.CoachToolsMonthlyExistingRoster?.()||[]});
       if(!bundle)return analysis;
-      const out=M.compile(bundle),areas=['retail','referral'].includes(bundle.uploadArea)?[bundle.uploadArea]:bundle.scope==='mixed'?['retail','referral']:[bundle.scope];
+      const out=await M.compileAsync(bundle,job),areas=['retail','referral'].includes(bundle.uploadArea)?[bundle.uploadArea]:bundle.scope==='mixed'?['retail','referral']:[bundle.scope];
       for(const area of areas){
-        const parsed=M.toDataset(bundle,area),id=area==='retail'?'monthlyRetail':'monthlyReferral';
+        const parsed=await M.toDatasetAsync(bundle,area,out,job),id=area==='retail'?'monthlyRetail':'monthlyReferral';
         if(!parsed.meta.totalRows&&!out.reps.some(r=>r.area==='unclassified'))continue;
         analysis.recognized.push({file:{name:M.bundleName(bundle),size:0,lastModified:Date.now()},parsed,rawWorkbook:null,classification:{id,confidence:'high',classificationMethod:'reviewed-monthly-bundle',validation:{valid:true},detectedPeriod:out.period?{label:out.period.start+' — '+out.period.end,periodKey:out.period.id,sortKey:out.period.start}:{label:'Non-dated',periodKey:'undated',sortKey:''}}});
       }

@@ -98,7 +98,7 @@ async function runAllStarImport(source,file,options,loader){
     updateProgress(`${job.label} saved and verified`,100,{force:true});
     const message=`${job.label} — Complete · Parsed: ${job.parsed.toLocaleString()} · Normalized: ${job.normalized.toLocaleString()} · Excluded: ${Math.max(0,job.parsed-job.normalized).toLocaleString()} · Stored: ${job.stored.toLocaleString()}`;
     const node=el('allstarImportStatus'); if(node) node.textContent=message;
-    state.importJobHistory=[...(state.importJobHistory||[]),{...job,transaction:undefined,cancelRead:undefined}].slice(-20);
+    state.importJobHistory=[...(state.importJobHistory||[]),{...job,transaction:undefined,cancelRead:undefined,monthlyProgress:undefined}].slice(-20);
     try{ restoreImportFileLabels(); setStatus(); if(els.editModelModal?.classList.contains('open')) renderEditModelSafe(); if(els.runModal?.classList.contains('open')) renderTeamSelect(); renderCategorizedSummary(); }catch(error){ console.warn('Allstar import saved; display refresh failed.',error); }
     return true;
   }catch(error){
@@ -291,7 +291,9 @@ async function parseAllStarWorkbook(buffer,parseOptions={},job=state.activeImpor
           const rows=workbook.__coachToolsAoaBySheet[message.sheet]||(workbook.__coachToolsAoaBySheet[message.sheet]=[]);
           for(const row of message.rows) rows.push(row);
           if(message.formats&&Object.keys(message.formats).length) Object.assign(workbook.Sheets[message.sheet]||(workbook.Sheets[message.sheet]={}),message.formats);
-          updateProgress(`Reading worksheet ${message.sheet} · ${rows.length.toLocaleString()} rows`,message.progress||10);
+          const label='Reading worksheet '+message.sheet+' · '+rows.length.toLocaleString()+' rows';
+          if(job?.progress)job.progress(label);
+          else updateProgress(label,message.progress||10);
         }
         if(message.rows)worker.postMessage({ack:true});
         if(message.complete){if(readOptions.allstarSharedFile)delete workbook.__coachToolsAoaBySheet;cleanup();resolve(workbook);}

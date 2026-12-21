@@ -27,6 +27,46 @@ function harness(){
 }
 function arrayBuffer(value){if(Array.isArray(value))value=Uint8Array.from(value);return value.buffer.slice(value.byteOffset,value.byteOffset+value.byteLength);}
 (async()=>{
+  // Drive the actual monthly picker reader with a real worker and a heartbeat
+  // on the caller thread. A single group deliberately spans many batches.
+  const h=harness(),vm=require('node:vm'),rows=6000,events=[];
+  const window={CoachToolsMonthly:monthly,CoachToolsMonthlyWorkbookReader:(buffer,job)=>h.parseAllStarWorkbook(buffer,{cellDates:false},job)};
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../../../shared/coachtools-monthly-review.js'),'utf8'),{window,setTimeout});
+  const file=(name,table)=>{
+    const book=XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(book,XLSX.utils.aoa_to_sheet(table),'Scorecard');
+    const bytes=XLSX.write(book,{type:'buffer',bookType:'xlsx'});
+    return {name,arrayBuffer:async()=>arrayBuffer(bytes)};
+  };
+  const kpi=file('KPI Export.xlsx',[
+    ['','','','','Appt Rate','Consumer Appointments','Consumer Opportunities'],
+    ['Manager','Total','Total','Total','50%',rows,rows*2],['','Team','Total','Total','50%',rows,rows*2],
+    ...Array.from({length:rows},(_,i)=>['','','Rep '+i,'Fiscal MTD','50%',1,2])
+  ]);
+  const wipers=file('Wipers Export.xlsx',[
+    ['COACH_FULL_NAME','EMPLOYEE_FULL_NAME','Wipers Accepted VAPs','Wipers Offered VAPs'],
+    ['Team','Total',rows,rows*4],...Array.from({length:rows},(_,i)=>['','Rep '+i,1,4])
+  ]);
+  const job={progress:message=>events.push(message)};
+  let beats=0,last=performance.now(),peak=0;
+  const timer=setInterval(()=>{const now=performance.now();peak=Math.max(peak,now-last);last=now;beats++;},5);
+  try{
+    let draft=monthly.forArea(monthly.create(),'retail');
+    for(const f of [kpi,wipers]){
+      const src=await window.CoachToolsMonthlyReview.read(f,'',job);
+      assert.equal(src.rows.at(-1).coach,'Team');
+      draft=monthly.add(draft,src,monthly.draft).bundle;
+    }
+    const out=await monthly.compileAsync(draft,job);
+    assert.equal(out.canApply,true);assert.equal(out.reps.length,rows);
+    assert.equal(out.overall.wiper.accepted,rows);assert.equal(out.overall.wiper.rate,.25);
+    assert.equal(out.teams[0].segments.consumer.rate,.5);
+    assert.equal(h.stats.workers,2);assert.equal(h.stats.terminated,2);assert.equal(h.stats.mainParses,0);
+    assert.ok(beats>5&&events.length>15);
+    const stop={progress(){this.cancelled=true;}};
+    await assert.rejects(monthly.compileAsync(draft,stop),e=>e.cancelled);
+    console.log('PASS monthly worker and cooperative processing', {rowsPerFile:rows,beats,progressEvents:events.length,maxHeartbeatGapMs:Math.round(peak)});
+  }finally{clearInterval(timer);}
   for(const type of ['xlsx','xls','ods','csv','txt']){
     const book=XLSX.utils.book_new();
     const sheet=XLSX.utils.aoa_to_sheet([['Agent Name','Team','Score %','Interaction Start Time','Notes'],['Doe, Jane','Coach One',.975,new Date(2026,8,1),'Quoted, value\ncontinued'],[],['Another Agent','Coach Two',0,'2026-09-02','']]);
