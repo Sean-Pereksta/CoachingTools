@@ -403,8 +403,9 @@ function allStarStorageWorker(){
 async function prepareAllstarStorageWriter(job,db){
   if(!job||typeof Worker==='undefined'||typeof Blob==='undefined')return null;
   const preference=localStorage.getItem('allStarWorkerStorage.v1');
-  if(job.monthlyUpload){
-    if(job.normalized<1000||preference==='off')return null;
+  const batched=job.monthlyUpload||job.categoryBuild;
+  if(batched){
+    if((job.normalized<1000&&importCacheSourceRowCount()<1000)||preference==='off')return null;
   }else if(job.normalized<10000||!['qa','qa_direct','checklist','documented_coaching','comp_calls'].includes(job.source)||preference!=='on')return null;
   const writes=[],arrays=[],references=[],indices=new Map();
   let worker,url,respond,reject,timer,committing=false,closed=false;
@@ -429,11 +430,12 @@ async function prepareAllstarStorageWriter(job,db){
     delete:key=>writes.push({store,remove:true,key}),
     put:record=>{
       const writeIndex=writes.length;
-      if([IMPORT_CACHE_SOURCE_STORE,IMPORT_CACHE_BOOK_STORE].includes(store)&&record.value){
+      const categorized=batched&&store===IMPORT_CACHE_MISC_STORE&&record.id==='categorized';
+      if((categorized||[IMPORT_CACHE_SOURCE_STORE,IMPORT_CACHE_BOOK_STORE].includes(store))&&record.value){
         const value={...record.value};
         const separate=(object,path=[])=>{
           for(const [field,array] of Object.entries(object)){
-            if(!Array.isArray(array)||array.length<(job.monthlyUpload?64:500))continue;
+            if(!Array.isArray(array)||array.length<(batched?64:500))continue;
             if(!indices.has(array)){indices.set(array,arrays.length);arrays.push(array);}
             references.push([writeIndex,[...path,field],indices.get(array),array.length]);
             delete object[field];
@@ -451,6 +453,20 @@ async function prepareAllstarStorageWriter(job,db){
           return {...bundle,opportunity:source(bundle.opportunity,['opportunity']),
             wipers:bundle.wipers.map((f,i)=>source(f,['wipers',i]))};
         };
+        // Pass the large nested result arrays in batches. Only copy the
+        // containers we detach from. The live views must stay intact.
+        if(categorized){
+          const detach=(object,path)=>{
+            const copy={...object};
+            separate(copy,path);
+            return copy;
+          };
+          for(const field of ['dated','nondated'])if(value[field])value[field]=detach(value[field],[field]);
+          if(value.fragments)value.fragments=Object.fromEntries(Object.entries(value.fragments).map(
+            ([source,fragment])=>[source,detach(fragment,['fragments',source])]));
+          if(value.stats?.sources)value.stats={...value.stats,sources:Object.fromEntries(Object.entries(value.stats.sources).map(
+            ([source,result])=>[source,detach(result,['stats','sources',source])]))};
+        }
         separate(value);
         if(job.monthlyUpload&&value.monthlyBundle){
           value.monthlyBundle=detachBundle(value.monthlyBundle,['monthlyBundle']);
@@ -473,15 +489,17 @@ async function prepareAllstarStorageWriter(job,db){
             // Account for wide text fields. A single large row travels alone.
             const row=array[offset++];
             for(const value of Object.values(row||{}))bytes+=typeof value==='string'?32+value.length*2:32;
-          }while(offset<array.length&&offset-start<(job.monthlyUpload?96:768)&&bytes<524288&&performance.now()-since<8);
+          }while(offset<array.length&&offset-start<(batched?96:768)&&bytes<524288&&performance.now()-since<8);
           await request({batch:{index,offset:start,rows:array.slice(start,offset)}});
           job.lastProgressAt=Date.now();
+          job.categoryProgress?.(index,arrays.length,offset,array.length);
           job.monthlyProgress?.('Saving batch '+(index+1)+' of '+arrays.length+' · '+offset+' / '+array.length+' rows');
         }
       }
       assertAllStarImportActive();
       job.monthlyProgress?.('Verifying saved monthly data…');
-      importJobStage(job,'Verifying');updateProgress('Verifying saved Allstar sources…',94,{force:true});
+      if(job.categoryBuild)updateProgress('Committing categorized data.',99,{force:true});
+      else{importJobStage(job,'Verifying');updateProgress('Verifying saved Allstar sources…',94,{force:true});}
       assertAllStarImportActive();
       committing=true;
       const stores=[IMPORT_CACHE_META_STORE,IMPORT_CACHE_SOURCE_STORE,IMPORT_CACHE_BOOK_STORE,IMPORT_CACHE_MISC_STORE];
@@ -490,6 +508,11 @@ async function prepareAllstarStorageWriter(job,db){
         // A worker may stop after IndexedDB commits but before it acknowledges.
         // Its atomic marker distinguishes that case from an aborted replacement.
         close();
+        if(job.categoryBuild){
+          const marker=await idbReq(db.transaction(IMPORT_CACHE_META_STORE).objectStore(IMPORT_CACHE_META_STORE).get('current'));
+          if(marker?.categorizationId!==job.id||marker?.revision!==revision)throw error;
+          return;
+        }
         const record=await idbReq(db.transaction(IMPORT_CACHE_MISC_STORE).objectStore(IMPORT_CACHE_MISC_STORE).get('sourceMeta'),'Checking the last committed import');
         if(!checks.length||checks.some(check=>record?.value?.[check.source]?.importJobId!==job.id))throw error;
       }
@@ -525,6 +548,7 @@ async function commitImportedDataToIndexedDB(reason='manual save', opts={}){
     const expectedBookIds=opts.dirtyOnly||opts.noCompaction?new Set():expectedImportCacheBookIds();
     const obsoleteBookKeys=existingBookKeys.filter(k=>!expectedBookIds.has(String(k)));
     const meta=importCacheMetadata(reason);
+    if(opts.importJob?.categoryBuild)meta.categorizationId=opts.importJob.id;
     snapshot={sources:new Set(dirty.sources),books:new Set(dirty.books),sheets:new Set(dirty.sheets),misc:new Set(dirty.misc),deletedSources:new Set(dirty.deletedSources),deletedBooks:new Set(dirty.deletedBooks),deletedSheets:new Set(dirty.deletedSheets)};
     // Edits arriving during the commit belong to the next batch. Clearing dirty
     // flags after awaiting IndexedDB used to discard those concurrent edits.
@@ -545,7 +569,7 @@ async function commitImportedDataToIndexedDB(reason='manual save', opts={}){
     snapshot.sources.forEach(k=>{ const id=sourceCacheRecordId(k); sourceStore.put({id,value:sourceCacheValue(id,false),updatedAt:meta.savedAt,revision:Number(state.importCache?.revision||0)+1}); });
     snapshot.books.forEach(k=>bookStore.put({id:bookRecordId(k),type:'book',bookKey:k,value:importCacheClone(workbookMetadataRecord(k))}));
     snapshot.sheets.forEach(k=>{ const [bookKey,sheetName]=splitSheetDirtyKey(k); if(!sheetName) return; bookStore.put({id:sheetRecordId(bookKey,sheetName),type:'sheet',bookKey,sheetName,value:{aoa:getBookSheetAoa(bookKey,sheetName),version:Date.now()}}); });
-    if(snapshot.misc.has('categorized')) miscStore.put({id:'categorized',value:importCacheClone(state.categorized||{})});
+    if(snapshot.misc.has('categorized')) miscStore.put({id:'categorized',value:state.categorized||{}});
     if(snapshot.misc.has('customSources')) miscStore.put({id:'customSources',value:importCacheClone(normalizedCustomSourceDefinitions())});
     if(snapshot.misc.has('teamIndex') && teamIndex) miscStore.put({id:'teamIndex',value:importCacheClone(teamIndex)});
     if(snapshot.misc.has('sourceMeta')) miscStore.put({id:'sourceMeta',value:importCacheClone(state.sourceMeta||{})});
@@ -723,7 +747,8 @@ async function loadImportedDataFromIndexedDB(opts={}){
     const nextData=defaultImportedDataState();
     const customData={};
     const legacySourceRecordIds=hydrateSourceCacheRecords(nextData,sourceRecords,customData);
-    if(typeof restoreMonthlyBundles==='function') restoreMonthlyBundles(nextData);
+    if(typeof restoreMonthlyBundles==='function') await restoreMonthlyBundles(nextData,stillActive);
+    if(!stillActive())return false;
     if(Number(meta.controlRosterSchemaVersion||0)<CONTROL_ROSTER_SCHEMA_VERSION){
       if(nextData.retail) nextData.retail.controlRoster=[];
       if(nextData.referral) nextData.referral.controlRoster=[];

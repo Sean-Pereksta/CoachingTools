@@ -315,7 +315,7 @@ function withinStatsForRows(rows, source, leftField, rightField, kind='date', lo
 function criterionRowsForEntry(c,entry,opts={}){
   const extra=isCustomWeeklyStatSource(c.source)?(customSource(c.source)?.columns||{}):{};
   const ctx={...opts,dateBasis:extra.dateBasis,weekStart:extra.weekStart};
-  const entryKey=entry?.kind==='team'?'team:'+coachNameKey(entry.name):'rep:'+(entry?.key||'');
+  const entryKey=entry?.kind==='team'?'team:'+coachNameKey(entry.name):'rep:'+(entry?.rosterId||entry?.key||'');
   const dependencies=typeof AllStarAnalysis!=='undefined'?(opts._reportInputVersion?AllStarAnalysis.criterionContext(c,opts).dependencies.signature:AllStarAnalysis.dependencySignature(AllStarAnalysis.criterionSources(c,ctx))):state.dataIndex?.version||0;
   const key=stableSerialize({source:c.source,version:dependencies,entryKey,team:entry?.team||'',cachePolicy:[!!ctx._sourceRowsCache,!!ctx._entryRowsCache],start:ymd(ctx.start),end:ymd(ctx.end),dateColumn:ctx.dateColumn||'',qaDateMode:ctx.qaDateMode||'',dateBasis:ctx.dateBasis||'',weekStart:ctx.weekStart||'',filters:c.filters||[],mapping:state.versions?.mappings||0,aliases:state.versions?.aliases||0});
   state.criterionInputCache=state.criterionInputCache||new Map();

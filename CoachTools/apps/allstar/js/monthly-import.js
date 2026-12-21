@@ -24,10 +24,20 @@ function* monthlySnapshot(bundle){
   }
   return copy;
 }
-function* monthlyAreaSteps(bundle,area,current={},selection=null,compiled=null){
+function monthlySelectionMatch(selection){
+  if(!selection)return ()=>true;
+  const key=window.CoachToolsMonthly.key;
+  const selected=new Set(selection.map(([name,coach])=>JSON.stringify([key(name),key(coach)])));
+  return r=>selected.has(JSON.stringify([key(r.name),key(r.coach)]));
+}
+function* monthlyAreaSteps(bundle,area,current={},selection=null,compiled=null,restoring=false){
   const M=window.CoachToolsMonthly,out=compiled||M.compile(bundle,selection?{selection}:{}),fileName=M.bundleName(bundle);
   if(!out.canApply)throw new Error('Monthly bundle needs review before it can replace committed data.');
-  const rows=out.reps.filter(r=>r.area===area&&(!selection||selection.some(([name,coach])=>M.key(name)===M.key(r.name)&&M.key(coach)===M.key(r.coach))));
+  const matches=monthlySelectionMatch(selection),rows=[];
+  for(const [i,r] of out.reps.entries()){
+    if(i%256===0)yield 'Checking monthly assignments';
+    if(r.area===area&&matches(r))rows.push(r);
+  }
   const metadata=Object.fromEntries(Object.entries(out.fieldMetadata||{}).map(([k,m])=>[k,{...m,storageUnit:m.kind==='percentage'?'percentage-points':'number'}]));
   const identity=r=>({_monthly:true,_rosterId:`monthly|${area}|${r.id}`,_rep:r.name,_repKey:fullNameIdentityKey(r.name),_rawRep:r.name,_rawRepKey:fullNameIdentityKey(r.name),_team:r.coach,_sourceArea:area,_date:'',_monthlyPeriod:out.period?.id||'',_monthlyUndated:out.undated,_manager:r.manager||'Unassigned Manager',_ranked:r.ranked!==false,_fieldStates:Object.fromEntries(Object.entries(r.fields||{}).map(([k,c])=>[k,c.status])),_fieldMeta:metadata,_importedAt:bundle.importedAt||''});
   const sv2=[],wiper=[],controlRoster=[];
@@ -36,7 +46,9 @@ function* monthlyAreaSteps(bundle,area,current={},selection=null,compiled=null){
     const common=identity(r);
     sv2.push({...M.stats(r,out.consumerAsCash),...common,_sourceKey:`${area}_sv2`,_sourceRow:r.sourceRow,_monthlyStatus:Object.fromEntries(M.SEGMENTS.map(s=>[s,r.segments[s].status]))});
     wiper.push({...M.wipers(r),...common,_sourceKey:`${area}_wiper`,_monthlyStatus:r.wiper.status,_contributions:r.wiper.contributions});
-    if(r.ranked!==false)controlRoster.push({...common,rosterId:`monthly|${area}|${r.id}`,source:area,sourceArea:area,team:r.coach,representative:r.name,displayName:r.name,originalName:r.name,fullNameKey:fullNameIdentityKey(r.name),_isControlRoster:true,_sourceKey:`${area}_control_roster`,workbook:r.hasOpportunity===false?r.wiper.contributions[0]?.file||fileName:fileName,sheetName:r.hasOpportunity===false?'Monthly Wipers':'Monthly Opportunity',rowNumber:r.sourceRow,controlRosterSchemaVersion:CONTROL_ROSTER_SCHEMA_VERSION});
+    if(r.ranked!==false)controlRoster.push({...common,
+      _lastWiperActivity:r.wiper.contributions.reduce((time,part)=>Math.max(time,Date.parse(part.end||part.reportDate)||0),0),
+      rosterId:`monthly|${area}|${r.id}`,source:area,sourceArea:area,team:r.coach,representative:r.name,displayName:r.name,originalName:r.name,fullNameKey:fullNameIdentityKey(r.name),_isControlRoster:true,_sourceKey:`${area}_control_roster`,workbook:r.hasOpportunity===false?r.wiper.contributions[0]?.file||fileName:fileName,sheetName:r.hasOpportunity===false?'Monthly Wipers':'Monthly Opportunity',rowNumber:r.sourceRow,controlRosterSchemaVersion:CONTROL_ROSTER_SCHEMA_VERSION});
   }
   const teamRows=out.teams.filter(t=>t.area===area).map(t=>({...M.stats(t,out.consumerAsCash),...M.wipers(t),'Full Team Name':t.coach,_team:t.coach,_teamKey:coachNameKey(t.coach),_sourceKey:`${area}_team_totals`,_monthly:true,_monthlyUndated:out.undated,_importedAt:bundle.importedAt||'',_monthlyPartial:out.partial,_summarySheet:t.totalSource||'Calculated total',_totalSource:t.totalSource||'Calculated total',_calculatedSegments:t.calculatedSegments,_monthlyStatus:{...Object.fromEntries(M.SEGMENTS.map(s=>[s,t.segments[s].status])),wiper:t.wiper.status}}));
   const headers=rs=>[...new Set(rs.flatMap(r=>Object.keys(r)))].filter(k=>!k.startsWith('_'));
@@ -56,7 +68,7 @@ function* monthlyAreaSteps(bundle,area,current={},selection=null,compiled=null){
   const sv2Aoa=yield* sheet(sv2),wiperAoa=yield* sheet(wiper);
   const sv2Headers=sv2Aoa[0],wiperHeaders=wiperAoa[0];
   const history={...(current.monthlyHistory||{})};
-  if(current.monthlyBundle){
+  if(!restoring&&current.monthlyBundle){
     const saved=current.monthlyBundle,previous=current.monthlySummary?.period??(saved.dateMode==='undated'?null:M.compile(saved).period);
     const replaced=saved.opportunity?.canonical!==bundle.opportunity?.canonical||
       saved.wipers.some(f=>!bundle.wipers.some(next=>next.canonical===f.canonical));
@@ -65,11 +77,23 @@ function* monthlyAreaSteps(bundle,area,current={},selection=null,compiled=null){
       history[key]=saved;
     }
   }
-  return {...current,fileName,monthlyBundle:yield* monthlySnapshot(bundle),monthlySelection:selection,monthlyHistory:history,monthlySummary:{period:out.period,undated:out.undated,importedAt:bundle.importedAt||'',partial:out.partial,wipersOnly:!!out.wipersOnly,issues:out.issues.length,files:bundle.wipers.map(f=>({id:f.id,name:f.name,importedAt:f.importedAt||'',assignments:f.assignments,replaces:f.replaces})),repCount:controlRoster.length,teamCount:teamRows.length,managerCount:out.managers?.length||0,unclassifiedCount:out.reps.filter(r=>r.area==='unclassified').length},sv2,wiper,sv2Aoa,wiperAoa,controlRoster,headers:{...(current.headers||{}),sv2:sv2Headers,wiper:wiperHeaders},...(area==='referral'&&current.itac?.length?{independentSourceStatus:{...(current.independentSourceStatus||{}),itac:'Preserved separately; coverage has not been confirmed for this Opportunity snapshot.'}}:{}),teamTotals:{...emptyTeamTotalsDataset(area),fileName:'Monthly team totals with source provenance',headers:headers(teamRows),rows:teamRows,_sourceKey:`${area}_team_totals`,diagnostics:{controlTeamsInspected:teamRows.length,teamsWithNoExtractedRow:[]}}};
+  const snapshot=restoring?bundle:yield* monthlySnapshot(bundle);
+  // Cache by the live rows, not the archived bundle. Replacing a month lets
+  // the old projections be collected even when its raw history is retained.
+  monthlyProjections.set(sv2,yield* monthlyProjectionSteps(area,snapshot,selection,out));
+  return {...current,fileName,monthlyBundle:snapshot,monthlySelection:selection,monthlyHistory:history,monthlySummary:{period:out.period,undated:out.undated,importedAt:bundle.importedAt||'',partial:out.partial,wipersOnly:!!out.wipersOnly,issues:out.issues.length,files:bundle.wipers.map(f=>({id:f.id,name:f.name,importedAt:f.importedAt||'',assignments:f.assignments,replaces:f.replaces})),repCount:controlRoster.length,teamCount:teamRows.length,managerCount:out.managers?.length||0,unclassifiedCount:out.reps.filter(r=>r.area==='unclassified').length},sv2,wiper,sv2Aoa,wiperAoa,controlRoster,headers:{...(current.headers||{}),sv2:sv2Headers,wiper:wiperHeaders},...(area==='referral'&&current.itac?.length?{independentSourceStatus:{...(current.independentSourceStatus||{}),itac:'Preserved separately; coverage has not been confirmed for this Opportunity snapshot.'}}:{}),teamTotals:{...emptyTeamTotalsDataset(area),fileName:'Monthly team totals with source provenance',headers:headers(teamRows),rows:teamRows,_sourceKey:`${area}_team_totals`,diagnostics:{controlTeamsInspected:teamRows.length,teamsWithNoExtractedRow:[]}}};
 }
-function restoreMonthlyBundles(data){
-  if(!window.CoachToolsMonthly)return;
-  for(const area of ['retail','referral'])if(data[area]?.monthlyBundle)data[area]=monthlyAreaData(data[area].monthlyBundle,area,data[area],data[area].monthlySelection||null);
+async function restoreMonthlyBundles(data,stillActive=()=>true){
+  const M=window.CoachToolsMonthly;
+  if(!M)return;
+  const job={get cancelled(){return !stillActive();}};
+  for(const area of ['retail','referral']){
+    const current=data[area],bundle=current?.monthlyBundle;
+    if(!bundle)continue;
+    const selection=current.monthlySelection||null;
+    const out=await M.compileAsync(bundle,job,selection?{selection}:{});
+    data[area]=await M.runBatches(monthlyAreaSteps(bundle,area,current,selection,out,true),job);
+  }
 }
 function monthlyBundleAreas(bundle,out=window.CoachToolsMonthly.compile(bundle)){
   return window.CoachToolsMonthly.referralWipersOnly(bundle)?['referral']:bundle.uploadArea?[bundle.uploadArea]:(out.managers||bundle.scope==='mixed')?['retail','referral']:[...new Set(out.reps.map(r=>r.area))];
@@ -114,8 +138,16 @@ async function commitMonthlyBundle(bundle,options={}){
   let failure;
   const ok=await runAllStarImport(source,{name:window.CoachToolsMonthly.bundleName(bundle),size:0},{
     ...options,label:'Monthly export bundle',
-    onCommitted:job=>{
-      rebuildTeams({mutateRows:false});
+    onCommitted:async job=>{
+      const message='Saved. Refreshing teams and representatives.';
+      importJobStage(job,message);
+      updateProgress(message,96,{force:true});
+      const progress=step=>{if(step){job.monthlyProgress?.(step);updateProgress(step,97);}};
+      const M=window.CoachToolsMonthly,revision=state.versions.data,scope=allStarGlobalScopeKey();
+      const refresh={progress,get cancelled(){return state.lifecycle?.closing||state.versions.data!==revision||allStarGlobalScopeKey()!==scope;}};
+      const sources=await M.runBatches(rebuildTeamSteps({mutateRows:false}),refresh);
+      const index=await M.runBatches(compactTeamSteps('Monthly upload',{mutateRows:false},sources),refresh);
+      if(!refresh.cancelled)state.teamIndexCache=index;
       return options.onCommitted?.(job);
     },
     onError:error=>{failure=error;options.onError?.(error);}
@@ -179,8 +211,8 @@ window.CoachToolsMonthlyAreaAssignments=()=>{
   return Object.fromEntries([...matches].filter(([,areas])=>areas.size===1).map(([k,areas])=>[k,[...areas][0]]));
 };
 
-function preserveMonthlyRosterEntries(map){
-  const rows=controlRosterRows(), names=new Set(rows.filter(r=>r._monthly).map(r=>r._repKey));
+function preserveMonthlyRosterEntries(map,rows=controlRosterRows()){
+  const names=new Set(rows.filter(r=>r._monthly).map(r=>r._repKey));
   if(!names.size)return map;
   for(const [key,rep] of map)if(names.has(rep.key))map.delete(key);
   for(const r of rows)if(names.has(r._repKey))map.set(r.rosterId,{kind:'rep',key:r._repKey,rosterId:r.rosterId,name:r._rep,team:r._team,sourceArea:r.sourceArea});
@@ -203,24 +235,56 @@ window.CoachToolsMonthlyExistingRoster=monthlyExistingRoster;
 
 // Combined monthly sources include unresolved activity, without duplicating the
 // mixed bundle persisted in both monthly areas. The cache follows committed data.
+const monthlyProjections=new WeakMap();
+function* monthlyProjectionSteps(area,bundle,selection,out){
+  const M=window.CoachToolsMonthly,entries=[],matches=monthlySelectionMatch(selection);
+  const metadata=Object.fromEntries(Object.entries(out.fieldMetadata||{}).map(([k,m])=>[k,{...m,storageUnit:m.kind==='percentage'?'percentage-points':'number'}]));
+  const coverage=(out.sourcePeriods||[]).join(' · ');
+  for(const [i,r] of out.reps.entries()){
+    if(i%64===0)yield 'Preparing monthly report rows';
+    if((r.area!==area&&r.area!=='unclassified')||!matches(r))continue;
+    const identity=(bundle.uploadArea||'mixed')+'|'+(bundle.opportunity?.id||'wipers')+'|'+r.id;
+    const common={_monthly:true,_rep:r.name,_repKey:fullNameIdentityKey(r.name),_team:r.coach,_manager:r.manager||'Unassigned Manager',_ranked:r.ranked!==false,_rosterId:`monthly|${r.area}|${r.id}`,_sourceArea:r.area,'Area':r.area,'Opportunity Coverage':coverage,'Loaded':bundle.importedAt||'',_fieldStates:Object.fromEntries(Object.entries(r.fields||{}).map(([k,c])=>[k,c.status])),_fieldMeta:metadata};
+    const opportunity=r.hasOpportunity===false?null:({...M.stats(r,true),...common,_sourceKey:'monthly_opportunity'});
+    const wiper=({...M.wipers(r),...common,'Wiper Coverage':[...new Set(r.wiper.contributions.map(c=>c.reportLabel||c.reportDate))].join(' · '),_sourceKey:'monthly_wiper'});
+    entries.push({identity,opportunity,wiper});
+  }
+  return {bundle,selection,entries};
+}
 let monthlySourceCache=null;
-function monthlySourceRows(source){
-  const retail=state.data.retail,referral=state.data.referral;
-  if(monthlySourceCache?.retail===retail&&monthlySourceCache?.referral===referral)return monthlySourceCache[source]||[];
-  const M=window.CoachToolsMonthly,cache={retail,referral,monthly_opportunity:[],monthly_wiper:[]},seen=new Set();
+function monthlySources(){
+  const M=window.CoachToolsMonthly,{retail,referral}=state.data;
+  const areas=[retail,referral];
+  if(monthlySourceCache&&areas.every((d,i)=>monthlySourceCache.bundles[i]===d?.monthlyBundle&&monthlySourceCache.selections[i]===d?.monthlySelection))return monthlySourceCache;
+  const cache={bundles:areas.map(d=>d?.monthlyBundle),selections:areas.map(d=>d?.monthlySelection),monthly_opportunity:[],monthly_wiper:[],headers:{}};
+  const seen=new Set();
   if(M)for(const area of ['retail','referral']){
-    const data=state.data[area],bundle=data?.monthlyBundle;if(!bundle)continue;
-    const out=M.compile(bundle),selection=data.monthlySelection;
-    for(const r of out.reps){
-      if(r.area!==area&&r.area!=='unclassified')continue;
-      if(selection&&!selection.some(([name,coach])=>M.key(name)===M.key(r.name)&&M.key(coach)===M.key(r.coach)))continue;
-      const identity=(bundle.uploadArea||'mixed')+'|'+(bundle.opportunity?.id||'wipers')+'|'+r.id;if(seen.has(identity))continue;seen.add(identity);
-      const common={_monthly:true,_rep:r.name,_repKey:fullNameIdentityKey(r.name),_team:r.coach,_manager:r.manager||'Unassigned Manager',_ranked:r.ranked!==false,_rosterId:`monthly|${r.area}|${r.id}`,_sourceArea:r.area,'Area':r.area,'Opportunity Coverage':(out.sourcePeriods||[]).join(' · '),'Loaded':bundle.importedAt||'',_fieldStates:Object.fromEntries(Object.entries(r.fields||{}).map(([k,c])=>[k,c.status])),_fieldMeta:Object.fromEntries(Object.entries(out.fieldMetadata||{}).map(([k,m])=>[k,{...m,storageUnit:m.kind==='percentage'?'percentage-points':'number'}]))};
-      if(r.hasOpportunity!==false)cache.monthly_opportunity.push({...M.stats(r,true),...common,_sourceKey:'monthly_opportunity'});
-      cache.monthly_wiper.push({...M.wipers(r),...common,'Wiper Coverage':[...new Set(r.wiper.contributions.map(c=>c.reportLabel||c.reportDate))].join(' · '),_sourceKey:'monthly_wiper'});
+    const data=state.data[area],bundle=data?.monthlyBundle;
+    if(!bundle)continue;
+    let projection=monthlyProjections.get(data.sv2);
+    if(projection?.bundle!==bundle||projection.selection!==(data.monthlySelection||null)){
+      projection=finishTeamSteps(monthlyProjectionSteps(area,bundle,data.monthlySelection||null,M.compile(bundle)));
+      if(data.sv2)monthlyProjections.set(data.sv2,projection);
+    }
+    for(const {identity,opportunity,wiper} of projection.entries){
+      if(seen.has(identity))continue;
+      seen.add(identity);
+      if(opportunity)cache.monthly_opportunity.push(opportunity);
+      cache.monthly_wiper.push(wiper);
     }
   }
-  monthlySourceCache=cache;return cache[source]||[];
+  monthlySourceCache=cache;
+  return cache;
+}
+function monthlySourceRows(source){return monthlySources()[source]||[];}
+function monthlySourceHeaders(source){
+  const cache=monthlySources();
+  if(!cache.headers[source]){
+    const headers=new Set();
+    for(const row of cache[source])for(const name of Object.keys(row))if(!name.startsWith('_'))headers.add(name);
+    cache.headers[source]=[...headers];
+  }
+  return cache.headers[source];
 }
 function openMonthlyManagerReport(){
   const M=window.CoachToolsMonthly,bundles=[];

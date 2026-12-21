@@ -3,7 +3,49 @@ const assert=require('node:assert/strict');
 const {IDBObjectStore}=require('fake-indexeddb');
 const {createHarness,plain}=require('./modernization-compatibility.test.js');
 
+async function repeatedRepresentatives(){
+  const h=createHarness();
+  try{
+    h.run(`
+      const person=(name,team,id,values)=>({name,team,kind:'rep',key:fullNameIdentityKey(name),rosterId:id,fixture:values});
+      const people=[
+        person('Alex Reed','A','a',[null,0,4,null]),
+        person('Alex Reed','B','b',[80,0,4,1]),
+        person('Alex Reed Jr','B','c',[60,5,3,1]),
+        person('Jordan Mills','A','d',[70,null,2,2]),
+        person('  JORDAN  MILLS ','C','e',[50,3,2,null])
+      ];
+      const model={name:'Duplicates',criteria:['ar','bonus','shared','extra'].map((id,i)=>({
+        id,name:id,calcType:'single',audience:'rep',scoreType:i===0?'rank':'points',direction:'higher',weight:1,points:1,zeroCanWin:true
+      }))};
+      criterionValue=(c,entry)=>entry.fixture[model.criteria.indexOf(c)]??NaN;
+    `);
+    for(const run of ['computeEntries','computeEntriesAsync']){
+      const pack=await h.run(run+"(model,people,'rep',{})");
+      assert.equal(pack.rows.length,3);
+      const alex=pack.rows.find(r=>r.entry.name==='Alex Reed');
+      assert.equal(alex.entry.team,'B');
+      assert.equal(alex.values.shared,4,'same value counted once');
+      assert.equal(alex.values.bonus,0,'measured zero is retained');
+      assert.equal(alex.ranks.ar,1);
+      assert.equal(pack.rows.find(r=>r.entry.name==='Alex Reed Jr').ranks.ar,3,'different suffix is a different full name');
+      const jordan=pack.rows.find(r=>r.entry.name==='Jordan Mills');
+      assert.equal(jordan.values.ar,70);
+      assert.equal(jordan.values.bonus,3);
+      assert.equal(jordan.consolidation.sources.bonus.team,'C');
+      assert.equal(jordan.consolidation.conflicts.length,1);
+      h.context.pack=pack;
+      const result=h.run('workflowReportSnapshot({model,repPack:pack,teamPack:{rows:[]},teamRepPack:buildTeamScopedRepresentativePack(pack),view:"rep"})');
+      assert.equal(result.repPack.rows.length,3);
+      assert.equal(result.teamRepPack.rows.length,3);
+      assert.equal(result.teamRepPack.rows.filter(r=>r.entry.name==='Alex Reed').length,1);
+    }
+    console.log('PASS exact full names ranked once, complementary fields, true zeros, ties, conflicts, scoped ranks and snapshot parity');
+  }finally{h.close();}
+}
+
 async function main(){
+  await repeatedRepresentatives();
   const h=createHarness();
   try{
     h.run(`

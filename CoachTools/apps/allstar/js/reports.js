@@ -187,10 +187,71 @@ function applyNoScoreForRank(rows,c,weight){
     if(v===0 && criterionAllowsZero(c)) r.zeroCanWinOverall=true;
   });
 }
+// Keep roster-specific source filtering until the values have been calculated.
+// Collapse exact full names before scores, ranks, minimums, or medals are assigned.
+function consolidateReportReps(rows,criteria,opts={}){
+  const groups=new Map();
+  for(const row of rows){
+    const name=String(row.entry.name||'').normalize('NFC').trim().replace(/\s+/g,' ').toLowerCase();
+    const key=name||row;
+    if(!groups.has(key))groups.set(key,[]);
+    groups.get(key).push(row);
+  }
+  if(groups.size===rows.length)return rows;
+  const roster=ensureRosterIndex(),result=[];
+  const available=(c,v)=>c.calcType==='displayColumn'?rawDisplayCellValue(v)!==null:Number.isFinite(v);
+  for(const group of groups.values()){
+    if(group.length===1){result.push(group[0]);continue;}
+    const candidates=group.map(row=>{
+      const entry=row.entry,record=roster.byRosterId.get(entry.rosterId);
+      let scored=0,visible=0;
+      const data=new Set();
+      for(const c of criteria){
+        const value=row.values[c.id];
+        if(!available(c,value))continue;
+        // A count can return zero even when that roster has no source rows.
+        // Prefer a recorded value, including a measured zero, over that default.
+        if(value===0&&c.source&&c.calcType!=='datedStats'&&!rowsForEntry(c.source,entry,opts).length)continue;
+        data.add(c.id);
+        if(c.scoreType!=='display'&&c.calcType!=='displayColumn')scored++;
+        else visible++;
+      }
+      return {row,data,scored,visible,latest:record?._lastWiperActivity||0,imported:Date.parse(record?._importedAt||'')||0};
+    });
+    // A later dated contribution can distinguish a transfer in one export.
+    // Compare file times first when the rosters came from different uploads.
+    candidates.sort((a,b)=>b.scored-a.scored||b.visible-a.visible||b.imported-a.imported||b.latest-a.latest);
+    const primary=candidates[0],row=primary.row;
+    const merged={others:candidates.slice(1).map(x=>x.row.entry),sources:{},conflicts:[]};
+    for(const c of criteria){
+      const populated=candidates.filter(x=>x.data.has(c.id));
+      const chosen=populated[0];
+      if(!chosen)continue;
+      const value=chosen.row.values[c.id];
+      if(chosen!==primary){
+        row.values[c.id]=value;
+        merged.sources[c.id]=chosen.row.entry;
+      }
+      if(populated.some(x=>x.row.values[c.id]!==value)){
+        merged.conflicts.push({criterion:c.name||c.id,team:chosen.row.entry.team,area:chosen.row.entry.sourceArea,value});
+      }
+    }
+    row.consolidation=merged;
+    result.push(row);
+  }
+  return result;
+}
+function reportDuplicateSummary(rows){
+  const combined=rows.filter(r=>r.consolidation);
+  if(!combined.length)return '';
+  const conflicts=combined.filter(r=>r.consolidation.conflicts.length);
+  const items=conflicts.map(r=>`<li><strong>${esc(r.entry.name)}</strong> · ${r.consolidation.conflicts.map(c=>esc(c.criterion+' = '+c.value+' ('+[c.team,c.area].filter(Boolean).join(', ')+')')).join(' · ')}</li>`).join('');
+  return `<details class="panel"><summary>${combined.length} repeated names combined · ${conflicts.length} with different values</summary><p>Each full name ranks once. Missing values are filled from matching rows. When values differ, the most complete record takes priority, followed by the most recent upload and dated Wiper activity. Ties retain roster order. Team totals use the original source records.</p>${items?'<ul>'+items+'</ul>':''}</details>`;
+}
 async function computeEntriesAsync(model, entries, kind, opts, progress={}){
   opts?._assertCurrent?.();
   const criteria=(opts?._criterionPlan ? (kind==='team'?opts._criterionPlan.teamCriteria:opts._criterionPlan.repCriteria).map(p=>p.criterion) : (model.criteria||[]).filter(c=>criterionAppliesToKind(c,kind)));
-  const rows=entries.map(entry=>({entry, values:{}, ranks:{}, scoreParts:{}, missingScores:{}, overallScore:0, eligible:true, autofails:[], minimumFails:[], zeroCanWinOverall:false}));
+  let rows=entries.map(entry=>({entry, values:{}, ranks:{}, scoreParts:{}, missingScores:{}, overallScore:0, eligible:true, autofails:[], minimumFails:[], zeroCanWinOverall:false}));
   const start=Number(progress.start)||0, end=Number(progress.end)||100, span=end-start;
   const totalValueOps=Math.max(1,criteria.length*Math.max(1,rows.length));
   let done=0;
@@ -203,6 +264,7 @@ async function computeEntriesAsync(model, entries, kind, opts, progress={}){
       if(performance.now()-sliceStart>=12){ update(`${progress.label||'Scoring'}: ${esc(c.name||'criterion')}`); await yieldToBrowser(); opts?._assertCurrent?.(); sliceStart=performance.now(); }
     }
   }
+  if(kind==='rep')rows=consolidateReportReps(rows,criteria,opts);
   const applicableCriteria=criteria.filter(c=>c.scoreType!=='display');
   rows.forEach(r=>{
     const has=applicableCriteria.length ? applicableCriteria.some(c=>Number.isFinite(r.values[c.id])) : criteria.some(c=>criterionHasUsableValue(c,r.values[c.id]));
@@ -247,8 +309,9 @@ async function computeEntriesAsync(model, entries, kind, opts, progress={}){
 }
 function computeEntries(model, entries, kind, opts){
   const criteria=(model.criteria||[]).filter(c=>criterionAppliesToKind(c,kind));
-  const rows=entries.map(entry=>({entry, values:{}, ranks:{}, scoreParts:{}, missingScores:{}, overallScore:0, eligible:true, autofails:[], minimumFails:[], zeroCanWinOverall:false}));
+  let rows=entries.map(entry=>({entry, values:{}, ranks:{}, scoreParts:{}, missingScores:{}, overallScore:0, eligible:true, autofails:[], minimumFails:[], zeroCanWinOverall:false}));
   criteria.forEach(c=> rows.forEach(r=>{r.values[c.id]=criterionValue(c,r.entry,opts);}));
+  if(kind==='rep')rows=consolidateReportReps(rows,criteria,opts);
   const applicableCriteria=criteria.filter(c=>c.scoreType!=='display');
   rows.forEach(r=>{
     const has=applicableCriteria.length ? applicableCriteria.some(c=>Number.isFinite(r.values[c.id])) : criteria.some(c=>criterionHasUsableValue(c,r.values[c.id]));
@@ -440,8 +503,10 @@ function materializeModelCellTrace(traceId){
   const pending=state.researchTraceStore?.get(traceId);
   if(!pending || !pending._lazyModelTrace) return pending;
   const {model,c,row,kind,cellType,opts}=pending;
-  const tr=modelTraceRowsForCriterion(c,row.entry,opts||{});
+  const origin=row.consolidation?.sources?.[c.id]||row.entry;
+  const tr=modelTraceRowsForCriterion(c,origin,opts||{});
   const trace={traceId,title:model.name||'Model result',displayValue:cellType==='score'?scoreDisplay(row,c).replace(/<[^>]+>/g,''):valueDisplay(row,c).replace(/<[^>]+>/g,''),displayValueRaw:cellType==='score'?(row.scoreParts?.[c.id]??row.ranks?.[c.id]):row.values?.[c.id],valueMode:c.calcType||c.aggregate||'model',formula:c.expression||c.column||c.qaColumns?.score||'',sourceKeys:tr.sourceKeys,groupContext:{rowLabel:row.entry.name,columnLabel:`${c.name} ${cellType==='score'?'Score':'Value'}`},cohortContext:{rowCount:(tr.rows||[]).length},calculationLines:modelTraceCalcLines(c,row,kind,cellType,tr,opts||{}),matchedRows:tr.refs||[],evidenceFields:tr.fields||[],matchedEntities:researchTraceEntityList(tr.rows||[],tr.sourceKeys?.[0]||c.source),warnings:[]};
+  if(origin!==row.entry)trace.calculationLines.push('Value from matching roster entry on '+origin.team+'.');
   state.researchTraceStore.set(traceId,trace);
   return trace;
 }
@@ -456,15 +521,31 @@ function bindModelTraceCells(){
 function rosterReconciliationHtml(repPack,runOpts={}){
   if(!hasTrustedControlRoster() || !repPack) return '';
   const selected=runOpts.selectedTeamNames||[];
-  const displayedByTeam=new Map();
-  (repPack.rows||[]).forEach(r=>{ const k=coachNameKey(r.entry.team||''); displayedByTeam.set(k,(displayedByTeam.get(k)||0)+1); });
+  const displayedByTeam=new Map(),representedIds=new Set(),displayedKeys=new Set(),combinedByTeam=new Map();
+  for(const row of repPack.rows||[]){
+    for(const entry of [row.entry,...(row.consolidation?.others||[])]){
+      if(entry.rosterId)representedIds.add(entry.rosterId);
+      const key=coachNameKey(entry.team);
+      displayedKeys.add(JSON.stringify([key,entry.key]));
+      if(entry!==row.entry)combinedByTeam.set(key,(combinedByTeam.get(key)||0)+1);
+    }
+  }
+  const missingByTeam=new Map(),conflictsByTeam=new Map();
+  for(const row of repPack.rows||[]){
+    const teamKey=coachNameKey(row.entry.team||'');
+    displayedByTeam.set(teamKey,(displayedByTeam.get(teamKey)||0)+1);
+    if(Object.values(row.missingScores||{}).some(Boolean))missingByTeam.set(teamKey,(missingByTeam.get(teamKey)||0)+1);
+  }
+  for(const conflict of ensureRosterIndex().conflicts||[]){
+    for(const key of new Set((conflict.possibleTeams||[]).map(coachNameKey)))pushMapArray(conflictsByTeam,key,conflict);
+  }
   const cards=selected.map(team=>{
-    const roster=repsForTeam(team), displayed=displayedByTeam.get(coachNameKey(team))||0;
-    const noData=(repPack.rows||[]).filter(r=>coachNameKey(r.entry.team||'')===coachNameKey(team) && Object.values(r.missingScores||{}).some(Boolean));
-    const conflicts=(trustedRosterMaps().conflicts||[]).filter(c=>(c.possibleTeams||[]).some(t=>coachNameKey(t)===coachNameKey(team)));
-    const warn=displayed!==roster.length || conflicts.length;
-    const noDataList=roster.filter(rr=>!(repPack.rows||[]).some(r=>r.entry.rosterId===rr.rosterId || (r.entry.key===rr.key&&coachNameKey(r.entry.team)===coachNameKey(team))));
-    return `<details class="panel" ${warn?'open':''}><summary><strong>${esc(team)} roster reconciliation</strong> <span class="badge">Trusted roster: ${roster.length}</span> <span class="badge">Displayed representatives: ${displayed}</span> <span class="badge">Without scores: ${noData.length+noDataList.length}</span> ${conflicts.length?`<span class="badge warn">${conflicts.length} conflicts</span>`:''}</summary>${warn?'<div class="checkResultRow warnRow">Warning: roster count differs from displayed count or unresolved identity conflicts exist. Ambiguous source rows are excluded from scoring.</div>':''}<details><summary>Roster representatives with no data</summary><div class="checkResultList">${noDataList.map(r=>`<div class="checkResultRow"><strong>${esc(r.name)}</strong><div class="checkResultMeta">Trusted team: ${esc(team)} · Source roster: ${esc(r.sourceArea||'')} · Tab: ${esc(r.tabName||r.sheetName||'')} · Row: ${esc(r.rowNumber||'')}</div></div>`).join('')||'<div class="checkResultRow okRow">No missing roster representatives.</div>'}</div></details><details><summary>Ambiguous or conflicting identities</summary><div class="checkResultList">${conflicts.map(c=>`<div class="checkResultRow warnRow"><strong>${esc(c.originalName||'Conflict')}</strong><div class="checkResultMeta">${esc(c.message||'')} · Teams: ${esc((c.possibleTeams||[]).join(', '))} · Status: ${esc(c.status||'unresolved')}</div></div>`).join('')||'<div class="checkResultRow okRow">No identity conflicts for this team.</div>'}</div></details></details>`;
+    const teamKey=coachNameKey(team),combined=combinedByTeam.get(teamKey)||0;
+    const roster=repsForTeam(team),displayed=displayedByTeam.get(teamKey)||0;
+    const missing=missingByTeam.get(teamKey)||0,conflicts=conflictsByTeam.get(teamKey)||[];
+    const warn=displayed+combined!==roster.length||conflicts.length;
+    const noDataList=roster.filter(rr=>!representedIds.has(rr.rosterId)&&!displayedKeys.has(JSON.stringify([teamKey,rr.key])));
+    return `<details class="panel" ${warn?'open':''}><summary><strong>${esc(team)} roster reconciliation</strong> <span class="badge">Trusted roster: ${roster.length}</span> <span class="badge">Displayed representatives: ${displayed}</span><span class="badge">Combined entries: ${combined}</span> <span class="badge">Without scores: ${missing+noDataList.length}</span> ${conflicts.length?`<span class="badge warn">${conflicts.length} conflicts</span>`:''}</summary>${warn?'<div class="checkResultRow warnRow">Check the roster count and identity conflicts. Repeated full names appear once in representative rankings.</div>':''}<details><summary>Roster representatives with no data</summary><div class="checkResultList">${noDataList.map(r=>`<div class="checkResultRow"><strong>${esc(r.name)}</strong><div class="checkResultMeta">Trusted team: ${esc(team)} · Source roster: ${esc(r.sourceArea||'')} · Tab: ${esc(r.tabName||r.sheetName||'')} · Row: ${esc(r.rowNumber||'')}</div></div>`).join('')||'<div class="checkResultRow okRow">No missing roster representatives.</div>'}</div></details><details><summary>Ambiguous or conflicting identities</summary><div class="checkResultList">${conflicts.map(c=>`<div class="checkResultRow warnRow"><strong>${esc(c.originalName||'Conflict')}</strong><div class="checkResultMeta">${esc(c.message||'')} · Teams: ${esc((c.possibleTeams||[]).join(', '))} · Status: ${esc(c.status||'unresolved')}</div></div>`).join('')||'<div class="checkResultRow okRow">No identity conflicts for this team.</div>'}</div></details></details>`;
   }).join('');
   return `<div class="resultSection"><h2>Roster Reconciliation</h2>${cards}</div>`;
 }
@@ -488,9 +569,10 @@ function renderResults(model, teamPack, repPack, view, start, end, qaDateMode, r
   const rankingBadge=`<span class="badge">Representative ranking: ${runOpts.teamSpecificRepRanking?'team-specific on team pages; overall on Total Representatives':'overall across the selected population'}</span>`;
   const rosterCount=runOpts._saved?runOpts.rosterCount:(runOpts.selectedTeamNames||[]).reduce((n,t)=>n+repsForTeam(t).length,0);
   if(!runOpts._saved&&hasTrustedControlRoster())runOpts.rosterCount=rosterCount;
-  const rosterBadge=(runOpts._saved?Number.isFinite(rosterCount):hasTrustedControlRoster())?`<span class="badge">Trusted roster: ${rosterCount.toLocaleString()}</span><span class="badge">Displayed representatives: ${(repPack?.rows?.length||0).toLocaleString()}</span><span class="badge">Hidden without scores: ${Math.max(0,rosterCount-(repPack?.rows?.length||0)).toLocaleString()}</span>`:'';
+  const combinedCount=(repPack?.rows||[]).reduce((n,r)=>n+(r.consolidation?.others.length||0),0);
+  const rosterBadge=(runOpts._saved?Number.isFinite(rosterCount):hasTrustedControlRoster())?`<span class="badge">Trusted roster: ${rosterCount.toLocaleString()}</span><span class="badge">Displayed representatives: ${(repPack?.rows?.length||0).toLocaleString()}</span><span class="badge">Hidden without scores: ${Math.max(0,rosterCount-combinedCount-(repPack?.rows?.length||0)).toLocaleString()}</span>`:'';
   state.researchTraceStore=new Map();
-  const reportHeader=`<div class="reportHeader"><h1 class="resultTitle">${esc(model.name)}</h1><div class="reportMeta"><span class="badge">Date Range: ${esc(dateText)}</span><span class="badge">Teams: ${teamCount}</span><span class="badge">View: ${esc(view==='both'?'Teams + Representatives':view==='team'?'Teams':'Representatives')}</span>${qaDateBadge}${qaTeamBadge}${rankingBadge}${rosterBadge}${monthlyCoverage?`<span class="badge warn">${esc(monthlyCoverage)}</span>`:''}<span class="badge">Medals: 🥇 first, 🥈 second, 🥉 third</span></div></div>`;
+  const reportHeader=`<div class="reportHeader"><h1 class="resultTitle">${esc(model.name)}</h1><div class="reportMeta"><span class="badge">Date Range: ${esc(dateText)}</span><span class="badge">Teams: ${teamCount}</span><span class="badge">View: ${esc(view==='both'?'Teams + Representatives':view==='team'?'Teams':'Representatives')}</span>${qaDateBadge}${qaTeamBadge}${rankingBadge}${rosterBadge}${monthlyCoverage?`<span class="badge warn">${esc(monthlyCoverage)}</span>`:''}<span class="badge">Medals: 🥇 first, 🥈 second, 🥉 third</span></div></div>`+(view==='team'?'':reportDuplicateSummary(repPack?.rows||[]));
   if(document.getElementById('reportFocusedMode')?.checked){
     renderFocusedReport(report,reportHeader);
     state.lastRenderedReport=report;

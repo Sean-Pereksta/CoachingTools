@@ -191,7 +191,14 @@ async function referralWipersOnlyTest(){
   h.run('openMonthlyManagerReport()');assert.match(doc.getElementById('monthlyManagerReport').textContent,/referral-week-one.csv/);doc.querySelector('[data-monthly-close]').click();
   h.run('state.models=[normalizeModelForStorage({id:"wipers-only-referral",name:"Wipers only Referral",criteria:[{...emptyCriterion(),id:"accepted",name:"Wipers accepted",source:"referral_wiper",column:"Accepted",aggregate:"sum",weight:"1"}]})];');
   const report=await h.run('buildRun({settings:{modelId:"wipers-only-referral",selectedTeams:["Referral Coach A","Referral Coach B"],view:"both",runMode:"single"},rethrow:true})');
-  assert.equal(report.repPack.rows.length,3);assert.equal(report.teamPack.rows.length,2);assert.deepEqual(Array.from(report.teamPack.rows,r=>r.values.accepted).sort((a,b)=>a-b),[2,9]);assert.deepEqual(Array.from(report.repPack.rows,r=>r.values.accepted).sort((a,b)=>a-b),[2,3,6]);
+  assert.equal(report.repPack.rows.length,2);assert.equal(report.teamPack.rows.length,2);
+  assert.deepEqual(Array.from(report.teamPack.rows,r=>r.values.accepted).sort((a,b)=>a-b),[2,9],'team activity remains with the source coach');
+  assert.deepEqual(Array.from(report.repPack.rows,r=>r.values.accepted).sort((a,b)=>a-b),[3,6]);
+  const shared=report.repPack.rows.find(r=>r.entry.name==='Shared Rep');
+  assert.equal(shared.entry.team,'Referral Coach A','equally complete rows with identical dates retain roster order');
+  assert.equal(shared.consolidation.conflicts.length,1);
+  assert.match(doc.getElementById('workArea').textContent,/1 with different values/);
+  assert.equal(h.run('buildWinnerReportData(state.lastRenderedReport).repRows.length'),2);
   reload=harness(h.db,h.storage);await reload.run('loadImportedDataFromIndexedDB({deferRender:true})');assert.equal(reload.run('state.data.referral.monthlyBundle.opportunity'),null);assert.equal(reload.run('state.data.referral.controlRoster.length'),3);assert.equal(reload.run('state.data.referral.wiper.reduce((n,r)=>n+r.Accepted,0)'),11);
   pending=h.run('openMonthlyImport("referral")');await upload([{...second,name:'renamed.csv'}]);assert.equal(doc.getElementById('monthlyApply').disabled,false);await doc.getElementById('monthlyApply').onclick();await pending;assert.equal(h.run('state.data.referral.monthlyBundle.wipers.length'),2);assert.equal(h.run('state.data.referral.wiper.reduce((n,r)=>n+r.Accepted,0)'),11);
   central=harness();central.context.dataset=M.toDataset(saved,'referral');central.run('window.CoachToolsData={ready:async()=>{},getDatasetVersion:type=>type==="monthlyReferral"?{id:"wipers-only",version:1,classificationMethod:"reviewed-monthly-bundle",importedAt:"2099-01-01T00:00:00Z"}:null,getCurrent:async()=>({originalFileName:"referral-wipers.csv",data:dataset})};');
@@ -289,7 +296,35 @@ async function responsiveMonthlyTest(){
   await pick(wipers(3));await doc.getElementById('monthlyApply').onclick();
   assert.equal(doc.getElementById('monthlyImportReview'),null,JSON.stringify(h.errors));await next;
   assert.equal(commits,2);
+  h.run(`
+    const cachedIndex=state.teamIndexCache;
+    if(!cachedIndex||currentTeamIndex()!==cachedIndex)throw Error('Team list was rebuilt on first use');
+    state.data.qa.headers=['Agent Name','Interaction Date','Score'];
+    state.data.qa.rows=Array.from({length:2000},(_,i)=>({_sourceKey:'qa',_rep:'QA Test',_repKey:'qa test',
+      _interactionDate:i%2?'2026-01-01':'2026-01-02',Score:i,_team:'Team'}));
+    markSourceCacheDirty('qa','qa fixture');
+    state.dataIndex={dirty:false,version:1,sources:{},dateRanges:{date:new Map()}};
+    let scanned=0;addResearchIndexedRow=()=>{scanned++;throw Error('Unexpected eager research rebuild');};
+    const runCategories=()=>categorizeImportedData({manual:true,triggerEvent:{type:'click',isTrusted:true,currentTarget:els.categorizeDataBtn},silent:true});
+  `);
+  const priorBatches=batches;
+  assert.equal(await h.run('runCategories()'),true,JSON.stringify(h.errors));
+  assert.equal(h.run('scanned'),0);
+  assert.equal(h.run('state.categorized.dated.rows.length'),2000);
+  assert.ok(batches-priorBatches>30,'categorized data and reusable fragments travel in batches');
+  assert.equal(commits,3);
+  h.run(`
+    const beforeResult=state.categorized, beforeMeta=state.sourceMeta;
+    const originalFlush=flushImportCacheSave;
+    flushImportCacheSave=async()=>false;
+  `);
+  assert.equal(await h.run('runCategories()'),false);
+  assert.ok(h.run('state.categorized===beforeResult&&state.sourceMeta===beforeMeta&&!state.activeImportJob'));
+  h.run('flushImportCacheSave=originalFlush;');
   reloaded=harness(h.db,h.storage);await reloaded.run('loadImportedDataFromIndexedDB({deferRender:true})');
+  assert.equal(reloaded.run('state.categorized.dated.rows.length'),2000);
+  assert.equal(reloaded.run('state.categorized.fragments.qa.datedRows.length'),2000);
+  assert.equal(reloaded.run('state.categorized.dated.rows[0].Date'),'2026-01-01');
   const data=reloaded.run('state.data.retail');
   assert.equal(data.controlRoster.length,600);assert.equal(data.wiper[599].Accepted,3);
   assert.equal(data.monthlyBundle.wipers[0].aoa.length,601);

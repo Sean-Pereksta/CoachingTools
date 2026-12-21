@@ -39,9 +39,9 @@ async function seed(page){
    await page.locator('#orgReadinessTab').click();await page.locator('#orgResearchSelect').selectOption('rate');await page.locator('#orgCheckResearchBtn').click();
    await page.waitForFunction(()=>orgReadinessSnapshot?.report.status==='Ready');await page.screenshot({path:path.join(shots,`after-${variant}-readiness-480.png`)});
    await page.locator('#orgPeriodIntent').selectOption('mixed');assert.equal(await page.evaluate(()=>orgReadinessSnapshot),null);
-   await page.locator('#orgMembersTab').click();await page.locator('[data-org-coach="Coach 0"]').uncheck();assert.equal(await page.evaluate(()=>activeOrg().coachNames.includes('Coach 0')),false);
-   await page.locator('#orgNameInput').fill('Renamed organization');await page.locator('#orgSaveFootBtn').click();assert.equal(await page.evaluate(()=>activeOrg().name),'Renamed organization');
-   await page.locator('#duplicateOrgBtn').click();assert.match(await page.evaluate(()=>activeOrg().name),/copy$/);await page.locator('#deleteOrgBtn').click();
+   await page.locator('#orgMembersTab').click();await page.locator('[data-org-coach="Coach 0"]').uncheck();assert.equal(await page.evaluate(()=>activeOrg().coachNames.includes('Coach 0')),true,'membership remains saved until submitted');
+   await page.locator('#orgNameInput').fill('Renamed organization');await page.locator('#orgSaveFootBtn').click();assert.equal(await page.evaluate(()=>activeOrg().name),'Renamed organization');assert.equal(await page.evaluate(()=>activeOrg().coachNames.includes('Coach 0')),false);
+   await page.locator('#duplicateOrgBtn').click();await page.locator('#orgSaveFootBtn').click();assert.match(await page.evaluate(()=>activeOrg().name),/copy$/);await page.locator('#deleteOrgBtn').click();
    assert.deepEqual(errors,[],file+' runtime errors');await context.close();
   }
   console.log('PASS browser Org workflow, responsive containment and screenshots: '+shots);
