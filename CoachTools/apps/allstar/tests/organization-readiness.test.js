@@ -107,6 +107,33 @@ async function run(){
   console.log('PASS nested saved metrics, model entry-level explanations and mixed percentage units without coercion changes');
  }finally{refs.close();}
 
+ const editor=fixture();
+ try{
+  editor.run(`
+   bindOrgBuilder();renderOrgBuilder();openModal('orgBuilderModal');
+   let writes=0,invalidations=0,scans=0;
+   const saveOrgStorage=localStorage.setItem,priorInvalidate=selectiveResearchInvalidation,priorTeamIndex=currentTeamIndex;
+   localStorage.setItem=(k,v)=>{if(k===ORG_BUILDER_KEY)writes++;return saveOrgStorage(k,v);};
+   selectiveResearchInvalidation=dep=>{invalidations++;return priorInvalidate(dep);};
+   currentTeamIndex=()=>{scans++;return priorTeamIndex();};
+   els.orgNameInput.value='Edited';els.orgNameInput.oninput();
+   els.orgCoachSearchInput.value='beta';els.orgCoachSearchInput.oninput();
+   els.selectVisibleOrgCoachesBtn.click();
+   els.orgSearchInput.value='alpha';els.orgSearchInput.oninput();
+   els.orgSelectedList.querySelector('[data-remove-org-coach="Alpha"]').click();
+   const box=els.orgCoachList.querySelector('[data-org-coach="Beta"]');
+   box.checked=false;box.onchange();box.checked=true;box.onchange();
+  `);
+  assert.deepEqual(plain(editor.run('[writes,invalidations,scans,activeOrg().name,activeOrg().coachNames,[...orgDraft.coaches]]')),[0,0,0,'Alpha organization',['Alpha'],['Beta']]);
+  assert.equal(editor.run('confirm=()=>false;closeModal("orgBuilderModal")'),false);
+  assert.equal(editor.run('selectOrganization("overlap")'),false);
+  editor.run('document.getElementById("orgSaveFootBtn").click()');
+  assert.deepEqual(plain(editor.run('[writes,invalidations,activeOrg().name,activeOrg().coachNames,orgDraft.dirty]')),[1,1,'Edited',['Beta'],false]);
+  assert.match(editor.run('els.orgCountBadge.textContent'),/1 unique reps/);
+  editor.run('els.clearOrgCoachesBtn.click();document.getElementById("orgDiscardBtn").click();loadOrgs();');
+  assert.deepEqual(plain(editor.run('[writes,activeOrg().coachNames]')),[1,['Beta']]);
+  console.log('PASS organization draft, search and bulk edits without saves or scans, guarded navigation, save once and discard');
+ }finally{editor.close();}
  const ui=fixture();
  try{
   ui.run('renderOrgBuilder();state.orgResearchItemId="rate";state.orgWorkspaceTab="readiness";renderOrgReadinessControls();');
@@ -117,7 +144,10 @@ async function run(){
   assert.equal(ui.run('orgReadinessSnapshot'),null);assert.equal(ui.run('orgReadinessSettings("alpha","rate").periodIntent'),'mixed');
   assert.equal(ui.run('orgItem.periodIntent'),undefined,'validation notes do not change definition');
   await assert.rejects(ui.run('buildOrgReadiness(state.orgs[0],orgItem,{}, {token:{cancelled:true}})'),{name:'AbortError'});
-  ui.run('createOrg();');assert.equal(ui.run('state.orgs.length'),3);assert.equal(ui.run('orgCoverage(activeOrg()).count'),0);
+  ui.run('bindOrgBuilder();createOrg();');
+  assert.equal(ui.run('state.orgs.length'),2,'new organizations start as drafts');
+  ui.run('els.saveOrgBtn.click()');
+  assert.equal(ui.run('state.orgs.length'),3);assert.equal(ui.run('orgCoverage(activeOrg()).count'),0);
   ui.run('importOrgs(JSON.stringify({orgs:[{id:"imported",name:"Imported",coachNames:["Alpha"]}]}));');assert.equal(ui.run('state.orgs.find(o=>o.id==="imported").coachNames.length'),1);
   ui.run('state.activeOrgId="alpha";renderOrgBuilder();state.orgHealthSelection=1;renderOrgHealth();');
   assert.match(ui.run('document.getElementById("orgHealthDetails").textContent'),/Alpha/);

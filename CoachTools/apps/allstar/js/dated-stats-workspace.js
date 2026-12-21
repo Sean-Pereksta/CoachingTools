@@ -78,7 +78,7 @@ async function buildDatedStatsCategory(options={}){
     const signature=datedStatsSourceSignature(source);
     if(prior.sources?.[source]?.signature===signature){sources[source]=prior.sources[source];continue;}
     const config=clonePlain(datedStatsConfig(source));
-    const coachCandidates=[...new Set([...controlRosterRows().map(r=>r._team||r.team),...(window.CoachToolsStatsDirectory?.grouped()||[]).flatMap(g=>g.coaches)].filter(Boolean))],coachCache=new Map();
+    const coachCandidates=[...new Set([...ensureRosterIndex().rows.map(r=>r._team||r.team),...(window.CoachToolsStatsDirectory?.grouped()||[]).flatMap(g=>g.coaches)].filter(Boolean))],coachCache=new Map();
     const resolveCoach=raw=>{if(coachCache.has(raw))return coachCache.get(raw);const value=window.CoachToolsStatsDirectory?.resolve(raw,'coach')||raw,resolved=resolveWeeklyCoachIdentity(value,'',coachCandidates),result=resolved.method==='unresolved'?{value:String(value||''),method:'historical source label; not in current directory'}:resolved;coachCache.set(raw,result);return result;};
     const result=await window.AllStarDatedStats.categorizeAsync(data.rows,config,{headers:data.headers,fileName:data.fileName,resolveIdentity:datedStatsIdentityResolver(source),resolveCoach,yield:yieldToBrowser,cancelled:()=>options.active&&!options.active(),progress:(done,total)=>updateProgress(`Dated Stats · ${labelSource(source)} · ${done.toLocaleString()} / ${total.toLocaleString()}`,82)});
     if(signature!==datedStatsSourceSignature(source))throw Object.assign(new Error('Dated Stats changed during categorization; previous results were retained.'),{name:'AbortError'});

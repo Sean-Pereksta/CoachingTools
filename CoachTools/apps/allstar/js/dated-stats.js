@@ -138,25 +138,66 @@
       }
       observations.set(id,o);
     };
-    const finish=()=>{
+    function* finishSteps(){
       // Different labels or scopes cannot double-count overlapping intervals.
-      const byPerson=new Map();
-      for(const o of observations.values()){if(!byPerson.has(o.repId))byPerson.set(o.repId,[]);byPerson.get(o.repId).push(o);}
-      for(const rows of byPerson.values()){
-        rows.sort((a,b)=>a.period.startMs-b.period.startMs);
-        for(let i=1;i<rows.length;i++)if(rows[i].period.startMs<=rows[i-1].period.endMs){rows[i].conflict=rows[i-1].conflict=true;diagnostics.conflicts++;issues.push({name:rows[i].rep,reason:'Overlapping reporting periods/scopes excluded; choose a non-overlapping source scope.'});}
+      const byPerson=new Map(),periods=new Set(),all=[];
+      let count=0;
+      for(const o of observations.values()){
+        if(++count%512===0)yield;
+        if(!byPerson.has(o.repId))byPerson.set(o.repId,[]);
+        byPerson.get(o.repId).push(o);
+        all.push(o);periods.add(o.period.key);
       }
-      const all=[...observations.values()];diagnostics.usableObservations=all.filter(o=>!o.conflict&&Object.values(o.values).some(c=>c.status==='valid')).length;
-      diagnostics.periods=[...new Set(all.map(o=>o.period.key))].sort();
+      for(const rows of byPerson.values()){
+        if(++count%256===0)yield;
+        rows.sort((a,b)=>a.period.startMs-b.period.startMs);
+        for(let i=1;i<rows.length;i++){
+          if(++count%512===0)yield;
+          if(rows[i].period.startMs<=rows[i-1].period.endMs){
+            rows[i].conflict=rows[i-1].conflict=true;
+            diagnostics.conflicts++;
+            issues.push({name:rows[i].rep,reason:'Overlapping reporting periods/scopes excluded; choose a non-overlapping source scope.'});
+          }
+        }
+      }
+      for(const o of all){
+        if(++count%256===0)yield;
+        if(!o.conflict&&Object.values(o.values).some(c=>c.status==='valid'))diagnostics.usableObservations++;
+      }
+      diagnostics.periods=[...periods].sort();
       return {version:VERSION,config:copy(config),observations:all,totals,issues,diagnostics,builtAt:new Date().toISOString()};
-    };
-    return {add,finish};
+    }
+    return {add,finishSteps};
   }
-  function categorize(rows,config,options={}){const b=builder(config,options);rows.forEach(b.add);return b.finish();}
+  function categorize(rows,config,options={}){
+    const b=builder(config,options);
+    rows.forEach(b.add);
+    const steps=b.finishSteps();
+    let step;
+    do{step=steps.next();}while(!step.done);
+    return step.value;
+  }
   async function categorizeAsync(rows,config,options={}){
     const b=builder(config,options);
-    for(let i=0;i<rows.length;i++){if(options.cancelled?.())throw Object.assign(new Error('Dated Stats categorization cancelled.'),{name:'AbortError'});b.add(rows[i],i);if(i%500===0){options.progress?.(i,rows.length);await (options.yield?.()||Promise.resolve());}}
-    return b.finish();
+    const check=()=>{if(options.cancelled?.())throw Object.assign(new Error('Dated Stats categorization cancelled.'),{name:'AbortError'});};
+    let start=Date.now();
+    for(let i=0;i<rows.length;i++){
+      check();
+      b.add(rows[i],i);
+      if(i%500===0||(i%32===0&&Date.now()-start>=8)){
+        options.progress?.(i,rows.length);
+        await (options.yield?.()||Promise.resolve());
+        start=Date.now();
+      }
+    }
+    options.progress?.(rows.length,rows.length);
+    const steps=b.finishSteps();
+    for(;;){
+      check();
+      const step=steps.next();
+      if(step.done)return step.value;
+      if(Date.now()-start>=8){await (options.yield?.()||Promise.resolve());start=Date.now();}
+    }
   }
   function standardMetrics(source){
     const rate=(id,name,numerator,denominator)=>({id, name,kind:'percentage',numerator,denominator});

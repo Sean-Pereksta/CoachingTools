@@ -1423,7 +1423,7 @@ function sourceHasDateHeader(source, headers){
   if(sourceAlwaysNonDated(source)) return false;
   return !!sourceDateHeader(source,headers);
 }
-function bestDateForCategorizedRow(source,row,headers){
+function bestDateForCategorizedRow(source,row,headers,dateHeader){
   if(sourceAlwaysNonDated(source)) return null;
   if(source==='qa') return parseDateOnly(row._interactionDate||row._assignedDate||row._date);
   if(source===DATED_SOURCE || source===NONDATED_SOURCE) return parseDateOnly(row.Date||row._date);
@@ -1431,7 +1431,7 @@ function bestDateForCategorizedRow(source,row,headers){
     const c=customSource(source)||{}, cols=c.columns||{};
     return parseDateOnly((cols.date&&row[cols.date])||row._date) || parseWeekLabel((cols.week&&row[cols.week])||row._week, cols.weekStart) || parseDateOnly(cols.month&&row[cols.month]);
   }
-  const explicit=sourceDateHeader(source,headers||getHeaders(source));
+  const explicit=dateHeader??sourceDateHeader(source,headers||getHeaders(source));
   if(explicit) return parseDateOnly(row[explicit]) || parseWeekLabel(row[explicit]);
   for(const h of (headers||getHeaders(source)||[])){
     if(headerLooksLikeDateColumn(h)){
@@ -1441,32 +1441,38 @@ function bestDateForCategorizedRow(source,row,headers){
   }
   return null;
 }
-function categorizedKnownTeamByRep(){
+function* categorizedTeamSteps(){
+  let count=0;
   const teamMembers=new Map(), rowCounts=new Map(), repCandidates=new Map();
-  const trusted=trustedRosterMaps();
-  if(trusted.byRep.size){
-    trusted.byRep.forEach((rec,key)=>{
-      if(!rec.team) return;
+  const roster=yield* rosterIndexSteps();
+  if(roster.byRepKey.size){
+    const chosen=new Map();
+    for(const [key,rec] of roster.byRepKey){
+      if(++count%512===0)yield;
+      chosen.set(key,rec.team);
+      if(!rec.team)continue;
       if(!teamMembers.has(rec.team)) teamMembers.set(rec.team,new Set());
       teamMembers.get(rec.team).add(key);
-    });
-    return {chosen:new Map([...trusted.byRep.entries()].map(([key,rec])=>[key,rec.team])),teamMembers,usingTrustedRoster:true};
+    }
+    return {chosen,teamMembers,usingTrustedRoster:true,roster};
   }
-  allSourceKeys().filter(src=>!isCategorizedSource(src)).forEach(src=>{
-    if(sourceSkipsTeamBuild(src)) return;
-    (getRowsRaw(src)||[]).forEach(r=>{
+  for(const src of allSourceKeys()){
+    if(isCategorizedSource(src)||sourceSkipsTeamBuild(src))continue;
+    for(const r of getRowsRaw(src)||[]){
+      if(++count%256===0)yield;
       const rep=cleanName(r._rep||''), key=nameKey(rep), team=cleanName(r._team||'');
-      if(!key||!team) return;
+      if(!key||!team) continue;
       if(!teamMembers.has(team)) teamMembers.set(team,new Set());
       teamMembers.get(team).add(key);
       const pair=key+'\u0000'+team;
       rowCounts.set(pair,(rowCounts.get(pair)||0)+1);
       if(!repCandidates.has(key)) repCandidates.set(key,new Set());
       repCandidates.get(key).add(team);
-    });
-  });
+    }
+  }
   const chosen=new Map();
-  repCandidates.forEach((teams,key)=>{
+  for(const [key,teams] of repCandidates){
+    if(++count%256===0)yield;
     let best='', bestSize=-1, bestRows=-1;
     teams.forEach(team=>{
       const size=teamMembers.get(team)?.size||0, rows=rowCounts.get(key+'\u0000'+team)||0;
@@ -1475,8 +1481,8 @@ function categorizedKnownTeamByRep(){
       }
     });
     if(best) chosen.set(key,best);
-  });
-  return {chosen,teamMembers};
+  }
+  return {chosen,teamMembers,roster};
 }
 function mergeCategorizedCell(row, header, value){
   if(value===null||value===undefined||String(value).trim()==='') return;
@@ -1558,22 +1564,31 @@ function categorizationPackSignature(pack,maps,teamSignature){
 }
 async function buildCategorizedSourceFragment(pack,maps,teamInfo,signature,context={}){
   const nondateByRep=new Map(), datedRows=[], missingCoachRows=[];
+  const skip=sourceSkipsTeamBuild(pack.source),sourceArea=sourceAreaForSource(pack.source);
+  const teamOptions={mutate:false,source:pack.source,roster:teamInfo.roster,skipTeamBuild:skip};
+  const names=new Map(),coaches=new Map();
+  const normalized=(cache,value,normalize)=>{
+    if(!cache.has(value))cache.set(value,normalize(value));
+    return cache.get(value);
+  };
+  const dateHeader=maps.hasDate?sourceDateHeader(pack.source,pack.headers):'';
+  const sourceLabel=labelSource(pack.source);
   let sliceStart=performance.now();
   for(const row of pack.rows||[]){
     if(context.active && !context.active()) return null;
-    const rep=cleanName(row._rep||''), key=row._rosterId || safeFallbackRosterIdentity(row,sourceAreaForSource(pack.source)||row._sourceArea||'');
+    const rep=normalized(names,row._rep||'',cleanName), key=row._rosterId || safeFallbackRosterIdentity(row,sourceArea||row._sourceArea||'');
     if(key){
-      const directCoach=sourceSkipsTeamBuild(pack.source) ? '' : canonicalCoachName(rowTeam(row,{mutate:false})||row._team||'');
-      const coach=canonicalCoachName(directCoach||teamInfo.chosen.get(row._repKey||fullNameIdentityKey(rep))||(teamInfo.usingTrustedRoster?NA_TEAM:''));
+      const directCoach=skip?'':normalized(coaches,rowTeam(row,teamOptions)||row._team||'',canonicalCoachName);
+      const coach=normalized(coaches,directCoach||teamInfo.chosen.get(row._repKey||fullNameIdentityKey(rep))||(teamInfo.usingTrustedRoster?NA_TEAM:''),canonicalCoachName);
       if(!coach) missingCoachRows.push(rep);
-      const date=bestDateForCategorizedRow(pack.source,row,pack.headers);
       if(maps.hasDate){
-        const out={Representative:rep,Coach:coach||'',Date:date?ymd(date):'',Source:labelSource(pack.source),_rep:rep,_repKey:row._repKey||fullNameIdentityKey(rep),_rosterId:row._rosterId||key,_rawRep:row._rawRep||rep,_team:coach||'',_sourceArea:sourceAreaForSource(pack.source)||row._sourceArea||'',_sourceKey:pack.source,_sourceRow:row._sourceRow||row.rowNumber||'',_date:date||null};
+        const date=bestDateForCategorizedRow(pack.source,row,pack.headers,dateHeader);
+        const out={Representative:rep,Coach:coach||'',Date:date?ymd(date):'',Source:sourceLabel,_rep:rep,_repKey:row._repKey||fullNameIdentityKey(rep),_rosterId:row._rosterId||key,_rawRep:row._rawRep||rep,_team:coach||'',_sourceArea:sourceArea||row._sourceArea||'',_sourceKey:pack.source,_sourceRow:row._sourceRow||row.rowNumber||'',_date:date||null};
         out._ranked=row._ranked;out._manager=row._manager;out._fieldMeta={};out._fieldStates={};
         maps.dated.forEach((target,srcHeader)=>{ out[target]=row[srcHeader]??'';if(row._fieldMeta?.[srcHeader])out._fieldMeta[target]=row._fieldMeta[srcHeader];if(row._fieldStates?.[srcHeader])out._fieldStates[target]=row._fieldStates[srcHeader]; });
         datedRows.push(out);
       }else{
-        if(!nondateByRep.has(key)) nondateByRep.set(key,{Representative:rep,Coach:coach||'',_rep:rep,_repKey:row._repKey||fullNameIdentityKey(rep),_rosterId:row._rosterId||key,_rawRep:row._rawRep||rep,_team:coach||'',_sourceArea:sourceAreaForSource(pack.source)||row._sourceArea||'',_sourceRows:[]});
+        if(!nondateByRep.has(key)) nondateByRep.set(key,{Representative:rep,Coach:coach||'',_rep:rep,_repKey:row._repKey||fullNameIdentityKey(rep),_rosterId:row._rosterId||key,_rawRep:row._rawRep||rep,_team:coach||'',_sourceArea:sourceArea||row._sourceArea||'',_sourceRows:[]});
         const out=nondateByRep.get(key);
         out._sourceRows.push({source:pack.source,row:row._sourceRow||row.rowNumber||'',rawRep:row._rawRep||rep});
         if(coach && !out.Coach){ out.Coach=coach; out._team=coach; }
@@ -1591,7 +1606,7 @@ function mergeCategorizedNonDateFragment(target,partial){
   if(!key) return;
   if(!target.has(key)){ target.set(key,{...partial,_sourceRows:[...(partial._sourceRows||[])]}); return; }
   const out=target.get(key);
-  out._sourceRows.push(...(partial._sourceRows||[]));
+  for(const ref of partial._sourceRows||[])out._sourceRows.push(ref);
   out._fieldMeta={...(out._fieldMeta||{}),...(partial._fieldMeta||{})};out._fieldStates={...(out._fieldStates||{}),...(partial._fieldStates||{})};if(partial._ranked===false)out._ranked=false;
   if(partial.Coach && !out.Coach){ out.Coach=partial.Coach; out._team=partial._team||partial.Coach; }
   Object.entries(partial).forEach(([header,value])=>{
@@ -1599,30 +1614,77 @@ function mergeCategorizedNonDateFragment(target,partial){
     mergeCategorizedCell(out,header,value);
   });
 }
-function invalidateCategorizedConsumers(source,rows,headers,reason){
+function updateCategorizedMetadata(source,rows,headers){
   state.sourceMeta=state.sourceMeta||{};
   const previous=state.sourceMeta[source]||{}, version=Math.max(Number(previous.version||0),Number(previous.sourceVersion||0))+1;
   state.sourceMeta[source]={...previous,version,sourceVersion:version,rowCount:(rows||[]).length,headerCount:(headers||[]).length,dirtyCategorized:false,lastCategorizedAt:new Date().toISOString()};
+}
+function invalidateCategorizedConsumers(source,reason){
   if(typeof invalidateRunSourceIndex==='function') invalidateRunSourceIndex(source,reason);
-  if(state.dataIndex?.sources) delete state.dataIndex.sources[source];
+  if(state.dataIndex?.sources)delete state.dataIndex.sources[source];
+  if(state.indexes)delete state.indexes[source];
   if(state.researchSourceIndexes instanceof Map) state.researchSourceIndexes.delete(source);
   if(state.researchSourceIndexJobs instanceof Map) state.researchSourceIndexJobs.delete(source);
   if(typeof selectiveResearchInvalidation==='function') selectiveResearchInvalidation({reason,source,silent:true});
 }
-function refreshCategorizedGlobalIndexes(sources){
-  if(!dataIndexReady()) return false;
-  const nextVersion=Number(state.dataIndex.version||0)+1;
-  for(const source of sources){
-    const rows=getRowsRaw(source)||[], idx=makeResearchSourceIndex(source,rows); idx.version=nextVersion;
-    rows.forEach((row,index)=>addResearchIndexedRow(idx,source,row,index));
-    idx.byRepSortedDate.forEach(list=>list.sort((a,b)=>(idx.rowMeta.get(a)?.dateMs||0)-(idx.rowMeta.get(b)?.dateMs||0)));
-    idx.byTeamSortedDate.forEach(list=>list.sort((a,b)=>(idx.rowMeta.get(a)?.dateMs||0)-(idx.rowMeta.get(b)?.dateMs||0)));
-    idx.dateSortedRows.sort((a,b)=>(idx.rowMeta.get(a)?.dateMs||0)-(idx.rowMeta.get(b)?.dateMs||0));
-    finalizeResearchSourceIndex(idx,source); state.dataIndex.sources[source]=idx;
-    if(source===DATED_SOURCE&&state.dataIndex.dateRanges?.date instanceof Map){ const range=rows.reduce((out,row)=>addDateToRange(out,row.Date||row._date),null); state.dataIndex.dateRanges.date.set('Date',range); }
+// Time-budgeted work also runs in the portable build without a Worker.
+async function runCategorizationSteps(steps,active,label,pct){
+  updateProgress(label,pct,{force:true});
+  let start=performance.now();
+  for(;;){
+    if(!active())throw Object.assign(new Error('Categorization cancelled.'),{cancelled:true});
+    const step=steps.next();
+    if(step.done)return step.value;
+    if(performance.now()-start<7)continue;
+    if(step.value)updateProgress(step.value,pct);
+    if(window.scheduler?.yield)await window.scheduler.yield();
+    else await yieldToBrowser();
+    start=performance.now();
   }
-  state.dataIndex.version=nextVersion; state.dataIndex.signature=dataIndexSignature(); state.dataIndex.reason='manual categorized database build'; state.indexes=state.dataIndex.sources;
-  return true;
+}
+function* mergeCategorizedSteps(packs,fragments){
+  const nondateByRep=new Map(),datedRows=[],unknown=new Set();
+  let count=0;
+  for(const pack of packs){
+    const fragment=fragments[pack.source];
+    for(const row of fragment.nonDatedRows||[]){
+      if(++count%64===0)yield 'Combining representative rows · '+count.toLocaleString();
+      mergeCategorizedNonDateFragment(nondateByRep,row);
+    }
+    for(const row of fragment.datedRows||[]){
+      if(++count%1024===0)yield 'Combining dated rows · '+count.toLocaleString();
+      datedRows.push(row);
+    }
+    for(const name of fragment.missingCoachRows||[]){
+      if(++count%256===0)yield;
+      const cleaned=cleanName(name);
+      if(cleaned)unknown.add(cleaned);
+    }
+  }
+  return {nonRows:[...nondateByRep.values()],datedRows,unknown};
+}
+// Sort bounded runs, then merge them stably. Equal keys retain upload order.
+function* categorizedSortSteps(rows,compare){
+  const size=512,n=rows.length;
+  if(n<=size)return rows.sort(compare);
+  for(let start=0;start<n;start+=size){
+    const part=rows.slice(start,start+size).sort(compare);
+    for(let i=0;i<part.length;i++)rows[start+i]=part[i];
+    yield;
+  }
+  let target=new Array(n);
+  for(let width=size;width<n;width*=2){
+    for(let start=0;start<n;start+=2*width){
+      const middle=Math.min(n,start+width),end=Math.min(n,middle+width);
+      let a=start,b=middle;
+      for(let i=start;i<end;i++){
+        if(i%1024===0)yield;
+        target[i]=b>=end||(a<middle&&compare(rows[a],rows[b])<=0)?rows[a++]:rows[b++];
+      }
+    }
+    [rows,target]=[target,rows];
+  }
+  return rows;
 }
 async function categorizeImportedData(options={}){
   if(state.coachRenameActive || state.reportingDataClearing) return false;
@@ -1634,24 +1696,26 @@ async function categorizeImportedData(options={}){
     console.info('[All Star] Automatic categorization request blocked; press Categorize Data.');
     return false;
   }
-  if(state.coachToolsBatchImportRunning || state.activeImportJob){ alert('The import is still being applied. Finish the import, then press Categorize Data.'); return false; }
+  if(state.coachToolsBatchImportRunning || state.activeImportJob || state.centralSyncStageActive || state.importCacheLoading){ alert('The import is still being applied. Finish the import, then press Categorize Data.'); return false; }
   const manageProgress=options.manageProgress!==false;
   const generation=Number(options.generation??state.lifecycle?.generation??0);
-  const active=()=>!state.lifecycle?.closing && !state.lifecycle?.hidden && generation===Number(state.lifecycle?.generation||0);
+  const job={id:'categorize-'+id(),source:'categorized',label:'Categorize Data',categoryBuild:true,stage:'Categorizing'};
+  const active=()=>!job.cancelled&&!state.lifecycle?.closing&&generation===Number(state.lifecycle?.generation||0);
   const packs=categorizedSourceRowsForBuild().filter(p=>(p.rows||[]).length);
   if(!packs.length&&!datedStatsHasData()){ alert('Import data before categorizing.'); return false; }
   const timing=importTiming('categorization');
   const button=els.categorizeDataBtn;
-  const categorizedBefore={...state.categorized,nondated:state.categorized.nondated,dated:state.categorized.dated,warnings:state.categorized.warnings,changedSources:state.categorized.changedSources,sourceSignatures:state.categorized.sourceSignatures,fragments:state.categorized.fragments}, categorizedFragmentsBefore=state.categorizedFragments, categorizationPendingBefore=!!state.categorizationPending, categorizationPendingReasonBefore=state.categorizationPendingReason||'';
-  let committed=false;
-  if(button) button.disabled=true;
-  if(manageProgress) showProgress('Preparing categorized databases...',4);
+  const before={categorized:state.categorized,categorizedFragments:state.categorizedFragments,categorizationPending:state.categorizationPending,categorizationPendingReason:state.categorizationPendingReason,sourceMeta:state.sourceMeta};
+  const categorizedBefore=before.categorized;
+  let committed=false,staged=false;
+  state.activeImportJob=job;
+  if(button)button.disabled=true;
   try{
-    if(!active()) return false;
+    if(manageProgress)showProgress('Preparing categorized databases.',4);
+    if(state.importCacheSavePromise)await state.importCacheSavePromise;
+    if(!active())return false;
     await yieldToBrowser();
-    updateProgress('Building date and non-date datasets...',6);
-    await yieldToBrowser();
-    const teamInfo=categorizedKnownTeamByRep();
+    const teamInfo=await runCategorizationSteps(categorizedTeamSteps(),active,'Matching representatives to teams.',6);
     timing.mark('categorization', 'known team lookup prepared');
     const headerMaps=buildCategorizedHeaderMaps(packs);
     timing.mark('preparing headers/dropdowns', `${packs.length} source header maps`);
@@ -1659,7 +1723,7 @@ async function categorizeImportedData(options={}){
     const previousFragments=state.categorizedFragments||state.categorized?.fragments||{};
     const fragments={}, rebuilt=[], reused=[];
     const total=Math.max(1,packs.reduce((n,p)=>n+(p.rows||[]).length,0)); let done=0;
-    const updateRowProgress=()=>updateProgress(`Categorizing rows... ${done.toLocaleString()} / ${total.toLocaleString()}`,8+72*(done/total));
+    const updateRowProgress=()=>updateProgress(`Categorizing rows... ${done.toLocaleString()} / ${total.toLocaleString()}`,8+60*(done/total));
     for(const pack of packs){
       const maps=headerMaps.get(pack.source)||{nondate:new Map(),dated:new Map(),hasDate:false};
       const signature=categorizationPackSignature(pack,maps,teamSignature), prior=previousFragments[pack.source];
@@ -1672,25 +1736,21 @@ async function categorizeImportedData(options={}){
       }
     }
     const legacyChanged=rebuilt.length>0||Object.keys(previousFragments).some(source=>!isDatedStatsSource(source)&&!packs.some(p=>p.source===source));
-    const nondateByRep=new Map(), datedRows=[], missingCoachRows=[];
     const nondateHeaders=['Representative','Coach'], datedHeaders=['Representative','Coach','Date','Source'];
     headerMaps.forEach(map=>{ map.nondate.forEach(h=>{ if(!nondateHeaders.includes(h)) nondateHeaders.push(h); }); map.dated.forEach(h=>{ if(!datedHeaders.includes(h)) datedHeaders.push(h); }); });
-    for(const pack of packs){
-      const fragment=fragments[pack.source];
-      (fragment.nonDatedRows||[]).forEach(row=>mergeCategorizedNonDateFragment(nondateByRep,row));
-      datedRows.push(...(fragment.datedRows||[]));
-      missingCoachRows.push(...(fragment.missingCoachRows||[]));
-    }
+    const combined=await runCategorizationSteps(mergeCategorizedSteps(packs,fragments),active,'Combining source rows.',70);
     const warnings=[];
-    const unknown=[...new Set(missingCoachRows.map(cleanName).filter(Boolean))];
-    if(unknown.length) warnings.push(`${unknown.length.toLocaleString()} reps had no coach in any imported source; their Coach cell was left blank.`);
-    const nonRows=[...nondateByRep.values()].sort((a,b)=>(a.Coach||'').localeCompare(b.Coach||'')||a.Representative.localeCompare(b.Representative));
-    datedRows.sort((a,b)=>(a.Date||'').localeCompare(b.Date||'')||(a.Coach||'').localeCompare(b.Coach||'')||a.Representative.localeCompare(b.Representative));
+    if(combined.unknown.size)warnings.push(combined.unknown.size.toLocaleString()+' reps had no coach in any imported source; their Coach cell was left blank.');
+    const byRep=(a,b)=>(a.Coach||'').localeCompare(b.Coach||'')||a.Representative.localeCompare(b.Representative);
+    const nonRows=await runCategorizationSteps(categorizedSortSteps(combined.nonRows,byRep),active,'Sorting representatives.',74);
+    const datedRows=await runCategorizationSteps(categorizedSortSteps(combined.datedRows,(a,b)=>(a.Date||'').localeCompare(b.Date||'')||byRep(a,b)),active,'Sorting dated activity.',78);
     const nondateStats=packs.filter(p=>!(headerMaps.get(p.source)||{}).hasDate).map(p=>({source:p.source,rows:p.rows.length}));
     const datedStats=packs.filter(p=>(headerMaps.get(p.source)||{}).hasDate).map(p=>({source:p.source,rows:p.rows.length}));
     const statsBuild=await buildDatedStatsCategory({active});
     if(!active())throw Object.assign(new Error('Categorization cancelled.'),{cancelled:true});
     const builtAt=new Date().toISOString();
+    staged=true;
+    state.sourceMeta={...state.sourceMeta};
     state.categorized={...state.categorized,stats:statsBuild};
     state.categorized.nondated={headers:nondateHeaders,rows:nonRows,builtAt,sourceStats:nondateStats};
     state.categorized.dated={headers:datedHeaders,rows:datedRows,builtAt,sourceStats:datedStats};
@@ -1701,26 +1761,64 @@ async function categorizeImportedData(options={}){
     clearCategorizationNeeded();
     Object.keys(fragments).forEach(source=>{ if(state.sourceMeta?.[source]) state.sourceMeta[source]={...state.sourceMeta[source],dirtyCategorized:false,categorizedVersion:state.sourceMeta[source].sourceVersion||0}; });
     timing.mark('building date/non-date datasets', `${nonRows.length.toLocaleString()} non-date, ${datedRows.length.toLocaleString()} dated`);
-    updateProgress('Finalizing categorized import...',86); await yieldToBrowser();
+    if(legacyChanged){
+      updateCategorizedMetadata(NONDATED_SOURCE,nonRows,nondateHeaders);
+      updateCategorizedMetadata(DATED_SOURCE,datedRows,datedHeaders);
+    }
+    for(const source of Object.keys(statsBuild.sources))state.sourceMeta[source]={...state.sourceMeta[source],dirtyCategorized:false};
     markImportCacheDirty('misc','categorized','categorized database build');
     markImportCacheDirty('misc','sourceMeta','categorized database build');
-    if(legacyChanged){invalidateCategorizedConsumers(NONDATED_SOURCE,nonRows,nondateHeaders,'manual categorized database build');
-    invalidateCategorizedConsumers(DATED_SOURCE,datedRows,datedHeaders,'manual categorized database build');}
-    for(const source of Object.keys(statsBuild.sources)){ state.sourceMeta[source]={...state.sourceMeta[source],dirtyCategorized:false}; if(categorizedBefore.stats?.sources?.[source]!==statsBuild.sources[source]){invalidateRunSourceIndex(source,'Dated Stats categorized'); selectiveResearchInvalidation({source,reason:'Dated Stats categorized',silent:true});} }
-    if(legacyChanged)refreshCategorizedGlobalIndexes([NONDATED_SOURCE,DATED_SOURCE]);
-    if(!dataIndexReady()&&state.indexes&&typeof state.indexes==='object'){ delete state.indexes[NONDATED_SOURCE]; delete state.indexes[DATED_SOURCE]; }
-    if(options.render!==false){ setStatus(); renderEditModelSafe(); updateResearchCacheBadge(); }
-    if(options.persist!==false){ updateProgress('Saving categorized databases to IndexedDB...',97,{force:true}); const saved=await flushImportCacheSave('categorized database build complete'); if(!saved) throw new Error(state.importCache?.lastError||'The categorized databases could not be saved.'); }
+    // Keep the old search indexes intact until the transaction succeeds.
+    // The report and research readers already build missing indexes in slices.
+    let teamIndex=state.teamIndexCache;
+    if(legacyChanged){
+      teamIndex=await runCategorizationSteps(compactTeamSteps('Categorized data',{mutateRows:false}),active,'Preparing team lists.',86);
+    }
+    if(!active())throw Object.assign(new Error('Categorization cancelled.'),{cancelled:true});
+    if(options.persist!==false){
+      job.normalized=total+Object.values(statsBuild.sources).reduce((n,s)=>n+s.observations.length,0);
+      job.categoryProgress=(index,count,offset,length)=>updateProgress('Saving categorized data · '+(index+1)+' of '+count+' · '+offset.toLocaleString()+' / '+length.toLocaleString(),88+10*(index+offset/length)/count);
+      updateProgress('Saving categorized databases.',88,{force:true});
+      const saved=await flushImportCacheSave('categorized database build complete',{importJob:job,dirtyOnly:true,deferIndexes:true,noCompaction:true,noRetry:true,noRender:true});
+      if(!saved)throw new Error(state.importCache?.lastError||'The categorized databases could not be saved.');
+    }
     committed=true;
-    if(options.render!==false) renderCategorizedSummary();
+    job.committed=true;
+    if(legacyChanged){
+      if(state.dataIndex)state.dataIndex.dirty=true;
+      state.teamIndexCache=teamIndex;
+      for(const source of [NONDATED_SOURCE,DATED_SOURCE])invalidateCategorizedConsumers(source,'manual categorized database build');
+    }
+    for(const source of Object.keys(statsBuild.sources))if(categorizedBefore.stats?.sources?.[source]!==statsBuild.sources[source]){
+      invalidateRunSourceIndex(source,'Dated Stats categorized');
+      selectiveResearchInvalidation({source,reason:'Dated Stats categorized',silent:true});
+    }
+    if(options.render!==false){
+      setStatus();
+      if(els.editModelModal?.classList.contains('open'))renderEditModel();
+      if(els.runModal?.classList.contains('open'))populateRunModels();
+      updateResearchCacheBadge();
+      renderCategorizedSummary();
+    }
+    updateProgress('Categorized data ready.',100,{force:true});
     timing.mark('rendering previews', `${rebuilt.length} source fragments rebuilt; ${reused.length} reused`);
     timing.end('categorize complete');
     return true;
   }catch(err){
-    if(!committed){ state.categorized=categorizedBefore; state.categorizedFragments=categorizedFragmentsBefore; state.categorizationPending=categorizationPendingBefore; state.categorizationPendingReason=categorizationPendingReasonBefore; if(typeof renderCategorizedSummary==='function') renderCategorizedSummary(); }
-    if(options.throwErrors || (err?.cancelled && options.batch)) throw err; console.error(err); if(!options.silent && !state.lifecycle?.closing && !state.lifecycle?.hidden) alert('Categorize failed. The previous categorized data was kept. Check the console for details.'); return false;
+    if(committed){console.warn('Categorized data saved, display refresh failed.',err);return true;}
+    if(staged)Object.assign(state,before);
+    if(options.throwErrors||(err?.cancelled&&options.batch))throw err;
+    if(!err?.cancelled){
+      console.error(err);
+      if(!options.silent&&!state.lifecycle?.closing&&!state.lifecycle?.hidden)alert('Categorize failed. The previous categorized data was kept. '+err.message);
+    }
+    return false;
+  }finally{
+    if(state.activeImportJob===job)state.activeImportJob=null;
+    if(button)button.disabled=false;
+    if(options.render!==false)updateCategorizeImportButton();
+    if(manageProgress)hideProgress();
   }
-  finally{ if(button) button.disabled=false; if(manageProgress) hideProgress(); }
 }
 
 function packageSheetToSource(sheetName){
@@ -2162,22 +2260,41 @@ function normalizeStatRow(row, dept, part, columns={}, headers=[]){
   out._sourceArea=dept; out._rawRep=rep; out._rawRepKey=fullNameIdentityKey(rep); out._rep=rep; out._repKey=fullNameIdentityKey(rep); out._rosterId=safeFallbackRosterIdentity(out,dept); out._aliasApplied=false; out._aliasRecord=null; out._team=team; out._date=dateH?row[dateH]:'';
   return out;
 }
-function controlRosterRows(){
-  return filterAllStarRowsForGlobalScope([
-    ...(state.data.retail.controlRoster||[]),
-    ...(state.data.referral.controlRoster||[])
-  ]).map(r=>{
+// Keep synchronous callers and the cooperative post-import refresh on the same logic.
+function finishTeamSteps(steps){
+  let step;
+  do{step=steps.next();}while(!step.done);
+  return step.value;
+}
+function controlRosterRows(){return finishTeamSteps(controlRosterSteps());}
+function* controlRosterSteps(){
+  const rows=[],visible=allStarGlobalScopeMatcher();
+  let i=0;
+  for(const area of ['retail','referral'])for(const r of state.data[area].controlRoster||[]){
+    if(++i%128===0)yield 'Reading team rosters';
+    if(!visible(r))continue;
     const sourceArea=r.sourceArea||r.source||(/referral/i.test(r._sourceKey||'')?'referral':'retail');
     const rep=cleanName(r.displayName||r.originalName||r._rep||r.representative||r.Representative||'');
     const team=canonicalCoachName(r._team||r.team||r.Team||'');
     const fullNameKey=fullNameIdentityKey(rep);
     const rosterId=r.rosterId||deterministicRosterId(sourceArea,team,fullNameKey,r.workbook||state.books?.[sourceArea]?.fileName||'',r.sheetName||r.tabName||'');
-    return {...r,rosterId,_rosterId:rosterId,sourceArea,source:sourceArea,_sourceKey:r._sourceKey||`${sourceArea}_control_roster`,displayName:rep,originalName:r.originalName||r.representative||r._rep||'',fullNameKey,_rep:rep,_repKey:fullNameKey,_team:team,representative:rep,team};
-  }).filter(r=>r._repKey&&r._team);
+    if(fullNameKey&&team)rows.push({...r,rosterId,_rosterId:rosterId,sourceArea,source:sourceArea,_sourceKey:r._sourceKey||`${sourceArea}_control_roster`,displayName:rep,originalName:r.originalName||r.representative||r._rep||'',fullNameKey,_rep:rep,_repKey:fullNameKey,_team:team,representative:rep,team});
+  }
+  return rows;
 }
 function controlRosterSignature(){
-  const rows=[...(state.data.retail.controlRoster||[]),...(state.data.referral.controlRoster||[])];
-  return [allStarGlobalScopeKey(),rows.length,rows.slice(0,5).map(r=>`${r.representative||r._rep}|${r.team||r._team}|${r.rowNumber||''}`).join(';'),rows.slice(-5).map(r=>`${r.representative||r._rep}|${r.team||r._team}|${r.rowNumber||''}`).join(';')].join('|');
+  // This signature is consulted during row lookups. Sample across the area
+  // boundary without copying both rosters for every call.
+  const a=state.data.retail.controlRoster||[],b=state.data.referral.controlRoster||[],length=a.length+b.length;
+  const sample=from=>{
+    const keys=[];
+    for(let i=from;i<Math.min(length,from+5);i++){
+      const r=i<a.length?a[i]:b[i-a.length];
+      keys.push([r.representative||r._rep,r.team||r._team,r.rowNumber||''].join('|'));
+    }
+    return keys.join(';');
+  };
+  return [allStarGlobalScopeKey(),length,sample(0),sample(Math.max(0,length-5))].join('|');
 }
 function hasTrustedControlRoster(){ return trustedRosterMaps().byRep.size>0; }
 function conflictId(type,key){ return `${type}|${key}`; }
@@ -2203,42 +2320,61 @@ function directTeamFromAnyRow(row){
   return h ? canonicalCoachName(row[h]) : '';
 }
 function rebuildTeams(options={}){
+  return finishTeamSteps(rebuildTeamSteps(options));
+}
+function* rebuildTeamSteps(options={}){
   const mutateRows=options.mutateRows!==false;
+  const trusted=yield* rosterIndexSteps(),usingRoster=trusted.byRepKey.size>0;
+  const teams=new Map(),names=new Map(),repTeams=new Map();
+  const add=value=>{
+    if(names.has(value))return names.get(value);
+    const name=canonicalCoachName(value),key=coachNameKey(name);
+    if(name&&!teams.has(key))teams.set(key,name);
+    const display=teams.get(key)||'';
+    names.set(value,display);
+    return display;
+  };
+  let count=0;
+  for(const team of trusted.byTeamKey.values())add(team);
+  for(const [key,record] of trusted.byRepKey)repTeams.set(key,record.team);
+  // Iterate the source arrays directly. A flattened copy can contain hundreds
+  // of thousands of unrelated weekly, coaching and QA records.
+  const sources=yield* teamSourceSteps();
+  for(const rows of sources)for(const r of rows){
+    if(++count%512===0)yield 'Checking manual team assignments';
+    if(!r?._teamAssignedManually)continue;
+    const key=repKeyFromAnyRow(r),team=canonicalCoachName(r._team||'');
+    if(key&&team){repTeams.set(key,team);add(team);}
+  }
+  if(!usingRoster){
+    // Source-only uploads can supply the team when no roster exists.
+    for(const rows of sources)for(const r of rows){
+      if(++count%128===0)yield 'Matching teams from uploaded data';
+      if(rowSkipsTeamBuild(r))continue;
+      const team=add(teamNameFromAnyRow(r,{mutate:mutateRows}));
+      const key=repKeyFromAnyRow(r);
+      if(team&&r&&mutateRows)r._team=team;
+      if(key&&team)repTeams.set(key,team);
+    }
+  }
+  for(const rows of sources)for(const r of rows){
+    if(++count%256===0)yield 'Updating coach assignments';
+    if(String(r?._rosterId||'').startsWith('monthly|')){
+      add(r._monthly?r.Coach||r._team:rowTeam(r,{mutate:mutateRows,roster:trusted}));
+      continue;
+    }
+    const key=repKeyFromAnyRow(r);
+    const team=usingRoster?trusted.byRepKey.get(key)?.team||repTeams.get(key)||(key?NA_TEAM:''):
+      r._team?canonicalCoachName(r._team):repTeams.get(key)||'';
+    if(team&&mutateRows)r._team=team;
+    if(team)add(team);
+  }
+  // Publish only finished maps. Respect a selection made while yielding.
   const prevSelected=new Set(state.selectedTeams||[]);
   const prevSelectedKeys=new Set([...prevSelected].map(coachNameKey).filter(Boolean));
   const hadTeamsBefore=(state.teams||[]).length>0;
-  state.repTeams=new Map();
-  const teams=new Set();
-  const trusted=trustedRosterMaps();
-  const usingRoster=trusted.byRep.size>0;
-  trusted.teams.forEach(team=>addTeamNameUnique(teams,team));
-  trusted.byRep.forEach((rec,key)=>state.repTeams.set(key,rec.team));
-  const allRows=allSourceKeys().filter(source=>!TEAM_TOTAL_SOURCE_KEYS.includes(source)).flatMap(source=>getRowsRaw(source)||[]);
-  const addTrustedRowTeam=(r)=>{
-    if(rowSkipsTeamBuild(r)) return;
-    if(usingRoster) return;
-    const team=addTeamNameUnique(teams, teamNameFromAnyRow(r,{mutate:mutateRows}));
-    const repKey=repKeyFromAnyRow(r);
-    if(team && r && mutateRows) r._team=team;
-    if(repKey && team) state.repTeams.set(repKey,team);
-  };
-  allRows.forEach(r=>{
-    const repKey=repKeyFromAnyRow(r), manual=!!r?._teamAssignedManually, team=manual?canonicalCoachName(r._team||''):'';
-    if(repKey && team){ state.repTeams.set(repKey,team); addTeamNameUnique(teams,team); }
-  });
-  const applyKnownTeam=(r)=>{
-    if(String(r?._rosterId||'').startsWith('monthly|')){const team=rowTeam(r,{mutate:mutateRows});if(team)addTeamNameUnique(teams,team);return;}
-    const repKey=repKeyFromAnyRow(r);
-    let team='';
-    if(usingRoster) team=trusted.byRep.get(repKey)?.team || state.repTeams.get(repKey) || (repKey?NA_TEAM:'');
-    else if(!r._team && repKey && state.repTeams.has(repKey)) team=state.repTeams.get(repKey);
-    else if(r._team) team=canonicalCoachName(r._team);
-    if(team && mutateRows) r._team=team;
-    if(team) addTeamNameUnique(teams, team);
-  };
-  allRows.forEach(addTrustedRowTeam);
-  allRows.forEach(applyKnownTeam);
-  state.teams=Array.from(teams).sort((a,b)=>a.localeCompare(b));
+  state.repTeams=repTeams;
+  state.teams=Array.from(teams.values()).sort((a,b)=>a.localeCompare(b));
   if(!state.teamSelectionInitialized || (!prevSelected.size && !hadTeamsBefore && state.teams.length)){
     state.selectedTeams=new Set(state.teams);
     state.teamSelectionInitialized=!!state.teams.length;
@@ -2248,6 +2384,7 @@ function rebuildTeams(options={}){
   }else{
     state.selectedTeams=new Set();
   }
+  return sources;
 }
 
 function addDateToRange(range,d){
@@ -2306,31 +2443,56 @@ function repKeyFromAnyRow(row){
   if(TEAM_TOTAL_SOURCE_KEYS.includes(rowSourceKey(row))) return '';
   return row._repKey || nameKey(row._rep || row.Representative || row['Representative'] || row['Agent Name'] || row['Associate Name'] || row['Associate name'] || row['Rep Name'] || row.Rep || row.Name || '');
 }
-function addTeamNameUnique(set, value){
-  const name=canonicalCoachName(value);
-  if(!name) return '';
-  const key=coachNameKey(name);
-  for(const existing of set){ if(coachNameKey(existing)===key) return existing; }
-  set.add(name);
-  return name;
-}
-function allImportedRowsForTeams(){
-  return [...controlRosterRows(), ...allSourceKeys().filter(src=>!TEAM_TOTAL_SOURCE_KEYS.includes(src)).flatMap(src=>getRowsRaw(src)||[])];
+function* teamSourceSteps(){
+  const sources=[],key=allStarGlobalScopeKey(),view=state.globalScopeView,version=state.versions?.data||0;
+  for(const source of allSourceKeys()){
+    if(TEAM_TOTAL_SOURCE_KEYS.includes(source))continue;
+    const rows=getRowsUnscoped(source)||[];
+    if(key==='all'){sources.push(rows);continue;}
+    const cached=allStarScopedRowsCache.get(rows);
+    if(cached?.view===view&&cached?.key===key&&cached.version===version&&cached.length===rows.length){
+      sources.push(cached.rows);continue;
+    }
+    const visible=allStarGlobalScopeMatcher(key,view),filtered=[];
+    for(let i=0;i<rows.length;i++){
+      if(i%256===0)yield 'Checking team visibility';
+      if(visible(rows[i]))filtered.push(rows[i]);
+    }
+    allStarScopedRowsCache.set(rows,{view,key,version,length:rows.length,rows:filtered});
+    sources.push(filtered);
+  }
+  return sources;
 }
 function buildCompactTeamIndexFromRows(reason='team index',options={}){
-  const reps=new Map();
-  allImportedRowsForTeams().forEach(r=>{
-    const key=repKeyFromAnyRow(r), name=canonicalRepName(r?._rep || r?.Representative || r?.['Agent Name'] || r?.['Associate Name'] || r?.['Associate name'] || r?.Name || '');
-    const team=rowTeam(r,{mutate:options.mutateRows!==false});
-    if(key && name && team) reps.set(key,mergeRepDisplay(reps.get(key),{kind:'rep',key,name,team}));
-  });
-  if(typeof preserveMonthlyRosterEntries==='function')preserveMonthlyRosterEntries(reps);
-  const repList=[...reps.values()].map(r=>({...r,team:canonicalCoachName(r.team)})).sort((a,b)=>(a.team||'').localeCompare(b.team||'')||a.name.localeCompare(b.name));
+  return finishTeamSteps(compactTeamSteps(reason,options));
+}
+function* compactTeamSteps(reason,options={},sources=null){
+  const rosterIdx=yield* rosterIndexSteps(),reps=new Map();
+  const mutate=options.mutateRows!==false;
+  let count=0;
+  for(const rows of [rosterIdx.rows,...(sources|| (yield* teamSourceSteps()))])for(const r of rows){
+    if(++count%128===0)yield 'Indexing representatives';
+    const key=repKeyFromAnyRow(r);
+    // mergeRepDisplay keeps the first valid name and team. When rows are
+    // read-only, a repeated key needs no additional normalization or lookup.
+    if(!mutate&&(!key||reps.has(key)))continue;
+    const team=rowTeam(r,{mutate,roster:rosterIdx});
+    if(!key||!team||reps.has(key))continue;
+    const name=canonicalRepName(r?._rep || r?.Representative || r?.['Agent Name'] || r?.['Associate Name'] || r?.['Associate name'] || r?.Name || '');
+    if(name)reps.set(key,{kind:'rep',key,name,team});
+  }
+  if(typeof preserveMonthlyRosterEntries==='function')preserveMonthlyRosterEntries(reps,rosterIdx.rows);
+  let repList=[];
+  for(const r of reps.values()){
+    if(++count%256===0)yield 'Preparing team lists';
+    repList.push({...r,team:canonicalCoachName(r.team)});
+  }
+  repList=yield* categorizedSortSteps(repList,(a,b)=>(a.team||'').localeCompare(b.team||'')||a.name.localeCompare(b.name));
   const repsByTeam=new Map();
   repList.forEach(r=>{ const t=r.team||'No Team'; if(!repsByTeam.has(t)) repsByTeam.set(t,[]); repsByTeam.get(t).push(r); });
   const teamCounts=[...repsByTeam.entries()].filter(([team])=>team&&team!=='No Team').map(([team,list])=>({team,count:list.length})).sort((a,b)=>a.team.localeCompare(b.team));
-  const rosterIdx=ensureRosterIndex(), teamSummaries=new Map();
-  teamCounts.forEach(x=>{ const key=coachNameKey(x.team), pre=rosterIdx.teamSummaries.get(key)||{}; teamSummaries.set(key,{team:x.team,teamKey:key,count:x.count,originalControlCount:pre.originalControlCount||0,sourceArea:pre.sourceArea||'',manualMoveCount:pre.manualMoveCount||0,conflictCount:pre.conflictCount||0,quarantinedAliasCount:(ensureQuarantineIndex().byTeamKey.get(key)||[]).length}); });
+  const teamSummaries=new Map(),quarantine=ensureQuarantineIndex();
+  teamCounts.forEach(x=>{ const key=coachNameKey(x.team), pre=rosterIdx.teamSummaries.get(key)||{}; teamSummaries.set(key,{team:x.team,teamKey:key,count:x.count,originalControlCount:pre.originalControlCount||0,sourceArea:pre.sourceArea||'',manualMoveCount:pre.manualMoveCount||0,conflictCount:pre.conflictCount||0,quarantinedAliasCount:(quarantine.byTeamKey.get(key)||[]).length}); });
   return {version:1,reason,signature:dataIndexSignature(),builtAt:Date.now(),reps:repList,teamCounts,repsByTeam,teamSummaries};
 }
 function serializeTeamIndex(idx){
@@ -2356,9 +2518,13 @@ function currentTeamIndex(){
 }
 function runTeamNames(){
   const idx=currentTeamIndex();
-  const teams=new Set((idx.teamCounts||[]).map(x=>x.team).filter(Boolean));
-  (state.teams||[]).forEach(t=>addTeamNameUnique(teams,t));
-  return Array.from(teams).filter(Boolean).sort((a,b)=>a.localeCompare(b));
+  const teams=new Map();
+  for(const {team} of idx.teamCounts||[])if(team)teams.set(coachNameKey(team),team);
+  for(const t of state.teams||[]){
+    const key=coachNameKey(t);
+    if(key&&!teams.has(key))teams.set(key,canonicalCoachName(t));
+  }
+  return [...teams.values()].sort((a,b)=>a.localeCompare(b));
 }
 function rebuildDataIndexSync(reason='data changed'){
   const index={dirty:false,reason,version:(state.dataIndex?.version||0)+1,sources:{},reps:[],teamCounts:[],repsByTeam:new Map(),dateRanges:{qa:{interaction:null,assigned:null},date:new Map(),checklist:new Map(),documented_coaching:new Map(),comp_calls:new Map()},lastBuiltAt:Date.now()};

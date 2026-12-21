@@ -191,7 +191,14 @@ async function referralWipersOnlyTest(){
   h.run('openMonthlyManagerReport()');assert.match(doc.getElementById('monthlyManagerReport').textContent,/referral-week-one.csv/);doc.querySelector('[data-monthly-close]').click();
   h.run('state.models=[normalizeModelForStorage({id:"wipers-only-referral",name:"Wipers only Referral",criteria:[{...emptyCriterion(),id:"accepted",name:"Wipers accepted",source:"referral_wiper",column:"Accepted",aggregate:"sum",weight:"1"}]})];');
   const report=await h.run('buildRun({settings:{modelId:"wipers-only-referral",selectedTeams:["Referral Coach A","Referral Coach B"],view:"both",runMode:"single"},rethrow:true})');
-  assert.equal(report.repPack.rows.length,3);assert.equal(report.teamPack.rows.length,2);assert.deepEqual(Array.from(report.teamPack.rows,r=>r.values.accepted).sort((a,b)=>a-b),[2,9]);assert.deepEqual(Array.from(report.repPack.rows,r=>r.values.accepted).sort((a,b)=>a-b),[2,3,6]);
+  assert.equal(report.repPack.rows.length,2);assert.equal(report.teamPack.rows.length,2);
+  assert.deepEqual(Array.from(report.teamPack.rows,r=>r.values.accepted).sort((a,b)=>a-b),[2,9],'team activity remains with the source coach');
+  assert.deepEqual(Array.from(report.repPack.rows,r=>r.values.accepted).sort((a,b)=>a-b),[3,6]);
+  const shared=report.repPack.rows.find(r=>r.entry.name==='Shared Rep');
+  assert.equal(shared.entry.team,'Referral Coach A','equally complete rows with identical dates retain roster order');
+  assert.equal(shared.consolidation.conflicts.length,1);
+  assert.match(doc.getElementById('workArea').textContent,/1 with different values/);
+  assert.equal(h.run('buildWinnerReportData(state.lastRenderedReport).repRows.length'),2);
   reload=harness(h.db,h.storage);await reload.run('loadImportedDataFromIndexedDB({deferRender:true})');assert.equal(reload.run('state.data.referral.monthlyBundle.opportunity'),null);assert.equal(reload.run('state.data.referral.controlRoster.length'),3);assert.equal(reload.run('state.data.referral.wiper.reduce((n,r)=>n+r.Accepted,0)'),11);
   pending=h.run('openMonthlyImport("referral")');await upload([{...second,name:'renamed.csv'}]);assert.equal(doc.getElementById('monthlyApply').disabled,false);await doc.getElementById('monthlyApply').onclick();await pending;assert.equal(h.run('state.data.referral.monthlyBundle.wipers.length'),2);assert.equal(h.run('state.data.referral.wiper.reduce((n,r)=>n+r.Accepted,0)'),11);
   central=harness();central.context.dataset=M.toDataset(saved,'referral');central.run('window.CoachToolsData={ready:async()=>{},getDatasetVersion:type=>type==="monthlyReferral"?{id:"wipers-only",version:1,classificationMethod:"reviewed-monthly-bundle",importedAt:"2099-01-01T00:00:00Z"}:null,getCurrent:async()=>({originalFileName:"referral-wipers.csv",data:dataset})};');
@@ -236,6 +243,94 @@ function scorecardIdentityTest(){
  assert.equal(assigned.reps.find(r=>r.id===roster[1].id).wiper.accepted,1);
  assert.equal(assigned.overall.wiper.accepted,6);
  console.log('PASS Scorecard names only, rate-only fields, manager transitions and repeated names without positional matching');
+}
+async function responsiveMonthlyTest(){
+ const h=harness(),doc=h.context.document;
+ let reloaded,batches=0,commits=0;
+ // Run the storage worker protocol against the same isolated fake IndexedDB.
+ // Each message crosses a structured-clone boundary, as it would in a browser.
+ const scripts=new Map();
+ h.context.Blob=class{constructor(parts){this.source=parts.join('');}};
+ h.context.URL=class extends URL{
+  static createObjectURL(blob){scripts.set('blob:test',blob.source);return 'blob:test';}
+  static revokeObjectURL(url){scripts.delete(url);}
+ };
+ h.context.Worker=class{
+  constructor(url){
+   this.scope={postMessage:data=>setImmediate(()=>this.onmessage?.({data:structuredClone(data)}))};
+   vm.runInNewContext(scripts.get(url),{self:this.scope,indexedDB:h.db});
+  }
+  postMessage(value){
+   if(value.batch){batches++;assert.ok(value.batch.rows.length<=96);}
+   if(value.commit)commits++;
+   const data=structuredClone(value);
+   setImmediate(()=>this.scope.onmessage({data}));
+  }
+  terminate(){this.onmessage=null;}
+ };
+ const pick=async(...files)=>{
+  const input=doc.getElementById('monthlyFiles');
+  Object.defineProperty(input,'files',{configurable:true,value:files});
+  await input.onchange();
+ };
+ const csv=(name,rows)=>({name,arrayBuffer:async()=>new TextEncoder().encode(rows.join('\n')).buffer});
+ const wipers=n=>csv('Wipers Export.csv',['Coach,Rep,Wipers Accepted VAPs,Wipers Offered VAPs',
+   ...Array.from({length:600},(_,i)=>'Team,Rep '+i+','+n+',4')]);
+ try{
+  vm.runInContext(fs.readFileSync(path.join(root,'../../shared/coachtools-monthly-review.js'),'utf8'),h.context);
+  const pending=h.run('openMonthlyImport("retail")');
+  await pick(wipers(1));
+  const incoming=pick(wipers(2),csv('KPI Export.csv',['Rep','Extra']));
+  const stop=[...doc.querySelectorAll('#monthlyImportReview button')].find(b=>b.textContent==='Stop upload');
+  assert.ok(stop&&!stop.disabled);stop.click();await incoming;
+  assert.match(doc.querySelector('#monthlyImportReview [role=status]').textContent,/stopped/);
+  assert.equal(doc.getElementById('monthlyApply').disabled,false);
+  await doc.getElementById('monthlyApply').onclick();
+  assert.ok(!doc.getElementById('monthlyImportReview'),JSON.stringify(h.errors));
+  const saved=await pending;
+  assert.equal(saved.opportunity,null);assert.equal(saved.wipers[0].rows[0].accepted.value,1);
+  assert.ok(batches>10);assert.equal(commits,1);assert.equal(scripts.size,0);
+  const next=h.run('openMonthlyImport("retail")');
+  for(let attempt=0;attempt<400&&!doc.getElementById('monthlyRepPreview');attempt++)await new Promise(resolve=>setTimeout(resolve,5));
+  assert.ok(doc.getElementById('monthlyRepPreview'),'monthly review reopens after saving');
+  await pick(wipers(3));await doc.getElementById('monthlyApply').onclick();
+  assert.equal(doc.getElementById('monthlyImportReview'),null,JSON.stringify(h.errors));await next;
+  assert.equal(commits,2);
+  h.run(`
+    const cachedIndex=state.teamIndexCache;
+    if(!cachedIndex||currentTeamIndex()!==cachedIndex)throw Error('Team list was rebuilt on first use');
+    state.data.qa.headers=['Agent Name','Interaction Date','Score'];
+    state.data.qa.rows=Array.from({length:2000},(_,i)=>({_sourceKey:'qa',_rep:'QA Test',_repKey:'qa test',
+      _interactionDate:i%2?'2026-01-01':'2026-01-02',Score:i,_team:'Team'}));
+    markSourceCacheDirty('qa','qa fixture');
+    state.dataIndex={dirty:false,version:1,sources:{},dateRanges:{date:new Map()}};
+    let scanned=0;addResearchIndexedRow=()=>{scanned++;throw Error('Unexpected eager research rebuild');};
+    const runCategories=()=>categorizeImportedData({manual:true,triggerEvent:{type:'click',isTrusted:true,currentTarget:els.categorizeDataBtn},silent:true});
+  `);
+  const priorBatches=batches;
+  assert.equal(await h.run('runCategories()'),true,JSON.stringify(h.errors));
+  assert.equal(h.run('scanned'),0);
+  assert.equal(h.run('state.categorized.dated.rows.length'),2000);
+  assert.ok(batches-priorBatches>30,'categorized data and reusable fragments travel in batches');
+  assert.equal(commits,3);
+  h.run(`
+    const beforeResult=state.categorized, beforeMeta=state.sourceMeta;
+    const originalFlush=flushImportCacheSave;
+    flushImportCacheSave=async()=>false;
+  `);
+  assert.equal(await h.run('runCategories()'),false);
+  assert.ok(h.run('state.categorized===beforeResult&&state.sourceMeta===beforeMeta&&!state.activeImportJob'));
+  h.run('flushImportCacheSave=originalFlush;');
+  reloaded=harness(h.db,h.storage);await reloaded.run('loadImportedDataFromIndexedDB({deferRender:true})');
+  assert.equal(reloaded.run('state.categorized.dated.rows.length'),2000);
+  assert.equal(reloaded.run('state.categorized.fragments.qa.datedRows.length'),2000);
+  assert.equal(reloaded.run('state.categorized.dated.rows[0].Date'),'2026-01-01');
+  const data=reloaded.run('state.data.retail');
+  assert.equal(data.controlRoster.length,600);assert.equal(data.wiper[599].Accepted,3);
+  assert.equal(data.monthlyBundle.wipers[0].aoa.length,601);
+  assert.equal(Object.values(data.monthlyHistory)[0].wipers[0].rows[599].accepted.value,1);
+  console.log('PASS stopped upload preserves draft, batched monthly save, verified replacement and history reload');
+ }finally{h.stop();reloaded?.stop();}
 }
 async function scorecardIntakeTest(){
  const h=harness(),doc=h.context.document;
@@ -455,6 +550,7 @@ async function optionalManagerIntakeTest(){
  await categoryIsolationTest();
  scorecardIdentityTest();
  await scorecardIntakeTest();
+ await responsiveMonthlyTest();
  await optionalManagerIntakeTest();
  await referralWipersOnlyTest();
 })().catch(e=>{console.error(e);process.exitCode=1;});

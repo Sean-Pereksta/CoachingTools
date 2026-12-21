@@ -257,7 +257,7 @@
         <div class="orgMain">
           <div class="orgContext">
             <div class="field"><label for="orgNameInput">Organization name</label><input id="orgNameInput" placeholder="Name this organization"></div>
-            <div class="row orgActions"><button id="saveOrgBtn" class="green" type="button">Save Org</button><button id="duplicateOrgBtn" class="dark" type="button">Duplicate Org</button></div>
+            <div class="row orgActions"><button id="saveOrgBtn" class="green" type="button">Save changes</button><button id="orgDiscardBtn" class="gray" type="button" hidden>Discard</button><button id="duplicateOrgBtn" class="dark" type="button">Duplicate Org</button></div>
             <div id="orgCountBadge" class="badge">0 coaches · 0 reps covered</div>
             <div id="orgCoverageNote" class="hint"></div>
             <div class="orgTabs" role="tablist" aria-label="Organization workspace">
@@ -267,7 +267,7 @@
           </div>
           <section id="orgMembersPanel" role="tabpanel" aria-labelledby="orgMembersTab" class="orgMembers">
             <div class="panel"><div class="panelTitle">Available coaches / teams</div><label class="srOnly" for="orgCoachSearchInput">Search coaches</label><input id="orgCoachSearchInput" placeholder="Search coaches…"><div class="row"><button id="selectVisibleOrgCoachesBtn" class="dark" type="button">Select visible coaches</button><button id="clearOrgCoachesBtn" class="gray" type="button">Clear selected coaches</button></div><div id="orgCoachSummary" class="hint" aria-live="polite"></div><div id="orgCoachList" class="teamRepList"></div></div>
-            <div class="panel"><div class="panelTitle">Selected membership</div><div class="hint">Membership changes save immediately. Save Org applies the name.</div><div id="orgSelectedList" class="teamRepList"></div><div class="orgDanger"><button id="deleteOrgBtn" class="red" type="button">Delete Org</button></div></div>
+            <div class="panel"><div class="panelTitle">Selected membership</div><div id="orgEditStatus" class="hint" role="status" aria-live="polite">Save changes to apply the name and membership together.</div><div id="orgSelectedList" class="teamRepList"></div><div class="orgDanger"><button id="deleteOrgBtn" class="red" type="button">Delete Org</button></div></div>
           </section>
           <section id="orgReadinessPanel" role="tabpanel" aria-labelledby="orgReadinessTab" class="panel hidden">
             <div class="panelTitle">Can this research setup answer your question?</div>
@@ -281,7 +281,7 @@
       </div>
       <section class="panel"><div class="panelTitle">Organization health</div><div class="hint">Select a card to inspect the affected coaches or organizations. Overlap may be intentional.</div><div id="orgHealthPanel" class="checkResultList"></div><div id="orgHealthDetails" tabindex="-1"></div></section>
     </div>
-    <div class="modalFoot"><button id="orgSaveFootBtn" class="green" type="button">Save Org</button><button class="dark" data-close="orgBuilderModal">Done</button></div>
+    <div class="modalFoot"><button id="orgSaveFootBtn" class="green" type="button">Save changes</button><button class="dark" data-close="orgBuilderModal">Done</button></div>
   </div>
 </div>
 

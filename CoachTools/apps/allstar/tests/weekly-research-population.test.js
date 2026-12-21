@@ -96,7 +96,7 @@ async function mappingsAndUi(){
     await h.run("reviewWeeklySourceDiagnostics('weeklyRetail',document.querySelector('[data-ds-summary=weeklyRetail] [data-weekly-health-result]'))");
     const status=h.run("document.querySelector('[data-ds-summary=weeklyRetail]').textContent");
     assert.match(status,/Coach field identified: Lead/);assert.match(status,/1 coaches identified/);assert.match(status,/0 of 1 representatives/);assert.match(status,/2026-09-20/);
-    for(const selector of ['#retailFile','#referralFile','[data-ds-upload=weeklyRetail]','[data-ds-upload=weeklyReferral]','#qaFile','#documentedCoachingFile','#checklistFile','#compCallsFile']){
+    for(const selector of ['[data-monthly-area=retail]','[data-monthly-area=referral]','[data-ds-upload=weeklyRetail]','[data-ds-upload=weeklyReferral]','#qaFile','#documentedCoachingFile','#checklistFile','#compCallsFile']){
       assert.equal(h.run(`document.querySelector(${JSON.stringify(selector)}).closest('details')===null`),true,'core upload is immediately visible: '+selector);
     }
     h.run('openResearchItemEditor(null);els.guidedPrimarySource.value="weeklyRetail";els.guidedResearchSubject.value="representatives";els.guidedResearchQuestion.value="percentage";els.guidedPercentageUnit.value="unique_reps";els.guidedBreakdown.value="coach";els.guidedDisplay.value="line";state.editingGuidedResearchConditions=[{source:"weeklyRetail",field:"Consumer Opportunities",operator:"greater_than",value:1}];syncGuidedResearchToAdvanced();');
