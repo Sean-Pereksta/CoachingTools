@@ -77,7 +77,11 @@ function harness(){
   h.context.bundle=b;assert.equal(await h.run('commitMonthlyBundle(bundle)'),true,h.errors.join('\n'));
   assert.equal(h.run('state.data.retail.controlRoster.some(r=>r._rep==="Unattributed Representative")'),false);
   assert.equal(h.run('state.data.retail.teamTotals.rows[0]["Consumer Opportunities"]'),15);
-  assert.equal(h.run('getRowsRaw("monthly_wiper").reduce((n,r)=>n+(r.Accepted||0),0)'),20);
+  assert.equal(h.run('getRowsUnscoped("monthly_wiper").reduce((n,r)=>n+(r.Accepted||0),0)'),20,'all original records are retained');
+  assert.equal(h.run('getRowsRaw("monthly_wiper").reduce((n,r)=>n+(r.Accepted||0),0)'),16,'exclude the four Wipers credited to Rep One in the other department');
+  assert.equal(h.run('getRowsRaw("monthly_wiper").filter(r=>r.Representative==="Rep One").length'),1);
+  assert.equal(h.run('getRowsRaw("monthly_wiper").find(r=>r.Representative==="Rep One").Accepted'),7);
+  assert.equal(h.run('ensureRosterIndex().conflicts.length'),0);
   assert.equal(h.run('getRowsRaw("monthly_opportunity").length'),3);
   assert.equal(h.run('buildCompactTeamIndexFromRows().reps.some(r=>r.name==="Unattributed Representative")'),false);
   h.run('const filteredOptions={};');assert.equal(h.run('trueTeamCriterionValue({source:"retail_sv2",trueValueSource:"retail_team_totals",trueValueColumn:"Consumer Opportunities",filters:[{column:"Representative",operator:"equals",value:"Rep One"}]},{kind:"team",name:"Coach A"},filteredOptions)'),5);

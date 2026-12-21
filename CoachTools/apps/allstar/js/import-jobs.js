@@ -77,12 +77,15 @@ async function runAllStarImport(source,file,options,loader){
     const sources=allStarImportSources(source);
     if(typeof applyRememberedCoachCorrections==='function') await applyRememberedCoachCorrections({sources,token:job});
     assertAllStarImportActive();
-    const total=sources.reduce((count,key)=>count+(getRowsRaw(key)||[]).length,0);
+    // Validate the actual upload even if every row is also present in the
+    // other department and excluded from this month's report.
+    const storedRows=key=>job.monthlyUpload?getRowsUnscoped(key):getRowsRaw(key);
+    const total=sources.reduce((count,key)=>count+(storedRows(key)||[]).length,0);
     if(!total&&!options.allowEmpty) throw new Error('No usable rows were found. Check the workbook and source mappings.');
     job.normalized=job.normalized||total;
     job.parsed=job.parsed||total;
     for(const key of sources){
-      state.sourceMeta[key]={...(state.sourceMeta[key]||{}),importJobId:job.id,status:'ready',parsedRows:job.parsed,normalizedRows:(getRowsRaw(key)||[]).length,lastImportedAt:new Date().toISOString(),allstarDataSchemaVersion,allstarSourceMappingVersion};
+      state.sourceMeta[key]={...(state.sourceMeta[key]||{}),importJobId:job.id,status:'ready',parsedRows:job.parsed,normalizedRows:(storedRows(key)||[]).length,lastImportedAt:new Date().toISOString(),allstarDataSchemaVersion,allstarSourceMappingVersion};
     }
     markImportCacheDirty('misc','sourceSettings','import source mappings');
     markDataIndexDirty(`${job.label} imported`,{sources});

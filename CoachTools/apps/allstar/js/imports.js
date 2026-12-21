@@ -1552,7 +1552,7 @@ function categorizationMapSignature(map){
 }
 function categorizationTeamSignature(teamInfo,packs){
   const versions=state.versions||{};
-  const signature={trustedRoster:!!teamInfo?.usingTrustedRoster,roster:Number(versions.roster||0),aliases:Number(versions.aliases||0),teams:Number(versions.teams||0),mappings:Number(versions.mappings||0)};
+  const signature={monthlyExclusions:researchHashText(JSON.stringify([...monthlyDepartments().excluded])),trustedRoster:!!teamInfo?.usingTrustedRoster,roster:Number(versions.roster||0),aliases:Number(versions.aliases||0),teams:Number(versions.teams||0),mappings:Number(versions.mappings||0)};
   // Without a trusted roster, the chosen team is derived from every imported
   // source. Include every source version so a team change safely rebuilds all
   // fragments instead of reusing a fragment with an obsolete Coach value.
@@ -1560,7 +1560,7 @@ function categorizationTeamSignature(teamInfo,packs){
   return JSON.stringify(signature);
 }
 function categorizationPackSignature(pack,maps,teamSignature){
-  return JSON.stringify({schema:3,source:pack.source,sourceVersion:Number(state.sourceMeta?.[pack.source]?.sourceVersion||0),rowCount:(pack.rows||[]).length,headers:pack.headers||[],hasDate:!!maps.hasDate,nondate:categorizationMapSignature(maps.nondate),dated:categorizationMapSignature(maps.dated),teamSignature});
+  return JSON.stringify({schema:4,source:pack.source,sourceVersion:Number(state.sourceMeta?.[pack.source]?.sourceVersion||0),rowCount:(pack.rows||[]).length,headers:pack.headers||[],hasDate:!!maps.hasDate,nondate:categorizationMapSignature(maps.nondate),dated:categorizationMapSignature(maps.dated),teamSignature});
 }
 async function buildCategorizedSourceFragment(pack,maps,teamInfo,signature,context={}){
   const nondateByRep=new Map(), datedRows=[], missingCoachRows=[];
@@ -2269,10 +2269,11 @@ function finishTeamSteps(steps){
 function controlRosterRows(){return finishTeamSteps(controlRosterSteps());}
 function* controlRosterSteps(){
   const rows=[],visible=allStarGlobalScopeMatcher(),owners=new Map();
+  const departments=yield* monthlyDepartmentSteps();
   let i=0;
   for(const area of ['retail','referral'])for(const r of state.data[area].controlRoster||[]){
     if(++i%128===0)yield 'Reading team rosters';
-    if(!visible(r))continue;
+    if(departments.excluded.has(r.rosterId)||!visible(r))continue;
     const sourceArea=r.sourceArea||r.source||(/referral/i.test(r._sourceKey||'')?'referral':'retail');
     const rep=cleanName(r.displayName||r.originalName||r._rep||r.representative||r.Representative||'');
     const team=canonicalCoachName(r._team||r.team||r.Team||'');
@@ -2315,7 +2316,7 @@ function controlRosterSignature(){
     }
     return keys.join(';');
   };
-  return ['kpi-roster-v2',allStarGlobalScopeKey(),length,sample(0),sample(Math.max(0,length-5))].join('|');
+  return ['kpi-department-v3',allStarGlobalScopeKey(),length,sample(0),sample(Math.max(0,length-5))].join('|');
 }
 function hasTrustedControlRoster(){ return trustedRosterMaps().byRep.size>0; }
 function conflictId(type,key){ return `${type}|${key}`; }
@@ -2421,7 +2422,10 @@ function rowTeam(row,options={}){
   if(isDatedStatsSource(source))return weeklySourceRowIdentity(row,source).coach;
   if(row?._monthly){
     const assigned=row._rosterId&&(options.roster||ensureRosterIndex()).byRosterId.get(row._rosterId);
-    return assigned?.team||canonicalCoachName(row.Coach||row._team||'');
+    if(assigned)return assigned.team;
+    const departments=monthlyDepartments();
+    const owner=departments.excluded.has(row._rosterId)&&departments.owners.get(cleanName(row._rep));
+    return canonicalCoachName(owner?._team||row.Coach||row._team||'');
   }
   const mutate=options.mutate!==false;
   if(!row) return '';
@@ -2471,7 +2475,7 @@ function* teamSourceSteps(){
   const sources=[],key=allStarGlobalScopeKey(),view=state.globalScopeView,version=state.versions?.data||0;
   for(const source of allSourceKeys()){
     if(TEAM_TOTAL_SOURCE_KEYS.includes(source))continue;
-    const rows=getRowsUnscoped(source)||[];
+    const rows=monthlyReportRows(source,getRowsUnscoped(source)||[]);
     if(key==='all'){sources.push(rows);continue;}
     const cached=allStarScopedRowsCache.get(rows);
     if(cached?.view===view&&cached?.key===key&&cached.version===version&&cached.length===rows.length){

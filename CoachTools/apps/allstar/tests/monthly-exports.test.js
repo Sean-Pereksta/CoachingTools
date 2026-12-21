@@ -91,15 +91,22 @@ async function kpiRosterTest(){
    app.run('renderCachedTeamDetails(team)');
    assert.equal(app.run("els.teamRepList.querySelectorAll('input').length"),2);
    assert.doesNotMatch(app.run('els.teamRepList.textContent'),/conflict/i);
-   assert.match(app.run('els.teamRepList.textContent'),/KPI Export\.csv/);
-   assert.match(app.run('els.teamRepList.textContent'),/Wipers Export\.csv/);
+   assert.doesNotMatch(app.run('els.teamRepList.textContent'),/referral/i);
+   assert.equal(app.run("getRowsRaw('referral_wiper').length"),0);
+   assert.equal(app.run("getRowsRaw('monthly_wiper').length"),2);
+   assert.equal(app.run("getRowsRaw('referral_team_totals').length"),0);
+   assert.equal(app.run('state.data.referral.wiper.length'),2,'saved Wipers files survive department filtering');
    app.run(`state.models=[normalizeModelForStorage({id:'same-team',name:'Team roster',criteria:[
      ['kpi','retail_sv2','Cash Apps'],['wipers','retail_wiper','Accepted'],['ref','referral_wiper','Accepted']
    ].map(([id,source,column])=>({...emptyCriterion(),id,name:id,source,column,aggregate:'sum',weight:'1'}))})];`);
    const report=await app.run("buildRun({settings:{modelId:'same-team',selectedTeams:[team],view:'both',runMode:'single'},rethrow:true})");
    assert.equal(report.repPack.rows.length,2);
-   assert.equal(report.teamPack.rows[0].values.ref,5);
-   assert.deepEqual({...report.repPack.rows.find(r=>r.entry.name==='Alex Blue').values},{kpi:4,wipers:2,ref:3});
+   const alex=report.repPack.rows.find(r=>r.entry.name==='Alex Blue');
+   assert.equal(alex.entry.sourceArea,'retail');
+   assert.equal(alex.values.kpi,4);assert.equal(alex.values.wipers,2);
+   assert.ok(!Number.isFinite(alex.values.ref));assert.ok(!Number.isFinite(report.teamPack.rows[0].values.ref));
+   assert.equal(alex.consolidation,undefined);
+   assert.doesNotMatch(app.run('els.workArea.textContent'),/repeated names combined/);
    const html=app.run("rosterReconciliationHtml(state.lastRenderedReport.repPack,{selectedTeamNames:[team]})");
    assert.doesNotMatch(html,/Check the roster count|unresolved identity|<details class="panel" open/);
    assert.match(html,/Trusted roster: 2/);
@@ -112,11 +119,50 @@ async function kpiRosterTest(){
    await check(h);
    assert.equal(await h.run("categorizeImportedData({manual:true,triggerEvent:{type:'click',isTrusted:true,currentTarget:els.categorizeDataBtn},silent:true})"),true);
    assert.equal(h.run('state.categorized.nondated.rows.every(r=>r.Coach===team)'),true);
+   assert.equal(h.run('state.categorized.nondated.rows.length'),2);
    h.run("rebuildDataIndexSync('same coach check')");
    assert.equal(h.run('currentTeamIndex().teamCounts[0].count'),2);
    reload=harness(h.db,h.storage);reload.context.team=team;
    await reload.run('loadImportedDataFromIndexedDB({deferRender:true})');
    await check(reload);
+   // The older Retail export has higher counts and a newer Wipers upload.
+   // Neither can pull a rep back from the new Referral KPI.
+   const prior=bundle('retail',kpi(['Manager',team,'Alex Blue',9,10],['Manager',team,'Sam Reed',1,3]),
+     wipers([team,'Alex Blue',5,9],[team,'Sam Reed',1,3]));
+   const next=bundle('referral',kpi(['Manager','New Team','Alex Blue',0,2]),wipers(['Old Team','Alex Blue',2,6]));
+   prior.opportunity.importedAt='2026-11-01T00:00:00Z';
+   prior.wipers[0].importedAt=prior.importedAt='2026-12-15T00:00:00Z';
+   next.opportunity.importedAt=next.importedAt='2026-12-01T00:00:00Z';
+   Object.assign(h.context,{prior,next});
+   assert.ok(await h.run('commitMonthlyBundle(next,{throwOnFailure:true})'),JSON.stringify(h.errors));
+   assert.ok(await h.run('commitMonthlyBundle(prior,{throwOnFailure:true})'),JSON.stringify(h.errors));
+   assert.equal(h.run('ensureRosterIndex().conflicts.length'),0);
+   assert.equal(h.run("repsForTeam('New Team')[0].sourceArea"),'referral');
+   assert.equal(h.run("repsForTeam(team).length"),1);
+   assert.equal(h.run("getRowsRaw('monthly_opportunity').length"),2);
+   assert.equal(h.run("getRowsRaw('retail_sv2')[0]._rep"),'Sam Reed');
+   assert.equal(h.run("getRowsRaw('referral_sv2')[0]['Cash Apps']"),0);
+   assert.equal(h.run("getRowsRaw('retail_team_totals')[0].Accepted"),1);
+   assert.equal(h.run("trueTeamCriterionValue({trueValueSource:'retail_team_totals',trueValueColumn:'Cash Apps'},{kind:'team',name:team},{})"),1);
+   assert.equal(h.run("trueTeamCriterionValue({trueValueSource:'retail_team_totals',trueValueColumn:'Cash Opps'},{kind:'team',name:team},{})"),3);
+   const moved=await h.run("buildRun({settings:{modelId:'same-team',selectedTeams:[team,'New Team'],view:'both',runMode:'single'},rethrow:true})");
+   const movedRep=moved.repPack.rows.find(r=>r.entry.name==='Alex Blue');
+   assert.equal(movedRep.entry.team,'New Team');
+   assert.equal(movedRep.entry.sourceArea,'referral');
+   assert.equal(movedRep.values.ref,2);
+   assert.ok(!Number.isFinite(movedRep.values.kpi));
+   assert.ok(!Number.isFinite(movedRep.values.wipers));
+   assert.equal(movedRep.consolidation,undefined);
+   h.run("openMonthlyManagerReport()");
+   const managerReport=h.context.document.getElementById('monthlyManagerReport');
+   assert.doesNotMatch(managerReport.querySelector('[data-monthly-report]').textContent,/Alex Blue/);
+   assert.match(managerReport.querySelector('[data-monthly-report]').textContent,/Sam Reed/);
+   managerReport.querySelector('[data-monthly-close]').click();
+   assert.equal(moved.teamPack.rows.find(r=>r.entry.name===team).values.kpi,1);
+   assert.equal(moved.teamPack.rows.find(r=>r.entry.name===team).values.wipers,1);
+   assert.equal(await h.run("categorizeImportedData({manual:true,triggerEvent:{type:'click',isTrusted:true,currentTarget:els.categorizeDataBtn},silent:true})"),true);
+   assert.equal(h.run("state.categorized.nondated.rows.filter(r=>r._rep==='Alex Blue').length"),1);
+   assert.equal(h.run("state.categorized.nondated.rows.find(r=>r._rep==='Alex Blue')._sourceArea"),'referral');
    h.run(`state.data.referral.controlRoster=[];
      state.data.retail.controlRoster=[team,team,'Other Coach','Other Coach'].map((coach,i)=>({
        _rep:'Terry Dale',_team:coach,_monthly:true,_hasKpiCoach:true,sourceArea:'retail',rosterId:'monthly|retail|'+i
@@ -569,8 +615,8 @@ async function optionalManagerIntakeTest(){
  console.log('PASS renamed duplicate, correction replacement, removal and coverage recalculation');
  let ambiguous=M.add(M.create('mixed'),opportunity([['Coach Alpha','Shared Name',10,8],['Coach Beta','Shared Name',90,18]])).bundle;
  ambiguous.coachAreas={'coach alpha':'retail','coach beta':'referral'};ambiguous=M.add(ambiguous,include(wiper('9/27/2026',[['shared name',3,10],['Unknown Rep',2,3],['',1,2],['Shared Name','*','*']]),'2026-09-20','2026-09-26')).bundle;
- const ambOut=M.compile(ambiguous);assert.equal(ambOut.reps.length,2);assert.equal(ambOut.matched,0);assert.ok(ambOut.issues.some(i=>i.code==='ambiguous-name'));assert.ok(ambOut.issues.some(i=>i.code==='unmatched-name'));assert.ok(ambOut.issues.some(i=>i.code==='blank-wiper-name'));
- const conflict=ambOut.issues.find(i=>i.code==='ambiguous-name');ambiguous.allocations[conflict.contributionId]={repId:ambOut.reps[1].id,reason:'Different people; verified recipient for this week.'};ambiguous.partialAcknowledged=true;
+ const ambOut=M.compile(ambiguous);assert.equal(ambOut.reps.length,2);assert.equal(ambOut.matched,1);assert.ok(!ambOut.issues.some(i=>['ambiguous-name','duplicate-name'].includes(i.code)));assert.ok(ambOut.issues.some(i=>i.code==='unmatched-name'));assert.ok(ambOut.issues.some(i=>i.code==='blank-wiper-name'));
+ const conflict={contributionId:ambiguous.wipers[0].id+':'+ambiguous.wipers[0].rows[0].row};ambiguous.allocations[conflict.contributionId]={repId:ambOut.reps[1].id,reason:'Different people; verified recipient for this week.'};ambiguous.partialAcknowledged=true;
  const assigned=M.compile(ambiguous);assert.equal(assigned.reps[0].wiper.accepted,null);assert.equal(assigned.reps[1].wiper.accepted,3);assert.equal(assigned.teams[0].wiper.accepted,null);assert.equal(assigned.teams[1].wiper.accepted,3);
  assert.equal(M.toDataset(ambiguous,'retail').meta.totalRows,1);assert.equal(M.toDataset(ambiguous,'referral').meta.totalRows,1);
  console.log('PASS duplicate names retain distinct rosters; explicit allocation credits exactly one area');
@@ -596,12 +642,15 @@ async function optionalManagerIntakeTest(){
  console.log('PASS All-Star commit, preserved QA/coaching/custom models, reload parity, failed-save rollback');
  const mixed=harness();mixed.context.bundle=ambiguous;assert.equal(await mixed.run('commitMonthlyBundle(bundle)'),true,JSON.stringify(mixed.errors));
  mixed.run('ensureRosterIndex();const opts={_entryRowsCache:new Map()};const entries=allRepEntries(state.models[0],["Coach Alpha","Coach Beta"]);');
- assert.equal(mixed.run("rowsForEntry('retail_sv2',entries[0],opts).length"),1);assert.equal(mixed.run("rowsForEntry('referral_sv2',entries[1],opts).length"),1);assert.equal(mixed.run("rowsForEntry('retail_sv2',entries[1],opts).length"),0);
- assert.equal(mixed.run("Number.isNaN(sumColumn('retail_wiper','Accepted',entries[0],{}))"),true);
- // Categorized default model sources preserve per-roster identity too.
+ assert.equal(mixed.run('entries.length'),1);
+ assert.equal(mixed.run('entries[0].sourceArea'),'referral');
+ assert.equal(mixed.run('ensureRosterIndex().conflicts.length'),0);
+ assert.equal(mixed.run("rowsForEntry('retail_sv2',entries[0],opts).length"),0);
+ assert.equal(mixed.run("rowsForEntry('referral_sv2',entries[0],opts).length"),1);
+ assert.equal(mixed.run("sumColumn('referral_wiper','Accepted',entries[0],{})"),3);
  assert.equal(await mixed.run("categorizeImportedData({manual:true,triggerEvent:{type:'click',isTrusted:true,currentTarget:els.categorizeDataBtn},silent:true})"),true,JSON.stringify(mixed.errors));
- assert.equal(mixed.run("state.categorized.nondated.rows.filter(r=>r._rep==='Shared Name').length"),2);
- assert.equal(mixed.run("rowsForEntry('nondate',entries[0],{_entryRowsCache:new Map()})[0].Coach"),'Coach Alpha');
+ assert.equal(mixed.run("state.categorized.nondated.rows.filter(r=>r._rep==='Shared Name').length"),1);
+ assert.equal(mixed.run("rowsForEntry('nondate',entries[0],{_entryRowsCache:new Map()})[0].Coach"),'Coach Beta');
  console.log('PASS mixed-area atomic adapter, duplicate-name cached calculations and categorized sources');
  h.context.bundle=next;h.context.bundle.partialAcknowledged=true;assert.equal(await h.run('commitMonthlyBundle(bundle)'),true);assert.equal(h.run('Object.keys(state.data.retail.monthlyHistory).length'),1);assert.equal(h.run('state.data.retail.monthlyHistory["2026-08-30_2026-09-26"].opportunity.rows[0].coach'),'Coach Alpha');
  const central=harness();central.context.dataset=M.toDataset(b,'retail');central.run("window.CoachToolsData={ready:async()=>{},getDatasetVersion:type=>type==='monthlyRetail'?{id:'monthly-shared',version:1}:null,getCurrent:async()=>({originalFileName:'master.csv',data:dataset})};");

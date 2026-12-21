@@ -47,6 +47,8 @@ function* monthlyAreaSteps(bundle,area,current={},selection=null,compiled=null,r
     sv2.push({...M.stats(r,out.consumerAsCash),...common,_sourceKey:`${area}_sv2`,_sourceRow:r.sourceRow,_monthlyStatus:Object.fromEntries(M.SEGMENTS.map(s=>[s,r.segments[s].status]))});
     wiper.push({...M.wipers(r),...common,_sourceKey:`${area}_wiper`,_monthlyStatus:r.wiper.status,_contributions:r.wiper.contributions});
     if(r.ranked!==false)controlRoster.push({...common,
+      _hasKpi:r.hasOpportunity!==false,_kpiVolume:M.kpiVolume(r),
+      _hasKpiData:r.hasOpportunity!==false&&(M.SEGMENTS.some(s=>Number.isFinite(r.segments[s].rate)||Number.isFinite(r.segments[s].opportunities)||Number.isFinite(r.segments[s].appointments))||Object.values(r.fields||{}).some(c=>c.status==='valid')),
       _hasKpiCoach:r.hasOpportunity!==false&&r.hasKpiCoach!==false,
       _kpiImportedAt:bundle.opportunity?.importedAt||bundle.importedAt||'',
       _lastWiperActivity:r.wiper.contributions.reduce((time,part)=>Math.max(time,Date.parse(part.end||part.reportDate)||0),0),
@@ -124,7 +126,7 @@ function applyMonthlyBundleInStage(bundle,onlyArea,selection=null,options={}){
     state.data[area]=options.prepared?.[area]||monthlyAreaData(bundle,area,state.data[area],selection,selection?null:out);
     const d=state.data[area];
     replaceWorkbookCache(area,{fileName:d.fileName,sheetNames:['Monthly Opportunity','Monthly Wipers'],selectedSheets:{[`${area}_sv2`]:'Monthly Opportunity',[`${area}_wiper`]:'Monthly Wipers'},aoaBySheet:{'Monthly Opportunity':d.sv2Aoa,'Monthly Wipers':d.wiperAoa}},'monthly export bundle');
-    for(const source of [`${area}_sv2`,`${area}_wiper`,`${area}_team_totals`]){noteCategorizationSourceVersion(source);state.sourceMeta[source]={...(state.sourceMeta[source]||{}),monthlyFormat:1,monthlyPartial:out.partial,monthlyPeriod:out.period?.id||'',monthlyUndated:out.undated,lastImportedAt:bundle.importedAt};}
+    for(const source of [`${area}_sv2`,`${area}_wiper`,`${area}_team_totals`]){noteCategorizationSourceVersion(source,getRowsUnscoped(source));state.sourceMeta[source]={...(state.sourceMeta[source]||{}),monthlyFormat:1,monthlyPartial:out.partial,monthlyPeriod:out.period?.id||'',monthlyUndated:out.undated,lastImportedAt:bundle.importedAt};}
     for(const source of [`${area}_sv2`,`${area}_wiper`,`${area}_team_totals`])state.sourceMeta[source]={...(state.sourceMeta[source]||{}),importJobId:state.activeImportJob?.id};
     (area==='retail'?markRetailPersistenceDirty:markReferralPersistenceDirty)('monthly export bundle');
     markCategorizationNeeded('Monthly bundle updated',[`${area}_sv2`,`${area}_wiper`]);
@@ -213,6 +215,85 @@ window.CoachToolsMonthlyAreaAssignments=()=>{
   return Object.fromEntries([...matches].filter(([,areas])=>areas.size===1).map(([k,areas])=>[k,[...areas][0]]));
 };
 
+// Keep the saved uploads independent. Select the reporting department once
+// before team grouping, categorization or scoring, including after a reload.
+let departmentCache=null;
+function* monthlyDepartmentSteps(){
+  const retail=state.data.retail.controlRoster,referral=state.data.referral.controlRoster;
+  if(departmentCache?.retail===retail&&departmentCache?.referral===referral&&departmentCache?.size===(retail?.length||0)+(referral?.length||0))return departmentCache;
+  const result={retail,referral,size:(retail?.length||0)+(referral?.length||0),excluded:new Set(),owners:new Map(),views:new WeakMap(),totals:new WeakMap()};
+  if(retail?.length&&referral?.length){
+    let i=0;
+    const groups=new Map();
+    for(const rows of [retail,referral])for(const r of rows){
+      if(++i%256===0)yield 'Matching KPI departments';
+      if(!r._monthly||!r.rosterId)continue;
+      const key=cleanName(r.displayName||r._rep||r.representative);
+      if(!key)continue;
+      if(!groups.has(key))groups.set(key,[]);
+      groups.get(key).push(r);
+    }
+    // Neither Wiper volume nor Wiper file dates can displace a KPI assignment.
+    const priority=r=>{
+      const kpi=r._hasKpi??(r.sheetName==='Monthly Opportunity'||!!r._hasKpiCoach);
+      return kpi?[1,Number(!!r._hasKpiData),Date.parse(r._kpiImportedAt||r._importedAt||'')||0,r._kpiVolume||0,Number(!!r._hasKpiCoach)]:[0];
+    };
+    for(const [name,records] of groups){
+      if(++i%256===0)yield 'Selecting KPI departments';
+      if(!records.some(r=>r.sourceArea!==records[0].sourceArea))continue;
+      let owner=records[0],best=priority(owner);
+      for(const record of records.slice(1)){
+        const rank=priority(record);
+        const difference=rank.findIndex((v,j)=>v!==best[j]);
+        if(difference>=0&&rank[difference]>best[difference]){owner=record;best=rank;}
+      }
+      result.owners.set(name,owner);
+      for(const r of records)if(r.sourceArea!==owner.sourceArea)result.excluded.add(r.rosterId);
+    }
+  }
+  departmentCache=result;
+  return result;
+}
+function monthlyDepartments(){return finishTeamSteps(monthlyDepartmentSteps());}
+function monthlyReportRows(source,rows){
+  if(!rows?.length||!['monthly_opportunity','monthly_wiper','retail_sv2','retail_wiper','referral_sv2','referral_wiper','retail_team_totals','referral_team_totals',NONDATED_SOURCE,DATED_SOURCE].includes(source))return rows;
+  const plan=monthlyDepartments();
+  if(!plan.excluded.size)return rows;
+  if(source.endsWith('_team_totals'))return monthlyReportTotals(source,plan)?.rows||rows;
+  if(!plan.views.has(rows))plan.views.set(rows,rows.filter(r=>!plan.excluded.has(r._rosterId)));
+  return plan.views.get(rows);
+}
+function monthlyReportTotals(source,plan=monthlyDepartments()){
+  const area=sourceAreaForSource(source),data=state.data[area],ds=data?.teamTotals;
+  if(!ds||!data.monthlyBundle||!plan.excluded.size)return ds;
+  if(plan.totals.has(ds))return plan.totals.get(ds);
+  const M=window.CoachToolsMonthly;
+  // Use the already parsed details. Keep exported totals for unaffected
+  // coaches and recalculate only teams that lost a cross-department row.
+  if(!monthlyProjections.has(data.sv2))monthlySources();
+  const projected=monthlyProjections.get(data.sv2);
+  if(!projected)return ds;
+  const changed=new Set(),groups=new Map();
+  for(const {wiper,detail} of projected.entries){
+    if(wiper._sourceArea!==area)continue;
+    const team=coachNameKey(wiper._team);
+    if(plan.excluded.has(wiper._rosterId)){changed.add(team);continue;}
+    if(!groups.has(team))groups.set(team,[]);
+    groups.get(team).push(detail);
+  }
+  const rows=[];
+  for(const row of ds.rows){
+    const team=coachNameKey(row._team);
+    if(!changed.has(team)){rows.push(row);continue;}
+    const members=groups.get(team);
+    if(!members?.length)continue;
+    const total={coach:row._team,manager:row.Manager,...M.detailTotals(members,projected.metadata)};
+    rows.push({...row,...M.stats(total,projected.consumerAsCash),...M.wipers(total),_totalSource:total.totalSource,_calculatedSegments:total.segments});
+  }
+  const view=changed.size?markTeamTotalsRowsChanged({...ds,rows}):ds;
+  plan.totals.set(ds,view);
+  return view;
+}
 function preserveMonthlyRosterEntries(map,roster=ensureRosterIndex()){
   // Report scores still use the original source IDs. Team pickers and
   // organization coverage count each membership once.
@@ -253,9 +334,10 @@ function* monthlyProjectionSteps(area,bundle,selection,out){
     const common={_monthly:true,_rep:r.name,_repKey:fullNameIdentityKey(r.name),_team:r.coach,_manager:r.manager||'Unassigned Manager',_ranked:r.ranked!==false,_rosterId:`monthly|${r.area}|${r.id}`,_sourceArea:r.area,'Area':r.area,'Opportunity Coverage':coverage,'Loaded':bundle.importedAt||'',_fieldStates:Object.fromEntries(Object.entries(r.fields||{}).map(([k,c])=>[k,c.status])),_fieldMeta:metadata};
     const opportunity=r.hasOpportunity===false?null:({...M.stats(r,true),...common,_sourceKey:'monthly_opportunity'});
     const wiper=({...M.wipers(r),...common,'Wiper Coverage':[...new Set(r.wiper.contributions.map(c=>c.reportLabel||c.reportDate))].join(' · '),_sourceKey:'monthly_wiper'});
-    entries.push({identity,opportunity,wiper});
+    const detail={hasOpportunity:r.hasOpportunity,segments:r.segments,fields:r.fields,wiper:{accepted:r.wiper.accepted,offered:r.wiper.offered,status:r.wiper.status}};
+    entries.push({identity,opportunity,wiper,detail});
   }
-  return {bundle,selection,entries};
+  return {bundle,selection,entries,metadata,consumerAsCash:out.consumerAsCash};
 }
 let monthlySourceCache=null;
 function monthlySources(){
@@ -303,19 +385,21 @@ function openMonthlyManagerReport(){
   const close=()=>{overlay.remove();previous?.focus?.();};get('[data-monthly-close]').onclick=close;
   overlay.onkeydown=e=>{if(e.key==='Escape'){e.preventDefault();close();}if(e.key==='Tab'){const nodes=[...overlay.querySelectorAll('button,select')],first=nodes[0],last=nodes.at(-1);if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}}};
   let compiled=null;
+  const {excluded}=monthlyDepartments();
+  const departmentFilter=excluded.size?{includeRep:r=>!excluded.has('monthly|'+r.area+'|'+r.id)}:{};
   const table=(title,rows)=>{const hs=[...new Set(rows.flatMap(r=>Object.keys(r)))];return `<h3>${esc(title)}</h3><div class="researchTableWrap"><table><thead><tr>${hs.map(h=>`<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr>${hs.map(h=>`<td>${r[h]==null?'N/A':esc(typeof r[h]==='number'?Number(r[h].toFixed(4)):r[h])}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;};
   const render=()=>{
     const entry=bundles[Number(snapshot.value)||0],bundle=entry.bundle,selection=state.data[entry.area].monthlySelection;
-    const out=M.compile(bundle,{manager:manager.value,area:area.value,coach:coach.value,...(selection?{selection}:{})});
+    const out=M.compile(bundle,{...departmentFilter,manager:manager.value,area:area.value,coach:coach.value,...(selection?{selection}:{})});
     const metrics=(state.metrics||[]).filter(m=>m.mode==='component_avg'&&['monthly_opportunity','retail_sv2','referral_sv2'].includes(m.source));
     const metricRows=out.reps.filter(r=>r.hasOpportunity!==false&&r.ranked!==false).map(r=>({...M.stats(r,true),_rep:r.name,_repKey:fullNameIdentityKey(r.name),_team:r.coach,_manager:r.manager||'Unassigned Manager',_sourceArea:r.area,_rosterId:r.id,_fieldStates:Object.fromEntries(Object.entries(r.fields||{}).map(([k,c])=>[k,c.status])),_fieldMeta:Object.fromEntries(Object.entries(out.fieldMetadata||{}).map(([k,m])=>[k,{...m,storageUnit:m.kind==='percentage'?'percentage-points':'number'}]))}));
     const values=(record,level)=>{const result={...M.stats(record,true),...M.wipers(record)};if(level!=='rep')delete result.Representative;
       result['Opportunity total source']=record.totalSource||'Representative detail';result['Missing Wiper representatives']=record.wiper.missingRepresentatives??(record.wiper.status==='missing'?1:0);
       for(const m of metrics){const rs=metricRows.filter(r=>(m.source==='monthly_opportunity'||r._sourceArea===(m.source==='retail_sv2'?'retail':'referral'))&&(level==='manager'?r._manager===record.manager:level==='coach'?M.key(r._team)===M.key(record.coach):M.key(r._team)===M.key(record.coach)&&M.key(r._rep)===M.key(record.name)));result[m.name+' (%)']=evaluateMetric(m,rs,m.source,[]);}
       return result;};
-    get('[data-monthly-report]').innerHTML=`<p>Percent fields are shown in percentage points. Wiper activity follows its source coach; manager assignments are derived from Opportunity. Unattributed activity is included in totals and excluded from rankings.</p><p>Opportunity: ${esc((out.sourcePeriods||[]).join(' · '))}. Wiper groups: ${esc([...new Set(out.coverage.filter(c=>c.included!==false).map(c=>c.reportLabel||c.reportDate))].join(' · '))}.</p>`+table('Managers',out.managers?.map(m=>values(m,'manager'))||[])+table('Coaches',out.teams.map(t=>values(t,'coach')))+table('Representatives',out.reps.map(r=>values(r,'rep')));
+    get('[data-monthly-report]').innerHTML=`<p>Percent fields are shown in percentage points. KPI Export sets the reporting department and coach. Each representative contributes to one department. Unattributed activity is included in totals and excluded from rankings.</p><p>Opportunity: ${esc((out.sourcePeriods||[]).join(' · '))}. Wiper groups: ${esc([...new Set(out.coverage.filter(c=>c.included!==false).map(c=>c.reportLabel||c.reportDate))].join(' · '))}.</p>`+table('Managers',out.managers?.map(m=>values(m,'manager'))||[])+table('Coaches',out.teams.map(t=>values(t,'coach')))+table('Representatives',out.reps.map(r=>values(r,'rep')));
   };
   const coaches=()=>{coach.innerHTML='<option value="">All coaches</option>'+compiled.teams.filter(t=>(!manager.value||(t.manager||'Unassigned Manager')===manager.value)&&(area.value==='all'||t.area===area.value)).map(t=>`<option>${esc(t.coach)}</option>`).join('');render();};
-  snapshot.onchange=()=>{compiled=M.compile(bundles[Number(snapshot.value)||0].bundle);manager.innerHTML='<option value="">All managers</option>'+(compiled.managers||[]).map(m=>`<option>${esc(m.manager)}</option>`).join('');coaches();};
+  snapshot.onchange=()=>{compiled=M.compile(bundles[Number(snapshot.value)||0].bundle,departmentFilter);manager.innerHTML='<option value="">All managers</option>'+(compiled.managers||[]).map(m=>`<option>${esc(m.manager)}</option>`).join('');coaches();};
   manager.onchange=area.onchange=coaches;coach.onchange=render;snapshot.onchange();get('[data-monthly-close]').focus();
 }

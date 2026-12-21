@@ -348,7 +348,12 @@ function normalizeTeamTotalsDataset(ds, sourceKey='', options={}){
   ds._sourceKey=inferredSource; ds.identityHeader=identityHeader; ds.identitySchemaVersion=TEAM_TOTAL_IDENTITY_SCHEMA_VERSION;
   return ds;
 }
-function teamTotalsDataset(source){ const ds=source==='retail_team_totals' ? (state.data.retail.teamTotals||emptyTeamTotalsDataset('retail')) : source==='referral_team_totals' ? (state.data.referral.teamTotals||emptyTeamTotalsDataset('referral')) : emptyTeamTotalsDataset('retail'); return ensureTeamTotalsIndex(ds); }
+function teamTotalsDataset(source){
+  if(source!=='retail_team_totals'&&source!=='referral_team_totals')return ensureTeamTotalsIndex(emptyTeamTotalsDataset('retail'));
+  const dataset=typeof monthlyReportTotals==='function'?monthlyReportTotals(source):null;
+  const area=source==='referral_team_totals'?'referral':'retail';
+  return ensureTeamTotalsIndex(dataset||state.data[area].teamTotals||emptyTeamTotalsDataset(area));
+}
 function markTeamTotalsRowsChanged(ds){ if(!ds) return ds; ds.rowsVersion=(Number(ds.rowsVersion)||0)+1; ds.indexVersion=-1; ds.rowsByTeamKey=Object.create(null); ds.rowsByCoachAliasKey=Object.create(null); ds.indexSignature=''; return ds; }
 function teamTotalsIndexSignature(ds){
   const rows=ds?.rows||[], headers=ds?.headers||[], mappings=ds?.mappings||[], v=state.versions||{};

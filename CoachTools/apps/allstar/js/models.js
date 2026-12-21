@@ -831,7 +831,7 @@ function getRowsUnscoped(source){
   return [];
 }
 function getRowsRaw(source){
-  const rows=getRowsUnscoped(source);
+  const rows=monthlyReportRows(source,getRowsUnscoped(source));
   return typeof filterAllStarRowsForGlobalScope==='function'?filterAllStarRowsForGlobalScope(rows):rows;
 }
 function filterRowsForSource(source, rows, opts={}){
@@ -880,6 +880,7 @@ function emptyRosterIndex(signature=''){
 }
 function invalidateRosterIndex(reason='roster changed'){
   if(state.rosterIndex) state.rosterIndex.signature='';
+  departmentCache=null;
   state._controlRosterCache=null; state.teamIndexCache=null; state.teamDetailsCache?.clear?.(); state.repSuggestionCache?.clear?.(); state.repCandidateCache=null; state.quarantineIndexCache=null;
 }
 function sourceRepCompositeKey(sourceArea,repKey){ return `${sourceArea||''}\u0000${repKey||''}`; }
