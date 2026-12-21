@@ -47,8 +47,10 @@ function* monthlyAreaSteps(bundle,area,current={},selection=null,compiled=null,r
     sv2.push({...M.stats(r,out.consumerAsCash),...common,_sourceKey:`${area}_sv2`,_sourceRow:r.sourceRow,_monthlyStatus:Object.fromEntries(M.SEGMENTS.map(s=>[s,r.segments[s].status]))});
     wiper.push({...M.wipers(r),...common,_sourceKey:`${area}_wiper`,_monthlyStatus:r.wiper.status,_contributions:r.wiper.contributions});
     if(r.ranked!==false)controlRoster.push({...common,
+      _hasKpiCoach:r.hasOpportunity!==false&&r.hasKpiCoach!==false,
+      _kpiImportedAt:bundle.opportunity?.importedAt||bundle.importedAt||'',
       _lastWiperActivity:r.wiper.contributions.reduce((time,part)=>Math.max(time,Date.parse(part.end||part.reportDate)||0),0),
-      rosterId:`monthly|${area}|${r.id}`,source:area,sourceArea:area,team:r.coach,representative:r.name,displayName:r.name,originalName:r.name,fullNameKey:fullNameIdentityKey(r.name),_isControlRoster:true,_sourceKey:`${area}_control_roster`,workbook:r.hasOpportunity===false?r.wiper.contributions[0]?.file||fileName:fileName,sheetName:r.hasOpportunity===false?'Monthly Wipers':'Monthly Opportunity',rowNumber:r.sourceRow,controlRosterSchemaVersion:CONTROL_ROSTER_SCHEMA_VERSION});
+      rosterId:`monthly|${area}|${r.id}`,source:area,sourceArea:area,team:r.coach,representative:r.name,displayName:r.name,originalName:r.name,fullNameKey:fullNameIdentityKey(r.name),_isControlRoster:true,_sourceKey:`${area}_control_roster`,workbook:r.hasOpportunity===false?r.wiper.contributions[0]?.file||fileName:bundle.opportunity?.name||fileName,sheetName:r.hasOpportunity===false?'Monthly Wipers':'Monthly Opportunity',rowNumber:r.sourceRow,controlRosterSchemaVersion:CONTROL_ROSTER_SCHEMA_VERSION});
   }
   const teamRows=out.teams.filter(t=>t.area===area).map(t=>({...M.stats(t,out.consumerAsCash),...M.wipers(t),'Full Team Name':t.coach,_team:t.coach,_teamKey:coachNameKey(t.coach),_sourceKey:`${area}_team_totals`,_monthly:true,_monthlyUndated:out.undated,_importedAt:bundle.importedAt||'',_monthlyPartial:out.partial,_summarySheet:t.totalSource||'Calculated total',_totalSource:t.totalSource||'Calculated total',_calculatedSegments:t.calculatedSegments,_monthlyStatus:{...Object.fromEntries(M.SEGMENTS.map(s=>[s,t.segments[s].status])),wiper:t.wiper.status}}));
   const headers=rs=>[...new Set(rs.flatMap(r=>Object.keys(r)))].filter(k=>!k.startsWith('_'));
@@ -81,7 +83,7 @@ function* monthlyAreaSteps(bundle,area,current={},selection=null,compiled=null,r
   // Cache by the live rows, not the archived bundle. Replacing a month lets
   // the old projections be collected even when its raw history is retained.
   monthlyProjections.set(sv2,yield* monthlyProjectionSteps(area,snapshot,selection,out));
-  return {...current,fileName,monthlyBundle:snapshot,monthlySelection:selection,monthlyHistory:history,monthlySummary:{period:out.period,undated:out.undated,importedAt:bundle.importedAt||'',partial:out.partial,wipersOnly:!!out.wipersOnly,issues:out.issues.length,files:bundle.wipers.map(f=>({id:f.id,name:f.name,importedAt:f.importedAt||'',assignments:f.assignments,replaces:f.replaces})),repCount:controlRoster.length,teamCount:teamRows.length,managerCount:out.managers?.length||0,unclassifiedCount:out.reps.filter(r=>r.area==='unclassified').length},sv2,wiper,sv2Aoa,wiperAoa,controlRoster,headers:{...(current.headers||{}),sv2:sv2Headers,wiper:wiperHeaders},...(area==='referral'&&current.itac?.length?{independentSourceStatus:{...(current.independentSourceStatus||{}),itac:'Preserved separately; coverage has not been confirmed for this Opportunity snapshot.'}}:{}),teamTotals:{...emptyTeamTotalsDataset(area),fileName:'Monthly team totals with source provenance',headers:headers(teamRows),rows:teamRows,_sourceKey:`${area}_team_totals`,diagnostics:{controlTeamsInspected:teamRows.length,teamsWithNoExtractedRow:[]}}};
+  return {...current,fileName,monthlyBundle:snapshot,monthlySelection:selection,monthlyHistory:history,monthlySummary:{period:out.period,undated:out.undated,importedAt:bundle.importedAt||'',partial:out.partial,wipersOnly:!!out.wipersOnly,issues:out.issues.length,files:bundle.wipers.map(f=>({id:f.id,name:f.name,importedAt:f.importedAt||'',assignments:f.assignments,replaces:f.replaces})),repCount:new Set(controlRoster.map(r=>M.key(r.team)+'|'+M.key(r._rep))).size,teamCount:teamRows.length,managerCount:out.managers?.length||0,unclassifiedCount:out.reps.filter(r=>r.area==='unclassified').length},sv2,wiper,sv2Aoa,wiperAoa,controlRoster,headers:{...(current.headers||{}),sv2:sv2Headers,wiper:wiperHeaders},...(area==='referral'&&current.itac?.length?{independentSourceStatus:{...(current.independentSourceStatus||{}),itac:'Preserved separately; coverage has not been confirmed for this Opportunity snapshot.'}}:{}),teamTotals:{...emptyTeamTotalsDataset(area),fileName:'Monthly team totals with source provenance',headers:headers(teamRows),rows:teamRows,_sourceKey:`${area}_team_totals`,diagnostics:{controlTeamsInspected:teamRows.length,teamsWithNoExtractedRow:[]}}};
 }
 async function restoreMonthlyBundles(data,stillActive=()=>true){
   const M=window.CoachToolsMonthly;
@@ -211,11 +213,15 @@ window.CoachToolsMonthlyAreaAssignments=()=>{
   return Object.fromEntries([...matches].filter(([,areas])=>areas.size===1).map(([k,areas])=>[k,[...areas][0]]));
 };
 
-function preserveMonthlyRosterEntries(map,rows=controlRosterRows()){
-  const names=new Set(rows.filter(r=>r._monthly).map(r=>r._repKey));
+function preserveMonthlyRosterEntries(map,roster=ensureRosterIndex()){
+  // Report scores still use the original source IDs. Team pickers and
+  // organization coverage count each membership once.
+  const names=new Set(roster.rows.filter(r=>r._monthly).map(r=>r._repKey));
   if(!names.size)return map;
   for(const [key,rep] of map)if(names.has(rep.key))map.delete(key);
-  for(const r of rows)if(names.has(r._repKey))map.set(r.rosterId,{kind:'rep',key:r._repKey,rosterId:r.rosterId,name:r._rep,team:r._team,sourceArea:r.sourceArea});
+  for(const team of roster.repsByTeamKey.values())for(const r of team.values()){
+    if(names.has(r.key))map.set(r.rosterId,{kind:'rep',key:r.key,rosterId:r.rosterId,name:r.name,team:r.team,sourceArea:r.sourceArea});
+  }
   return map;
 }
 

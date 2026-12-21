@@ -101,9 +101,12 @@
     for(const group of asArray(app.researchGroups)) add({id:'research-group:'+group.id,action:'research-group',entityId:group.id,label:group.name||'Research Group',category:'Research Groups',description:`${asArray(group.repNames).length} representatives`,keywords:'work group scope'});
     if(includePeople){
     const teams=new Set(asArray(app.teams).map(x=>typeof x==='string'?x:x.name||x.team).filter(Boolean));
-    const roster=[...asArray(app.data?.retail?.controlRoster),...asArray(app.data?.referral?.controlRoster)];
-    if(!app.dataIndex?.dirty) roster.push(...asArray(app.dataIndex?.reps));
-    if(app.teamIndexCache) roster.push(...asArray(app.teamIndexCache.reps));
+    // Avoid bringing a superseded Wipers coach back into search after the
+    // roster has been reconciled. Startup can have just the saved team index.
+    const roster=asArray(app.rosterIndex?.rows).slice();
+    const entries=app.dataIndex?.dirty===false?app.dataIndex.reps:app.teamIndexCache?.reps;
+    if(Array.isArray(entries))roster.push(...entries);
+    if(!roster.length)roster.push(...asArray(app.data?.retail?.controlRoster),...asArray(app.data?.referral?.controlRoster));
     // Read existing roster/entity indexes only. Never enumerate statistical source rows.
     const indexed=app.rosterIndex?.byRepKey;
     if(indexed instanceof Map) indexed.forEach((rep,key)=>roster.push({...rep,_rep:rep.name||rep._rep||key,_repKey:key,_team:rep.team}));
@@ -115,7 +118,7 @@
       // Keep homonymous representatives on different teams separate.
       add({id:'rep:'+normalize(name)+':'+normalize(team),action:'representative',entityId:rep._repKey||name,name,team,label:name,category:'Representatives',description:team||'No assigned team',keywords:'find '+team});
     }
-    teams.forEach(team=>add({id:'team:'+team,action:'team',entityId:team,label:team,category:'Teams / Coaches',description:'Open team roster and identity details',keywords:'find coach'}));
+    new Map([...teams].map(team=>[normalize(team),team])).forEach(team=>add({id:'team:'+team,action:'team',entityId:team,label:team,category:'Teams / Coaches',description:'Open team roster and identity details',keywords:'find coach'}));
     }
     for(const report of reportMetadata) add({id:'report:'+report.id,action:'report',entityId:report.id,label:report.modelName||'Saved report',category:'Reports',description:[report.periodStart,report.periodEnd,report.organizationName].filter(Boolean).join(' · '),keywords:report.note||''});
     for(const chart of chartMetadata) add({id:'chart:'+chart.id,action:'chart',entityId:chart.id,label:chart.title||chart.name||'Saved chart',category:'Charts',description:chart.type||chart.chartType||'Open saved chart'});

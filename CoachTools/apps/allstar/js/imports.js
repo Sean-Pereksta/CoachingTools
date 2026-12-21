@@ -153,7 +153,7 @@ function rosterReassignmentAnalysis(area,currentRows,nextRows,wb){
   const current=rosterRowsByRep(currentRows), next=rosterRowsByRep(nextRows);
   const moved=[], added=[], removed=[], duplicates=[];
   next.forEach((items,key)=>{
-    const uniqueTeams=[...new Set(items.map(x=>x.team))];
+    const uniqueTeams=[...new Map(items.map(x=>[coachNameKey(x.team),x.team])).values()];
     if(uniqueTeams.length>1) duplicates.push({rep:items[0].rep,teams:uniqueTeams});
     const before=current.get(key)?.[0];
     const after=items[0];
@@ -1560,7 +1560,7 @@ function categorizationTeamSignature(teamInfo,packs){
   return JSON.stringify(signature);
 }
 function categorizationPackSignature(pack,maps,teamSignature){
-  return JSON.stringify({schema:2,source:pack.source,sourceVersion:Number(state.sourceMeta?.[pack.source]?.sourceVersion||0),rowCount:(pack.rows||[]).length,headers:pack.headers||[],hasDate:!!maps.hasDate,nondate:categorizationMapSignature(maps.nondate),dated:categorizationMapSignature(maps.dated),teamSignature});
+  return JSON.stringify({schema:3,source:pack.source,sourceVersion:Number(state.sourceMeta?.[pack.source]?.sourceVersion||0),rowCount:(pack.rows||[]).length,headers:pack.headers||[],hasDate:!!maps.hasDate,nondate:categorizationMapSignature(maps.nondate),dated:categorizationMapSignature(maps.dated),teamSignature});
 }
 async function buildCategorizedSourceFragment(pack,maps,teamInfo,signature,context={}){
   const nondateByRep=new Map(), datedRows=[], missingCoachRows=[];
@@ -2268,7 +2268,7 @@ function finishTeamSteps(steps){
 }
 function controlRosterRows(){return finishTeamSteps(controlRosterSteps());}
 function* controlRosterSteps(){
-  const rows=[],visible=allStarGlobalScopeMatcher();
+  const rows=[],visible=allStarGlobalScopeMatcher(),owners=new Map();
   let i=0;
   for(const area of ['retail','referral'])for(const r of state.data[area].controlRoster||[]){
     if(++i%128===0)yield 'Reading team rosters';
@@ -2278,7 +2278,28 @@ function* controlRosterSteps(){
     const team=canonicalCoachName(r._team||r.team||r.Team||'');
     const fullNameKey=fullNameIdentityKey(rep);
     const rosterId=r.rosterId||deterministicRosterId(sourceArea,team,fullNameKey,r.workbook||state.books?.[sourceArea]?.fileName||'',r.sheetName||r.tabName||'');
-    if(fullNameKey&&team)rows.push({...r,rosterId,_rosterId:rosterId,sourceArea,source:sourceArea,_sourceKey:r._sourceKey||`${sourceArea}_control_roster`,displayName:rep,originalName:r.originalName||r.representative||r._rep||'',fullNameKey,_rep:rep,_repKey:fullNameKey,_team:team,representative:rep,team});
+    if(!fullNameKey||!team)continue;
+    const row={...r,rosterId,_rosterId:rosterId,sourceArea,source:sourceArea,_sourceKey:r._sourceKey||`${sourceArea}_control_roster`,displayName:rep,originalName:r.originalName||r.representative||r._rep||'',fullNameKey,_rep:rep,_repKey:fullNameKey,_team:team,representative:rep,team};
+    rows.push(row);
+    // A Wipers-only row can have a later import time than the KPI it supports.
+    // Compare dates only between real KPI assignments, never inferred coaches.
+    if(team===NA_TEAM||team==='Unassigned Coach')continue;
+    const kpi=r._hasKpiCoach??(r._monthly&&r.sheetName==='Monthly Opportunity');
+    const priority=r._teamAssignedManually?2:kpi?1:0;
+    const time=priority===1?Date.parse(r._kpiImportedAt||r._importedAt||'')||0:0;
+    const previous=owners.get(rep);
+    if(!previous||priority>previous.priority||priority===previous.priority&&time>previous.time){
+      owners.set(rep,{team,priority,time});
+    }else if(priority===previous.priority&&time===previous.time&&coachNameKey(team)!==coachNameKey(previous.team)){
+      previous.team=''; // equally authoritative, genuinely different teams
+    }
+  }
+  for(const row of rows){
+    if(++i%256===0)yield 'Resolving team assignments';
+    const owner=owners.get(row._rep);
+    if(!owner?.team||owner.team===row.team)continue;
+    row._sourceCoach=row.team;
+    row.team=row._team=owner.team;
   }
   return rows;
 }
@@ -2294,7 +2315,7 @@ function controlRosterSignature(){
     }
     return keys.join(';');
   };
-  return [allStarGlobalScopeKey(),length,sample(0),sample(Math.max(0,length-5))].join('|');
+  return ['kpi-roster-v2',allStarGlobalScopeKey(),length,sample(0),sample(Math.max(0,length-5))].join('|');
 }
 function hasTrustedControlRoster(){ return trustedRosterMaps().byRep.size>0; }
 function conflictId(type,key){ return `${type}|${key}`; }
@@ -2360,7 +2381,7 @@ function* rebuildTeamSteps(options={}){
   for(const rows of sources)for(const r of rows){
     if(++count%256===0)yield 'Updating coach assignments';
     if(String(r?._rosterId||'').startsWith('monthly|')){
-      add(r._monthly?r.Coach||r._team:rowTeam(r,{mutate:mutateRows,roster:trusted}));
+      add(rowTeam(r,{mutate:mutateRows,roster:trusted}));
       continue;
     }
     const key=repKeyFromAnyRow(r);
@@ -2398,7 +2419,10 @@ function pushMapArray(map,key,row){ if(!key) return; if(!map.has(key)) map.set(k
 function rowTeam(row,options={}){
   const source=rowSourceKey(row,options.source||'');
   if(isDatedStatsSource(source))return weeklySourceRowIdentity(row,source).coach;
-  if(row?._monthly)return canonicalCoachName(row.Coach||row._team||'');
+  if(row?._monthly){
+    const assigned=row._rosterId&&(options.roster||ensureRosterIndex()).byRosterId.get(row._rosterId);
+    return assigned?.team||canonicalCoachName(row.Coach||row._team||'');
+  }
   const mutate=options.mutate!==false;
   if(!row) return '';
   if(TEAM_TOTAL_SOURCE_KEYS.includes(rowSourceKey(row))){
@@ -2481,7 +2505,7 @@ function* compactTeamSteps(reason,options={},sources=null){
     const name=canonicalRepName(r?._rep || r?.Representative || r?.['Agent Name'] || r?.['Associate Name'] || r?.['Associate name'] || r?.Name || '');
     if(name)reps.set(key,{kind:'rep',key,name,team});
   }
-  if(typeof preserveMonthlyRosterEntries==='function')preserveMonthlyRosterEntries(reps,rosterIdx.rows);
+  if(typeof preserveMonthlyRosterEntries==='function')preserveMonthlyRosterEntries(reps,rosterIdx);
   let repList=[];
   for(const r of reps.values()){
     if(++count%256===0)yield 'Preparing team lists';
