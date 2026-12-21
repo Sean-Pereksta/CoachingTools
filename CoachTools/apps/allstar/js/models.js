@@ -339,7 +339,7 @@ function parseModelsImportText(text){
 function norm(s){return String(s ?? '').toLowerCase().replace(/%/g,' percent ').replace(/&/g,' and ').trim().replace(/[^a-z0-9]+/g,'');}
 function stripRepNameAnnotations(s){ return String(s ?? '').replace(/\s*(\([^)]*\)|\[[^\]]*\])\s*$/g,'').replace(/\s+/g,' ').trim(); }
 function normalizeFullNameDisplay(value,options={}){
-  let s=stripRepNameAnnotations(value).trim().replace(/\s+/g,' ');
+  let s=stripRepNameAnnotations(String(value??'').normalize('NFKC').replace(/\p{Cf}/gu,'')).trim().replace(/\s+/g,' ');
   if(!s) return '';
   if(options.lastFirst!==false && s.includes(',')){
     const parts=s.split(',').map(x=>x.trim()).filter(Boolean);
@@ -831,7 +831,7 @@ function getRowsUnscoped(source){
   return [];
 }
 function getRowsRaw(source){
-  const rows=getRowsUnscoped(source);
+  const rows=monthlyReportRows(source,getRowsUnscoped(source));
   return typeof filterAllStarRowsForGlobalScope==='function'?filterAllStarRowsForGlobalScope(rows):rows;
 }
 function filterRowsForSource(source, rows, opts={}){
@@ -880,6 +880,7 @@ function emptyRosterIndex(signature=''){
 }
 function invalidateRosterIndex(reason='roster changed'){
   if(state.rosterIndex) state.rosterIndex.signature='';
+  departmentCache=null;
   state._controlRosterCache=null; state.teamIndexCache=null; state.teamDetailsCache?.clear?.(); state.repSuggestionCache?.clear?.(); state.repCandidateCache=null; state.quarantineIndexCache=null;
 }
 function sourceRepCompositeKey(sourceArea,repKey){ return `${sourceArea||''}\u0000${repKey||''}`; }
@@ -936,7 +937,7 @@ function ensureRosterIndex(){return finishTeamSteps(rosterIndexSteps());}
 function* rosterIndexSteps(){
   const signature=rosterIndexSignature();
   if(state.rosterIndex?.signature===signature) return state.rosterIndex;
-  const idx=emptyRosterIndex(signature), seenGlobal=new Map(), seenSourceTeam=new Map();
+  const idx=emptyRosterIndex(signature),memberships=new Map();
   // One centralized scan normalizes Control rows and precomputes team summaries/reps for O(1) lookups.
   const rows=yield* controlRosterSteps();
   for(const r of rows){
@@ -945,18 +946,35 @@ function* rosterIndexSteps(){
     if(!key||!team) continue;
     const entry={kind:'rep',key,rosterId:r.rosterId,name:r._rep,displayName:r.displayName||r._rep,team,sourceArea:source,source,tabName:r.tabName||'',sheetName:r.sheetName||'',workbook:r.workbook||'',rowNumber:r.rowNumber||'',originalName:r.originalName||r.representative||'',_isControlRoster:r._isControlRoster!==false,_teamAssignedManually:!!r._teamAssignedManually};
     idx.rows.push(r); idx.byRosterId.set(r.rosterId,r);
-    if(!idx.byRepKey.has(key)) idx.byRepKey.set(key,{team,name:r._rep,source,sourceArea:source,tabName:r.tabName||'',rosterId:r.rosterId,conflict:false}); else idx.byRepKey.get(key).conflict=true;
-    const sr=sourceRepCompositeKey(source,key); if(!idx.bySourceRepKey.has(sr)) idx.bySourceRepKey.set(sr,entry); else idx.bySourceRepKey.get(sr).conflict=true;
-    idx.byTeamKey.set(teamKey,team);
-    if(!idx.repsByTeamKey.has(teamKey)) idx.repsByTeamKey.set(teamKey,new Map());
-    idx.repsByTeamKey.get(teamKey).set(r.rosterId,entry);
-    const stKey=`${source}\u0000${teamKey}\u0000${key}`;
-    if(seenSourceTeam.has(stKey)) idx.conflicts.push({id:conflictId('duplicate-roster',stKey),type:'Duplicate roster names',status:'unresolved',originalName:r.originalName||r._rep,sourceCategory:source,sourceFile:r.workbook||'',possibleRepresentatives:[seenSourceTeam.get(stKey),entry],possibleTeams:[team],message:'Same normalized full name appears twice in one trusted roster team.'}); else seenSourceTeam.set(stKey,entry);
-    if(seenGlobal.has(key)){ const prev=seenGlobal.get(key); if(prev.team!==team || prev.sourceArea!==source) idx.conflicts.push({id:conflictId('cross-roster',key),type:'Identity conflict',status:'unresolved',originalName:r._rep,sourceCategory:source,sourceFile:r.workbook||'',possibleRepresentatives:[prev,entry],possibleTeams:[prev.team,team],message:'Same normalized full name appears on multiple teams or sources.'}); } else seenGlobal.set(key,entry);
+    // Keep every original ID addressable for source-specific scores. A second
+    // file, area or source row does not create another seat on the same team.
+    if(r._sourceCoach)entry.sourceCoach=r._sourceCoach;
+    const sr=sourceRepCompositeKey(source,key),prior=idx.bySourceRepKey.get(sr);
+    if(!prior)idx.bySourceRepKey.set(sr,entry);
+    else if(coachNameKey(prior.team)!==teamKey)prior.conflict=true;
+    if(!idx.byTeamKey.has(teamKey))idx.byTeamKey.set(teamKey,team);
+    if(!idx.repsByTeamKey.has(teamKey))idx.repsByTeamKey.set(teamKey,new Map());
+    const teamReps=idx.repsByTeamKey.get(teamKey),member=teamReps.get(entry.name);
+    if(member){
+      if(member.rosterId!==entry.rosterId)(member.alternates??=[]).push(entry);
+      continue;
+    }
+    teamReps.set(entry.name,entry);
+    if(!memberships.has(key))memberships.set(key,new Map());
+    memberships.get(key).set(teamKey,entry);
+  }
+  let resolved=0;
+  for(const [key,teams] of memberships){
+    if(++resolved%256===0)yield 'Checking roster assignments';
+    const first=teams.values().next().value,conflict=teams.size>1;
+    idx.byRepKey.set(key,{team:first.team,name:first.name,source:first.source,sourceArea:first.sourceArea,tabName:first.tabName,rosterId:first.rosterId,conflict});
+    if(!conflict)continue;
+    const candidates=[...teams.values()];
+    idx.conflicts.push({id:conflictId('cross-roster',key),type:'Identity conflict',status:'unresolved',originalName:first.name,sourceCategory:first.sourceArea,sourceFile:first.workbook,possibleRepresentatives:candidates,possibleTeams:candidates.map(e=>e.team),message:'This representative has different team assignments with no single authoritative coach.'});
   }
   const quarantine=ensureQuarantineIndex();
   const conflictCounts=new Map(); idx.conflicts.forEach(c=>(c.possibleTeams||[]).forEach(t=>conflictCounts.set(coachNameKey(t),(conflictCounts.get(coachNameKey(t))||0)+1)));
-  idx.repsByTeamKey.forEach((map,teamKey)=>{ const reps=[...map.values()], team=idx.byTeamKey.get(teamKey)||reps[0]?.team||''; idx.teamSummaries.set(teamKey,{team,teamKey,count:reps.length,originalControlCount:reps.filter(r=>r._isControlRoster!==false).length,sourceArea:reps[0]?.sourceArea||'',manualMoveCount:reps.filter(r=>r._teamAssignedManually).length,conflictCount:conflictCounts.get(teamKey)||0,quarantinedAliasCount:(quarantine.byTeamKey.get(teamKey)||[]).length}); });
+  idx.repsByTeamKey.forEach((map,teamKey)=>{ const reps=[...map.values()], team=idx.byTeamKey.get(teamKey)||reps[0]?.team||''; idx.teamSummaries.set(teamKey,{team,teamKey,count:reps.length,originalControlCount:reps.filter(r=>r._isControlRoster!==false).length,sourceArea:[...new Set(reps.flatMap(r=>[r.sourceArea,...(r.alternates||[]).map(a=>a.sourceArea)]).filter(Boolean))].join(' + '),manualMoveCount:reps.filter(r=>r._teamAssignedManually).length,conflictCount:conflictCounts.get(teamKey)||0,quarantinedAliasCount:(quarantine.byTeamKey.get(teamKey)||[]).length}); });
   state.identityConflicts=idx.conflicts; state.rosterIndex=idx; return idx;
 }
 

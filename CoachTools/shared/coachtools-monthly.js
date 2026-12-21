@@ -332,10 +332,11 @@
     }else{if(b.wipers.some(f=>f.canonical===src.canonical))return {bundle:b,duplicate:true};b.wipers.push(copySource());}
     return {bundle:b,duplicate:false};
   }
-  function compileLegacy(b){
+  function compileLegacy(b,filter={}){
     if(b?.version!==VERSION)throw new Error('Unsupported monthly bundle version. Reimport the source exports.');
     const undated=b.dateMode==='undated',assignments=coachAssignments(b),coachAreas=new Map(assignments.map(c=>[c.key,c.area]));
-    const issues=[],reps=[],teams=[],op=b?.opportunity,active=(b?.wipers||[]).filter(f=>!f.excluded&&!b.wipers.some(n=>!n.excluded&&n.replaces===f.id)),coverage=[];
+    let reps=[];
+    const issues=[],teams=[],op=b?.opportunity,active=(b?.wipers||[]).filter(f=>!f.excluded&&!b.wipers.some(n=>!n.excluded&&n.replaces===f.id)),coverage=[];
     const issue=(code,message,extra={},severity='warning')=>issues.push({code,message,severity,...extra});
     if(!op)issue('opportunity-required','Upload one Opportunity file to establish the roster.',{},'blocker');
     if(op?.mappingRequired)issue('mapping-required','Review the changed Opportunity header layout and map its columns.',{},'blocker');
@@ -361,7 +362,13 @@
       }
       reps.push(rep);if(!byName.has(key(rep.name)))byName.set(key(rep.name),[]);byName.get(key(rep.name)).push(rep);
     }
-    byName.forEach(rs=>{if(rs.length>1)issue('duplicate-name',`${rs[0].name} has ${rs.length} Opportunity records; wiper allocations require review.`,{name:rs[0].name,candidates:rs.map(r=>r.id)});});
+    byName.forEach(rs=>{
+      // In a mixed export use the KPI with the most opportunities for a
+      // cross-department match. Retain all raw rows for explicit allocations.
+      if(new Set(rs.map(r=>r.area)).size>1){
+        const owner=rs.reduce((best,r)=>kpiVolume(r)>kpiVolume(best)?r:best);
+        byName.set(key(owner.name),[owner]);
+      }else if(rs.length>1)issue('duplicate-name',`${rs[0].name} has ${rs.length} Opportunity records; wiper allocations require review.`,{name:rs[0].name,candidates:rs.map(r=>r.id)});});
     const byId=new Map(reps.map(r=>[r.id,r])),seen=new Set(),buckets=new Map();let matched=0;
     for(const f of active){
       if(f.replaces&&!b.wipers.some(x=>x.id===f.replaces))issue('replacement-missing','The file selected for replacement no longer exists.',{source:f.name},'blocker');
@@ -406,6 +413,7 @@
       w.status=!cs.length?'missing':w.complete?'complete':'partial';
     }
     if(reps.some(r=>!r.wiper.complete))issue('rep-coverage',undated?'Representatives without valid wiper records retain missing/partial status.':'Representatives without every assigned reporting bucket retain missing/partial wiper status.');
+    if(filter.includeRep)reps=reps.filter(filter.includeRep);
     const uncertain=issues.some(i=>['blank-identity','blank-wiper-name','unmatched-name','ambiguous-name','excluded-wiper','invalid-wiper'].includes(i.code));
     for(const teamKey of new Set(reps.map(r=>`${r.area}|${key(r.coach)}`))){
       const rs=reps.filter(r=>`${r.area}|${key(r.coach)}`===teamKey),team={coach:rs[0].coach,area:rs[0].area,repCount:rs.length,segments:{},wiper:{}};
@@ -432,36 +440,83 @@
     }
     return result;
   }
+  const sumSegments=rows=>Object.fromEntries(SEGMENTS.map(s=>{
+    const all=rows.map(r=>r.segments[s]),valid=all.filter(g=>g.opportunities!==null&&g.appointments!==null),opps=all.filter(g=>g.opportunities!==null),apps=all.filter(g=>g.appointments!==null),opportunities=opps.length?opps.reduce((n,g)=>n+g.opportunities,0):null,appointments=apps.length?apps.reduce((n,g)=>n+g.appointments,0):null;
+    return [s,{opportunities,appointments,rate:opportunities>0&&appointments!==null&&valid.length===rows.length?appointments/opportunities:null,status:valid.length&&valid.length===rows.length?'complete':'partial'}];
+  }));
+  const mergedFields=(rows,fieldMetadata)=>Object.fromEntries(Object.entries(fieldMetadata).map(([name,m])=>{
+    const valid=rows.map(r=>r.fields?.[name]).filter(c=>c?.status==='valid'),sum=valid.reduce((n,c)=>n+c.value,0);
+    return [name,{value:valid.length?(m.kind==='percentage'?sum/valid.length:sum):null,status:valid.length?'valid':'missing',kind:m.kind,coverage:`${valid.length}/${rows.length}`,method:m.kind==='percentage'?'Average of eligible representatives':'Sum'}];
+  }));
+  const sumWipers=rows=>{const valid=rows.filter(r=>r.wiper.accepted!==null),accepted=valid.length?valid.reduce((n,r)=>n+r.wiper.accepted,0):null,offered=valid.length?valid.reduce((n,r)=>n+r.wiper.offered,0):null;return {accepted,offered,rate:offered>0?accepted/offered:null,status:valid.length===0?'missing':rows.every(r=>r.wiper.complete||r.wiper.status==='complete')?'complete':'partial',missingRepresentatives:rows.filter(r=>r.wiper.accepted===null).length};};
+
+  function detailTotals(rows,fieldMetadata){
+    const kpi=rows.filter(r=>r.hasOpportunity!==false);
+    return {segments:sumSegments(kpi),fields:mergedFields(kpi,fieldMetadata),wiper:sumWipers(rows),totalSource:'Filtered total'};
+  }
+  function kpiVolume(rep){
+    return SEGMENTS.reduce((n,s)=>n+(rep.segments?.[s]?.opportunities||0),0);
+  }
   const compile=(bundle,filter)=>finish(compileSteps(bundle,filter));
   const compileAsync=(bundle,job,filter)=>runBatches(compileSteps(bundle,filter),job);
   function* compileSteps(b,filter={}){
     let tick=0;
     const wipersOnly=referralWipersOnly(b)||(!b.opportunity&&b.uploadArea==='retail');
     const modern=wipersOnly||b.opportunity?.scorecard||b.opportunity?.mapping?.manager!=null||(b.opportunity?.rows||[]).some(r=>r.kind&&r.kind!=='detail'||(b.uploadArea&&!r.coach))||(b.wipers||[]).some(f=>f.hasCoach||f.scorecard);
-    if(!modern)return compileLegacy(b);
+    if(!modern)return compileLegacy(b,filter);
     if(b.version!==VERSION)throw new Error('Unsupported monthly bundle version.');
     const uploadArea=['retail','referral'].includes(b.uploadArea)?b.uploadArea:'';
     const issues=[],issue=(code,message,extra={},severity='warning')=>issues.push({code,message,severity,...extra});
     const op=b.opportunity,active=(b.wipers||[]).filter(f=>!f.excluded&&!b.wipers.some(n=>!n.excluded&&n.replaces===f.id));
     if(!op&&!wipersOnly)issue('opportunity-required','Choose Retail or Referral to save Wipers alone, or add a KPI export for automatic team assignment.',{},'blocker');
     for(const f of [op,...active])if(f?.mappingRequired)issue('mapping-required','Choose the representative column in '+f.name+'.',{source:f.name},'blocker');
-    // Resolve a missing coach only when the active files agree on one team.
-    // Do not mutate saved source rows or borrow names from another category.
-    const byName=new Map(),detail=r=>!r.kind||r.kind==='detail';
+    // A KPI detail coach owns the current assignment. Wipers can fill a gap
+    // but cannot move an exact name to another team. Preserve raw source rows.
+    const byName=new Map(),kpi=new Map(),detail=r=>!r.kind||r.kind==='detail';
+    const useKpi=op&&(op.scorecard||uploadArea||/\bkpi[\s_-]*export/i.test(op.name));
+    const nameKey=name=>key(name).replace(/^([^,]+),\s*([^,]+)$/,'$2 $1').trim();
     for(const f of [op,...active])for(const r of f?.rows||[]){
       if(++tick%128===0)yield 'Matching coaches · '+tick+' rows';
       if(!detail(r)||!r.name||!r.coach||f.assignments?.[r.reportDate||r.reportLabel]?.exclude||b.allocations?.[f.id+':'+r.row]?.exclude)continue;
-      const id=key(r.name);
+      const id=nameKey(r.name);
       if(!byName.has(id))byName.set(id,new Map());
       byName.get(id).set(key(r.coach),r.coach);
+      if(useKpi&&f===op&&key(r.coach)!=='unassigned coach'){
+        if(!kpi.has(id))kpi.set(id,r);
+        else if(key(kpi.get(id)?.coach)!==key(r.coach))kpi.set(id,null);
+      }
     }
     const coachFor=r=>{
+      const id=nameKey(r.name),owner=kpi.get(id);
+      if(owner)return owner.coach;
       if(r.coach)return r.coach;
-      const matches=byName.get(key(r.name));
+      const matches=byName.get(id);
       return matches?.size===1?[...matches.values()][0]:'Unassigned Coach';
     };
-    const opRows=(op?.rows||[]).map(r=>detail(r)&&!r.coach?{...r,coach:coachFor(r)}:r);
-    const details=opRows.filter(detail);
+    const opRows=(op?.rows||[]).map(r=>detail(r)&&!r.coach?{...r,coach:coachFor(r),inferredCoach:true}:r);
+    // Keep distinct measurements and explicit allocations. An identical
+    // scorecard detail repeated in the same file is one observation.
+    function* uniqueDetails(file,rows,identity,values){
+      if(!file?.scorecard||Object.keys(b.allocations||{}).length)return rows;
+      const first=new Map(),seen=new Map(),result=[];
+      for(const row of rows){
+        if(++tick%128===0)yield 'Checking repeated scorecard rows';
+        if(detail(row)&&row.name&&!row._coachRenameIdentity){
+          const id=identity(row);
+          if(first.has(id)){
+            if(!seen.has(id))seen.set(id,new Set([JSON.stringify(values(first.get(id)))]));
+            const signature=JSON.stringify(values(row));
+            if(seen.get(id).has(signature))continue;
+            seen.get(id).add(signature);
+          }else first.set(id,row);
+        }
+        result.push(row);
+      }
+      return result;
+    }
+    const person=r=>key(coachFor(r))+'|'+key(kpi.get(nameKey(r.name))?.name||r.name);
+    const periodOf=r=>key(r._coachRenameIdentity||r.coach)+'|'+key(r.name)+'|'+r.periodLabel;
+    const details=yield* uniqueDetails(op,opRows.filter(detail),periodOf,r=>[r.segments,r.fields]);
     const fieldMetadata=Object.fromEntries((op?.fields||[]).map(f=>[f.name,{...f}]));
     const segmentsFor=r=>Object.fromEntries(SEGMENTS.map(s=>{
       const g=r?.segments?.[s], noActivity=b.blankSegments==='no-activity'&&g&&Object.values(g).every(c=>c.status==='missing');
@@ -473,15 +528,7 @@
       if(rate!==null&&exportedRate!==null&&Math.abs(rate-exportedRate)>0.00051)issue('rate-reconciliation',`${s}: exported rate differs from counts beyond display rounding.`,{row:r.row,source:op?.name,exported:exportedRate,calculated:rate});
       return [s,{opportunities,appointments:appointments!==null&&opportunities!==null&&appointments>opportunities?null:appointments,rate,exportedRate,status:valid?'complete':'incomplete'}];
     }));
-    const sumSegments=rows=>Object.fromEntries(SEGMENTS.map(s=>{
-      const all=rows.map(r=>r.segments[s]),valid=all.filter(g=>g.opportunities!==null&&g.appointments!==null),opps=all.filter(g=>g.opportunities!==null),apps=all.filter(g=>g.appointments!==null),opportunities=opps.length?opps.reduce((n,g)=>n+g.opportunities,0):null,appointments=apps.length?apps.reduce((n,g)=>n+g.appointments,0):null;
-      return [s,{opportunities,appointments,rate:opportunities>0&&appointments!==null&&valid.length===rows.length?appointments/opportunities:null,status:valid.length&&valid.length===rows.length?'complete':'partial'}];
-    }));
     const fieldsFor=r=>Object.fromEntries(Object.entries(r.fields||{}).map(([name,c])=>[name,{...c}]));
-    const mergedFields=rows=>Object.fromEntries(Object.entries(fieldMetadata).map(([name,m])=>{
-      const valid=rows.map(r=>r.fields?.[name]).filter(c=>c?.status==='valid'),sum=valid.reduce((n,c)=>n+c.value,0);
-      return [name,{value:valid.length?(m.kind==='percentage'?sum/valid.length:sum):null,status:valid.length?'valid':'missing',kind:m.kind,coverage:`${valid.length}/${rows.length}`,method:m.kind==='percentage'?'Average of eligible representatives':'Sum'}];
-    }));
     const mapping=new Map(),coaches=new Map();
     for(const r of opRows){
       if(++tick%128===0)yield 'Grouping teams';
@@ -491,8 +538,6 @@
     const managerFor=coach=>{const ms=mapping.get(key(coach));return ms?.size===1?[...ms.values()][0]:'';};
     for(const [coach,ms] of mapping)if(ms.size>1)issue('manager-conflict',`${coaches.get(coach)} has conflicting manager assignments. Activity is in Unassigned Manager.`,{coach:coaches.get(coach),managers:[...ms.values()]});
     const reps=[],repMap=new Map(),seenOp=new Map();
-    const person=r=>key(coachFor(r))+'|'+key(r.name);
-    const periodOf=r=>key(r._coachRenameIdentity||r.coach)+'|'+key(r.name)+'|'+r.periodLabel;
     // Repeated names in a single crosstab can represent different people.
     // Keep their source rows distinct and never pair them by row position.
     const repeatedPeriods=op?.scorecard?repeatedKeys(details,periodOf):new Set();
@@ -515,7 +560,8 @@
       seenOp.set(periodKey,r);
       const part={segments:segmentsFor(r),fields:fieldsFor(r)};
       let rep=repMap.get(identity);
-      if(!rep){rep={id:'op|'+identity,name:r.name,coach:r.coach,manager:managerFor(r.coach),managerProvenance:'Opportunity Coach → Manager',sourceRow:r.row,hasOpportunity:true,ranked:true,parts:[],segments:part.segments,fields:part.fields,wiper:{contributions:[]}};reps.push(rep);repMap.set(identity,rep);}
+      if(!rep){rep={id:'op|'+identity,name:r.name,coach:r.coach,manager:managerFor(r.coach),managerProvenance:'Opportunity Coach → Manager',sourceRow:r.row,hasOpportunity:true,hasKpiCoach:!r.inferredCoach,ranked:true,parts:[],segments:part.segments,fields:part.fields,wiper:{contributions:[]}};reps.push(rep);repMap.set(identity,rep);}
+      if(!r.inferredCoach)rep.hasKpiCoach=true;
       rep.parts.push(part);
     }
     for(const rep of reps)if(rep.parts.length>1){
@@ -541,7 +587,7 @@
     const sourceTotals=(rows,record,label)=>{
       const calculated=sumSegments(rows),segments=record?segmentsFor(record):calculated;
       if(record)for(const s of SEGMENTS)for(const m of ['opportunities','appointments'])if(segments[s][m]!==null&&calculated[s][m]!==null&&segments[s][m]!==calculated[s][m])issue('subtotal-reconciliation',`${label}: exported ${s} ${m} differs from detail.`,{exported:segments[s][m],calculated:calculated[s][m],row:record.row,source:op.name});
-      return {segments,calculatedSegments:calculated,totalSource:record?'Exported total':'Calculated total',fields:record?fieldsFor(record):mergedFields(rows)};
+      return {segments,calculatedSegments:calculated,totalSource:record?'Exported total':'Calculated total',fields:record?fieldsFor(record):mergedFields(rows,fieldMetadata)};
     };
     const coachAssignments=[],kpiTeams=group(reps,r=>key(r.coach));
     for(const [k,coach] of coaches){
@@ -556,11 +602,12 @@
     for(const f of active){
       if(seenFiles.has(f.canonical))continue;seenFiles.add(f.canonical);
       const wiperKey=r=>person(r)+'|'+(r.reportDate||r.reportLabel);
-      const repeated=f.scorecard?repeatedKeys(f.rows.filter(detail),wiperKey):new Set();
+      const wiperRows=yield* uniqueDetails(f,f.rows,wiperKey,r=>[r.accepted,r.offered,r.exportedRate]);
+      const repeated=f.scorecard?repeatedKeys(wiperRows.filter(detail),wiperKey):new Set();
       if(f.replaces&&!b.wipers.some(x=>x.id===f.replaces))issue('replacement-missing','The selected replacement source is missing.',{source:f.name},'blocker');
       if(f.replaces&&b.wipers.some(x=>x.id===f.replaces&&x.replaces))issue('replacement-chain','Remove the earlier replacement before replacing this file.',{source:f.name},'blocker');
       const labels=new Set();
-      for(const r of f.rows){
+      for(const r of wiperRows){
         if(++tick%128===0)yield 'Matching Wipers · '+matched+' rows';
         const label=r.reportDate||r.reportLabel;
         if(r.kind!=='grand'&&!labels.has(label)){
@@ -572,14 +619,15 @@
         if(r.kind&&r.kind!=='detail'){wiperSummaries.push({file:f,row:r});continue;}
         const info={source:f.name,sourceId:f.id,row:r.row,name:r.name,coach:r.coach,reportDate,contributionId,accepted:r.accepted,offered:r.offered};
         if(allocation?.exclude&&display(allocation.reason)){issue('excluded-wiper','Explicit exclusion: '+allocation.reason,info);continue;}
-        const coach=!uploadArea&&!f.scorecard&&f.hasCoach&&!r.coach?'Unassigned Coach':coachFor(r);
+        const owner=kpi.get(nameKey(r.name));
+        const coach=!owner&&!uploadArea&&!f.scorecard&&f.hasCoach&&!r.coach?'Unassigned Coach':coachFor(r);
         if(coach==='Unassigned Coach')issue('wiper-coach-missing','No unique coach found. Saved under Unassigned Coach.',info);
-        let name=r.name,identity=key(coach)+'|'+key(name),target=repMap.get(identity);
+        let name=owner?.name||r.name,identity=key(coach)+'|'+key(name),target=repMap.get(identity);
         const separate=repeated.has(wiperKey(r))||ambiguous.has(identity);
-        const unlinked=separate&&(target?.hasOpportunity||ambiguous.has(identity));
+        const unlinked=separate&&!owner&&(target?.hasOpportunity||ambiguous.has(identity));
         if(separate&&!allocation?.repId){
           identity+='|'+contributionId;target=null;
-          issue('ambiguous-scorecard',unlinked?'Repeated name. Counts stay with the team until assigned to a representative.':'Repeated name. Kept separate by source row.',info);
+          if(!owner)issue('ambiguous-scorecard',unlinked?'Repeated name. Counts stay with the team until assigned to a representative.':'Repeated name. Kept separate by source row.',info);
         }
         if(allocation?.repId){const chosen=reps.find(p=>p.id===allocation.repId);if(!chosen||!display(allocation.reason)||(f.hasCoach&&key(chosen.coach)!==key(coach))){issue('allocation-invalid','An alias must preserve the Wiper source coach. Choose a matching representative under that coach.',info,'blocker');continue;}target=chosen;identity=key(target.coach)+'|'+key(target.name);}
         if(!target){
@@ -589,7 +637,7 @@
           if(!target){
             target={id:'wiper|'+identity,name,coach,manager:managerFor(coach),managerProvenance:managerFor(coach)?'Derived from Opportunity coach mapping':'Unresolved',sourceRow:r.row,hasOpportunity:false,ranked:unmatched,segments:segmentsFor(null),fields:{},wiper:{contributions:[]}};
             reps.push(target);repMap.set(identity,target);
-            if(!unlinked&&(!wipersOnly||!unmatched))issue(unmatched?'wiper-only-rep':'unattributed-wiper',unmatched?'Wiper activity retained under its source coach; Opportunity data unavailable.':'Activity retained as Unattributed Representative; excluded from representative ranking.',info);
+            if(!owner&&!unlinked&&(!wipersOnly||!unmatched))issue(unmatched?'wiper-only-rep':'unattributed-wiper',unmatched?'Wiper activity retained under its source coach; Opportunity data unavailable.':'Activity retained as Unattributed Representative; excluded from representative ranking.',info);
           }
         }
         coaches.set(key(coach),coach);
@@ -629,7 +677,6 @@
       Object.assign(rep.wiper,{accepted,offered,rate:offered>0?accepted/offered:rateOnly,complete:cs.length>0&&!rep.wiper.invalid,status:!cs.length&&rateOnly==null?'missing':rep.wiper.invalid?'partial':'complete'});
       rep.area=uploadArea||assignmentMap.get(key(rep.coach))?.area||'referral';rep.manager=managerFor(rep.coach);
     }
-    const sumWipers=rows=>{const valid=rows.filter(r=>r.wiper.accepted!==null),accepted=valid.length?valid.reduce((n,r)=>n+r.wiper.accepted,0):null,offered=valid.length?valid.reduce((n,r)=>n+r.wiper.offered,0):null;return {accepted,offered,rate:offered>0?accepted/offered:null,status:valid.length===0?'missing':rows.every(r=>r.wiper.complete||r.wiper.status==='complete')?'complete':'partial',missingRepresentatives:rows.filter(r=>r.wiper.accepted===null).length};};
     // Reconcile subtotals against a single pass over each file. Rescanning
     // every detail for every coach made large grouped exports quadratic.
     const checks=new Map();
@@ -654,33 +701,35 @@
       const id=row.kind==='grand'?'grand':row.kind==='coach'?'coach|'+label+'|'+key(row.coach):'period|'+label;
       for(const m of ['accepted','offered']){const calculated=checks.get(file).get(id)?.[m]??0;if(row[m].value!==null&&row[m].value!==calculated)issue('wiper-reconciliation',`Wiper ${row.kind} ${m} differs from included detail.`,{source:file.name,row:row.row,exported:row[m].value,calculated});}
     }
+    const memberCount=rs=>new Set(rs.filter(r=>r.ranked).map(r=>key(r.coach)+'|'+nameKey(r.name))).size;
     const allTeams=group(reps,r=>key(r.coach));
     const teams=[...coaches].map(([k,coach])=>{
       const rs=allTeams.get(k)||[],a=assignmentMap.get(k),opReps=rs.filter(r=>r.hasOpportunity);
-      return {coach,manager:managerFor(coach),managerProvenance:managerFor(coach)?'Opportunity Coach → Manager':'Unresolved',area:uploadArea||a?.area||'referral',share:a?.share??null,repCount:rs.filter(r=>r.ranked).length,...(a?{segments:a.segments,calculatedSegments:a.calculatedSegments,totalSource:a.totalSource,fields:a.fields}:sourceTotals(opReps,null,coach)),wiper:sumWipers(rs)};
+      return {coach,manager:managerFor(coach),managerProvenance:managerFor(coach)?'Opportunity Coach → Manager':'Unresolved',area:uploadArea||a?.area||'referral',share:a?.share??null,repCount:memberCount(rs),...(a?{segments:a.segments,calculatedSegments:a.calculatedSegments,totalSource:a.totalSource,fields:a.fields}:sourceTotals(opReps,null,coach)),wiper:sumWipers(rs)};
     });
     const selection=filter.selection&&new Set(filter.selection.map(([name,coach])=>key(name)+'|'+key(coach)));
-    const selectedReps=reps.filter(r=>(!filter.manager||key(r.manager||'Unassigned Manager')===key(filter.manager))&&(!filter.area||filter.area==='all'||r.area===filter.area)&&(!filter.coach||key(r.coach)===key(filter.coach))&&(!selection||selection.has(key(r.name)+'|'+key(r.coach))));
-    const scopedTeams=filter.selection?group(selectedReps,r=>key(r.coach)):allTeams;
+    const selectedDetail=filter.selection||filter.includeRep;
+    const selectedReps=reps.filter(r=>(!filter.includeRep||filter.includeRep(r))&&(!filter.manager||key(r.manager||'Unassigned Manager')===key(filter.manager))&&(!filter.area||filter.area==='all'||r.area===filter.area)&&(!filter.coach||key(r.coach)===key(filter.coach))&&(!selection||selection.has(key(r.name)+'|'+key(r.coach))));
+    const scopedTeams=selectedDetail?group(selectedReps,r=>key(r.coach)):allTeams;
     const selectedTeams=teams.filter(t=>(!filter.manager||key(t.manager||'Unassigned Manager')===key(filter.manager))&&(!filter.area||filter.area==='all'||t.area===filter.area)&&(!filter.coach||key(t.coach)===key(filter.coach))).map(t=>{
-      if(!filter.selection)return t;
-      const rs=scopedTeams.get(key(t.coach))||[];if(rs.length===(allTeams.get(key(t.coach))?.length||0))return t;return {...t,...sourceTotals(rs.filter(r=>r.hasOpportunity),null,t.coach),totalSource:'Filtered total',wiper:sumWipers(rs),repCount:rs.filter(r=>r.ranked).length};
-    }).filter(t=>!filter.selection||t.repCount||t.wiper.accepted!==null);
+      if(!selectedDetail)return t;
+      const rs=scopedTeams.get(key(t.coach))||[];if(rs.length===(allTeams.get(key(t.coach))?.length||0))return t;return {...t,...sourceTotals(rs.filter(r=>r.hasOpportunity),null,t.coach),totalSource:'Filtered total',wiper:sumWipers(rs),repCount:memberCount(rs)};
+    }).filter(t=>!selectedDetail||t.repCount||t.wiper.accepted!==null);
     const managerNames=new Map(opRows.filter(r=>r.kind==='manager'&&r.manager&&!total(r.manager)).map(r=>[key(r.manager),r.manager]));
     for(const t of selectedTeams)managerNames.set(key(t.manager||'Unassigned Manager'),t.manager||'Unassigned Manager');
     const byManager=r=>key(r.manager||'Unassigned Manager');
-    const managers=[],managerTeams=group(selectedTeams,byManager),managerReps=group(selectedReps,byManager),full=filter.selection?group(reps,byManager):managerReps;
+    const managers=[],managerTeams=group(selectedTeams,byManager),managerReps=group(selectedReps,byManager),full=selectedDetail?group(reps,byManager):managerReps;
     for(const [mk,manager] of managerNames){
       yield 'Calculating manager totals';
       if(filter.manager&&mk!==key(filter.manager))continue;
-      const ts=managerTeams.get(mk)||[],rs=managerReps.get(mk)||[],filtered=!!((filter.area&&filter.area!=='all')||filter.coach||(filter.selection&&rs.length!==(full.get(mk)?.length||0)));
+      const ts=managerTeams.get(mk)||[],rs=managerReps.get(mk)||[],filtered=!!((filter.area&&filter.area!=='all')||filter.coach||(selectedDetail&&rs.length!==(full.get(mk)?.length||0)));
       if(!ts.length&&filtered)continue;
       const record=filtered||manager==='Unassigned Manager'?null:exported('manager',mk);
       const totals=sourceTotals(rs.filter(r=>r.hasOpportunity),record,manager);
-      if(!record){totals.segments=sumSegments(ts);totals.fields=mergedFields(rs.filter(r=>r.hasOpportunity));}
+      if(!record){totals.segments=sumSegments(ts);totals.fields=mergedFields(rs.filter(r=>r.hasOpportunity),fieldMetadata);}
       if(filtered)totals.totalSource='Filtered total';
       const totalCount=SEGMENTS.every(s=>totals.segments[s].opportunities!==null)?SEGMENTS.reduce((n,s)=>n+totals.segments[s].opportunities,0):null;
-      managers.push({manager,coach:manager,coachCount:ts.length,repCount:rs.filter(r=>r.ranked).length,share:totalCount>0?totals.segments.consumer.opportunities/totalCount:null,...totals,wiper:sumWipers(rs)});
+      managers.push({manager,coach:manager,coachCount:ts.length,repCount:memberCount(rs),share:totalCount>0?totals.segments.consumer.opportunities/totalCount:null,...totals,wiper:sumWipers(rs)});
     }
     const overall=sourceTotals(selectedReps.filter(r=>r.hasOpportunity),Object.keys(filter).length?null:exported('grand'),'Grand total');overall.wiper=sumWipers(selectedReps);if(Object.keys(filter).length)overall.totalSource='Filtered total';
     const sourcePeriods=[...new Set(details.map(r=>r.periodLabel))];
@@ -739,6 +788,6 @@
     for(const r of before)if(!updated.has(identity(r)))rows.push({name:r.name,from:r.coach,to:'Removed from this team',type:'Removal'});
     return rows;
   }
-  const api={VERSION,runBatches,delimitedAsync,sourceAsync,compileAsync,toDatasetAsync,draft,SEGMENTS,clone,key,display,date,fiscal,fingerprint,decode,delimited,detect,fileKind,opportunityMapping,cell,numericCell,source,create,forArea,referralWipersOnly,bundleName,asUndated,coachAssignments,add,compile,stats,wipers,toDataset,changes};
+  const api={VERSION,runBatches,delimitedAsync,sourceAsync,compileAsync,toDatasetAsync,draft,SEGMENTS,detailTotals,kpiVolume,clone,key,display,date,fiscal,fingerprint,decode,delimited,detect,fileKind,opportunityMapping,cell,numericCell,source,create,forArea,referralWipersOnly,bundleName,asUndated,coachAssignments,add,compile,stats,wipers,toDataset,changes};
   root.CoachToolsMonthly=api;if(typeof module!=='undefined'&&module.exports)module.exports=api;
 })(typeof window!=='undefined'?window:globalThis);

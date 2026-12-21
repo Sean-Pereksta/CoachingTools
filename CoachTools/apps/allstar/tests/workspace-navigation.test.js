@@ -21,6 +21,11 @@ assert.equal(statisticalReads,0,'Search uses metadata and roster indexes, never 
 assert.equal(navigation.searchCatalog(catalog,'run appointment rate')[0].id,'run:appointments');
 assert.equal(navigation.searchCatalog(catalog,'consumer opportunities')[0].id,'column:retail_sv2:Consumer Opportunities');
 assert.equal(navigation.searchCatalog(catalog,'find catherine mock').length,2,'Same-name representatives on different teams stay separate');
+for(const indexes of [{teamIndexCache:{reps:[{name:'Catherine Mock',team:'Coach A'}]}},{rosterIndex:{rows:[{_rep:'Catherine Mock',_team:'Coach A'}]}}]){
+  const resolved=navigation.buildCatalog({...app,...indexes},sources,[],[]);
+  assert.equal(navigation.searchCatalog(resolved,'find catherine mock').length,1);
+  assert.equal(resolved.some(item=>item.id==='team:Coach B'),false,'the superseded coach must not return through raw rows');
+}
 assert.equal(navigation.searchCatalog(catalog,'open research')[0].id,'action:research');
 assert.equal(navigation.searchCatalog(catalog,'open research groups')[0].id,'action:research-groups');
 assert.equal(navigation.searchCatalog(catalog,'follow-up work group')[0].id,'research-group:followup');

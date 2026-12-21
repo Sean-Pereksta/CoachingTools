@@ -241,7 +241,7 @@ function sourceAreaForSource(source){
   return '';
 }
 function rowMatchesTrustedEntry(row,entry,source=''){
-  if(String(row?._rosterId||'').startsWith('monthly|')&&entry?.kind==='rep')return entry.rosterId?row._rosterId===entry.rosterId:row._repKey===entry.key&&coachNameKey(row._team)===coachNameKey(entry.team);
+  if(String(row?._rosterId||'').startsWith('monthly|')&&entry?.kind==='rep')return entry.rosterId?row._rosterId===entry.rosterId||!!entry.alternates?.some(e=>e.rosterId===row._rosterId):row._repKey===entry.key&&coachNameKey(rowTeam(row))===coachNameKey(entry.team);
   if(!hasTrustedControlRoster() || !entry || entry.kind!=='rep') return true;
   const key=row?._repKey||repKeyFromAnyRow(row); if(!key || key!==entry.key) return false;
   // Documented Coaching is person-level event history.  A valid person match
@@ -664,7 +664,8 @@ function criterionValueUncached(c, entry, opts){
   return valueSingle(c,entry,opts);
 }
 function allRepEntries(model, teams){
-  const selected=(teams||[]).map(canonicalCoachName).filter(Boolean), teamSet=new Set(selected.map(coachNameKey));
+  const unique=new Map((teams||[]).map(canonicalCoachName).filter(Boolean).map(t=>[coachNameKey(t),t]));
+  const selected=[...unique.values()],teamSet=new Set(unique.keys());
   if(hasTrustedControlRoster()){
     const out=[];
     selected.forEach(team=>{ repsForTeam(team).forEach(r=>out.push({...r,kind:'rep',key:r.key,rosterId:r.rosterId,team:canonicalCoachName(r.team||team),name:r.name||r.displayName})); });

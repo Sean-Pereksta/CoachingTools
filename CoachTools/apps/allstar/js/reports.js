@@ -189,6 +189,14 @@ function applyNoScoreForRank(rows,c,weight){
 }
 // Keep roster-specific source filtering until the values have been calculated.
 // Collapse exact full names before scores, ranks, minimums, or medals are assigned.
+function scoringSourceEntries(entries,kind){
+  if(kind!=='rep'||!entries.some(e=>e.alternates?.length))return entries;
+  return entries.flatMap(entry=>{
+    if(!entry.alternates?.length)return [entry];
+    const {alternates,...primary}=entry;
+    return [primary,...alternates];
+  });
+}
 function consolidateReportReps(rows,criteria,opts={}){
   const groups=new Map();
   for(const row of rows){
@@ -245,13 +253,17 @@ function reportDuplicateSummary(rows){
   const combined=rows.filter(r=>r.consolidation);
   if(!combined.length)return '';
   const conflicts=combined.filter(r=>r.consolidation.conflicts.length);
-  const items=conflicts.map(r=>`<li><strong>${esc(r.entry.name)}</strong> · ${r.consolidation.conflicts.map(c=>esc(c.criterion+' = '+c.value+' ('+[c.team,c.area].filter(Boolean).join(', ')+')')).join(' · ')}</li>`).join('');
-  return `<details class="panel"><summary>${combined.length} repeated names combined · ${conflicts.length} with different values</summary><p>Each full name ranks once. Missing values are filled from matching rows. When values differ, the most complete record takes priority, followed by the most recent upload and dated Wiper activity. Ties retain roster order. Team totals use the original source records.</p>${items?'<ul>'+items+'</ul>':''}</details>`;
+  const items=conflicts.map(r=>{
+    const values=r.consolidation.conflicts.map(c=>esc(c.criterion+' = '+c.value+' ('+[c.team,c.area].filter(Boolean).join(', ')+')')).join(' · ');
+    const sources=[r.entry,...r.consolidation.others].map(rosterSourceLabel).filter(Boolean);
+    return `<li><strong>${esc(r.entry.name)}</strong> · ${values}<br><small>${esc(sources.join(' · '))}</small></li>`;
+  }).join('');
+  return `<details class="panel"><summary>${combined.length} repeated names combined · ${conflicts.length} with different values</summary><p>Each full name ranks once. Missing values are filled from matching rows. When values differ, the most complete record takes priority, followed by the most recent upload and dated Wiper activity. Ties retain roster order. Team assignments use the KPI coach when available.</p>${items?'<ul>'+items+'</ul>':''}</details>`;
 }
 async function computeEntriesAsync(model, entries, kind, opts, progress={}){
   opts?._assertCurrent?.();
   const criteria=(opts?._criterionPlan ? (kind==='team'?opts._criterionPlan.teamCriteria:opts._criterionPlan.repCriteria).map(p=>p.criterion) : (model.criteria||[]).filter(c=>criterionAppliesToKind(c,kind)));
-  let rows=entries.map(entry=>({entry, values:{}, ranks:{}, scoreParts:{}, missingScores:{}, overallScore:0, eligible:true, autofails:[], minimumFails:[], zeroCanWinOverall:false}));
+  let rows=scoringSourceEntries(entries,kind).map(entry=>({entry, values:{}, ranks:{}, scoreParts:{}, missingScores:{}, overallScore:0, eligible:true, autofails:[], minimumFails:[], zeroCanWinOverall:false}));
   const start=Number(progress.start)||0, end=Number(progress.end)||100, span=end-start;
   const totalValueOps=Math.max(1,criteria.length*Math.max(1,rows.length));
   let done=0;
@@ -309,7 +321,7 @@ async function computeEntriesAsync(model, entries, kind, opts, progress={}){
 }
 function computeEntries(model, entries, kind, opts){
   const criteria=(model.criteria||[]).filter(c=>criterionAppliesToKind(c,kind));
-  let rows=entries.map(entry=>({entry, values:{}, ranks:{}, scoreParts:{}, missingScores:{}, overallScore:0, eligible:true, autofails:[], minimumFails:[], zeroCanWinOverall:false}));
+  let rows=scoringSourceEntries(entries,kind).map(entry=>({entry, values:{}, ranks:{}, scoreParts:{}, missingScores:{}, overallScore:0, eligible:true, autofails:[], minimumFails:[], zeroCanWinOverall:false}));
   criteria.forEach(c=> rows.forEach(r=>{r.values[c.id]=criterionValue(c,r.entry,opts);}));
   if(kind==='rep')rows=consolidateReportReps(rows,criteria,opts);
   const applicableCriteria=criteria.filter(c=>c.scoreType!=='display');
@@ -526,8 +538,9 @@ function rosterReconciliationHtml(repPack,runOpts={}){
     for(const entry of [row.entry,...(row.consolidation?.others||[])]){
       if(entry.rosterId)representedIds.add(entry.rosterId);
       const key=coachNameKey(entry.team);
-      displayedKeys.add(JSON.stringify([key,entry.key]));
-      if(entry!==row.entry)combinedByTeam.set(key,(combinedByTeam.get(key)||0)+1);
+      const membership=JSON.stringify([key,entry.name]);
+      if(entry!==row.entry&&!displayedKeys.has(membership))combinedByTeam.set(key,(combinedByTeam.get(key)||0)+1);
+      displayedKeys.add(membership);
     }
   }
   const missingByTeam=new Map(),conflictsByTeam=new Map();
@@ -544,7 +557,7 @@ function rosterReconciliationHtml(repPack,runOpts={}){
     const roster=repsForTeam(team),displayed=displayedByTeam.get(teamKey)||0;
     const missing=missingByTeam.get(teamKey)||0,conflicts=conflictsByTeam.get(teamKey)||[];
     const warn=displayed+combined!==roster.length||conflicts.length;
-    const noDataList=roster.filter(rr=>!representedIds.has(rr.rosterId)&&!displayedKeys.has(JSON.stringify([teamKey,rr.key])));
+    const noDataList=roster.filter(rr=>!representedIds.has(rr.rosterId)&&!displayedKeys.has(JSON.stringify([teamKey,rr.name])));
     return `<details class="panel" ${warn?'open':''}><summary><strong>${esc(team)} roster reconciliation</strong> <span class="badge">Trusted roster: ${roster.length}</span> <span class="badge">Displayed representatives: ${displayed}</span><span class="badge">Combined entries: ${combined}</span> <span class="badge">Without scores: ${missing+noDataList.length}</span> ${conflicts.length?`<span class="badge warn">${conflicts.length} conflicts</span>`:''}</summary>${warn?'<div class="checkResultRow warnRow">Check the roster count and identity conflicts. Repeated full names appear once in representative rankings.</div>':''}<details><summary>Roster representatives with no data</summary><div class="checkResultList">${noDataList.map(r=>`<div class="checkResultRow"><strong>${esc(r.name)}</strong><div class="checkResultMeta">Trusted team: ${esc(team)} · Source roster: ${esc(r.sourceArea||'')} · Tab: ${esc(r.tabName||r.sheetName||'')} · Row: ${esc(r.rowNumber||'')}</div></div>`).join('')||'<div class="checkResultRow okRow">No missing roster representatives.</div>'}</div></details><details><summary>Ambiguous or conflicting identities</summary><div class="checkResultList">${conflicts.map(c=>`<div class="checkResultRow warnRow"><strong>${esc(c.originalName||'Conflict')}</strong><div class="checkResultMeta">${esc(c.message||'')} · Teams: ${esc((c.possibleTeams||[]).join(', '))} · Status: ${esc(c.status||'unresolved')}</div></div>`).join('')||'<div class="checkResultRow okRow">No identity conflicts for this team.</div>'}</div></details></details>`;
   }).join('');
   return `<div class="resultSection"><h2>Roster Reconciliation</h2>${cards}</div>`;
@@ -1192,6 +1205,16 @@ function scheduleTeamConnectionPanel(team){
   };
   if(window.requestIdleCallback) window.requestIdleCallback(run,{timeout:1200}); else setTimeout(run,0);
 }
+function rosterSourceLabel(entry){
+  return [entry.sourceArea,entry.workbook||entry.sheetName,entry.rowNumber?'row '+entry.rowNumber:'',
+    entry.sourceCoach?'listed under '+entry.sourceCoach:''].filter(Boolean).join(' · ');
+}
+function teamMemberHtml(rep){
+  const records=[rep,...(rep.alternates||[])];
+  const areas=[...new Set(records.map(r=>r.sourceArea).filter(Boolean))].join(' + ')||'trusted';
+  const sources=records.map(rosterSourceLabel).filter(Boolean);
+  return `<label class="repMoveRow"><input type="checkbox" value="${esc(rep.key)}"><span>${esc(rep.name)}${records.length>1?'<br><small>'+esc(sources.join(' / '))+'</small>':''}</span><span class="badge">${esc(rep.team)}</span><span class="badge">${esc(areas)}</span></label>`;
+}
 function renderCachedTeamDetails(team){
   const cacheKey=teamDetailCacheKey(team), repQ=String(els.teamRepSearch?.value||'').toLowerCase().trim();
   let detail=state.teamDetailsCache?.get(cacheKey);
@@ -1203,7 +1226,7 @@ function renderCachedTeamDetails(team){
   }
   const reps=detail.repsAll.filter(r=>!repQ || String(r.name||'').toLowerCase().includes(repQ));
   els.teamManagerTitle.textContent=`${team} Representatives (${reps.length}/${detail.repsAll.length})`;
-  els.teamRepList.innerHTML=(detail.conflicts.length?`<div class="checkItem"><strong>Conflicts:</strong> ${detail.conflicts.length} unresolved identity issue(s) for this team.</div>`:'') + (reps.length ? reps.map(r=>`<label class="repMoveRow"><input type="checkbox" value="${esc(r.rosterId||r.key)}"><span>${esc(r.name)}</span><span class="badge">${esc(r.team)}</span><span class="badge">${esc(r.sourceArea||'trusted')}</span></label>`).join('') : '<div class="checkItem">No representatives match.</div>');
+  els.teamRepList.innerHTML=(detail.conflicts.length?`<div class="checkItem"><strong>Conflicts:</strong> ${detail.conflicts.length} unresolved identity issue(s) for this team.</div>`:'') + (reps.length ? reps.map(teamMemberHtml).join('') : '<div class="checkItem">No representatives match.</div>');
   renderTeamQuarantinePanel(team,detail.quarantines);
 }
 
@@ -1246,7 +1269,7 @@ function runPrepState(){
   state.runPreparationJobs=state.runPreparationJobs instanceof Map ? state.runPreparationJobs : new Map();
   return state.runPrep;
 }
-const RUN_INDEX_SCHEMA_VERSION=2, RUN_INDEX_NORMALIZATION_VERSION=1;
+const RUN_INDEX_SCHEMA_VERSION=2, RUN_INDEX_NORMALIZATION_VERSION=2;
 function runSourceSettingsSignature(source){ const cfg=getSourceSetting(activeModelForImport(),source)||{}; return stableSerialize({skipTeamBuild:!!cfg?.columns?.skipTeamBuild,columns:cfg.columns||{},source:cfg.source||''}); }
 function sourceVersionSignature(source){
   const rows=getRowsRaw(source)||[], headers=getHeaders(source)||[], v=state.versions||{}, cs=isCustomSource(source)?customSource(source):null;
