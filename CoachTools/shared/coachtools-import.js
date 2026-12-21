@@ -352,6 +352,12 @@
     return row;
   }
 
+  // Restrict the filename fallback in the general-purpose batch picker to
+  // exports. A weekly file or a custom KPI report can share metric names.
+  function monthlyExportName(file) {
+    const name=String(file?.name||'').replace(/[_-]+/g,' ');
+    return !/\bweekly\b/i.test(name)&&/\b(?:kpi|wipers?)\s*export\b/i.test(name)?name:'';
+  }
   async function discoverFile(file, options) {
     await statsSettingsReady;
     const sampleOnly=!!(options?.discoverySamples && file.size>=1024*1024 && root.CoachToolsWorkbookReader);
@@ -405,7 +411,7 @@
     if(sampleOnly){
       // Deep headers and reviewed monthly bundles need the full reader. Ordinary
       // files only retain their header sample until the user confirms the batch.
-      const monthly=sheets.some(name=>root.CoachToolsMonthly?.detect(data[name].aoa));
+      const monthly=sheets.some(name=>root.CoachToolsMonthly?.detect(data[name].aoa,monthlyExportName(file)));
       if(monthly||!classification.id)return discoverFile(file,{...options,discoverySamples:false});
       parsed.meta.totalRows=Object.values(workbook.__ranges||{}).reduce((n,r)=>n+r.e.r-r.s.r+1,0);
       return {file,parsed,classification,previewOnly:true,discovery:{ranges:workbook.__ranges||{},ownershipValues:[]},rawWorkbook:null};
@@ -1024,17 +1030,20 @@
 
   async function reviewMonthlyEntries(analysis, options={}) {
     if(!root.CoachToolsMonthly || !root.CoachToolsMonthlyReview)return analysis;
-    const M=root.CoachToolsMonthly, candidates=[...analysis.recognized,...analysis.needsReview].filter(entry=>!entry.parsed?.meta?.monthlyBundle&&(entry.parsed?.workbook?.sheets||[]).some(sn=>M.detect(entry.parsed.workbook.data[sn]?.aoa||[])));
+    const M=root.CoachToolsMonthly, candidates=[...analysis.recognized,...analysis.needsReview].filter(entry=>!entry.parsed?.meta?.monthlyBundle&&(entry.parsed?.workbook?.sheets||[]).some(sn=>M.detect(entry.parsed.workbook.data[sn]?.aoa||[],monthlyExportName(entry.file))));
     if(!candidates.length)return analysis;
     analysis.recognized=analysis.recognized.filter(e=>!candidates.includes(e));analysis.needsReview=analysis.needsReview.filter(e=>!candidates.includes(e));
     try{
       const sources=[];
       for(const entry of candidates){
-        const wb=entry.rawWorkbook;
+        const wb=entry.rawWorkbook,before=sources.length;
+        let fallback;
         for(const sn of entry.parsed.workbook.sheets){
           const aoa=wb?root.XLSX.utils.sheet_to_json(wb.Sheets[sn],{header:1,defval:'',raw:false}):entry.parsed.workbook.data[sn].aoa;
           if(M.detect(aoa))sources.push(M.source(aoa,entry.file.name));
+          else if(!fallback||aoa.length>fallback.length)fallback=aoa;
         }
+        if(before===sources.length&&fallback)sources.push(M.source(fallback,entry.file.name));
       }
       const existing=[];
       for(const area of ['retail','referral']){
@@ -1042,7 +1051,13 @@
         const record=local?null:await root.CoachToolsData?.getCurrent?.(area==='retail'?'monthlyRetail':'monthlyReferral',{includeRecord:true});
         const bundle=local||record?.data?.meta?.monthlyBundle;if(bundle)existing.push({area,bundle});
       }
-      const requested=['retail','referral'].includes(options.monthlyArea)?options.monthlyArea:'';
+      let requested=['retail','referral'].includes(options.monthlyArea)?options.monthlyArea:'';
+      if(!requested&&sources.some(s=>s.scorecard)){
+        // Scorecards describe one roster. Start in that category so refreshing
+        // one slot keeps the corresponding saved file in the other slot.
+        const labels=sources.map(s=>s.name.replace(/[_-]+/g,' ')).join(' ');
+        requested=/\breferral\b/i.test(labels)&&!/\bretail\b/i.test(labels)?'referral':'retail';
+      }
       let initial;
       if(requested){
         const saved=existing.find(e=>e.area===requested)?.bundle;

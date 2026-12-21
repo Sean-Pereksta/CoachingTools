@@ -78,6 +78,22 @@ let reviews=0,lastReviewOptions;context.CoachToolsMonthlyReview.review=async opt
  const onlyScope=api.prepareScopedDataset(onlySaved.data,'monthlyReferral',{mode:'coach',coaches:['Wiper Coach B'],label:'Wiper Coach B'});assert.equal(onlyScope.valid,true);assert.deepEqual(plain(onlyScope.dataset.meta.monthlySelection),[['Wiper Rep B','Wiper Coach B']]);assert.equal(M.compile(onlyScope.dataset.meta.monthlyBundle,{selection:onlyScope.dataset.meta.monthlySelection}).overall.wiper.accepted,3);
  const onlyAdd=await api.analyzeFiles([csv('referral-wipers-extra.csv',[hierarchy.wiper[0],['9/13/2026','Wiper Coach A','Wiper Rep A',4,10]])],{monthlyArea:'referral'});assert.equal(onlyAdd.errors.length,0);assert.equal(onlyAdd.recognized[0].parsed.meta.monthlyBundle.opportunity,null);assert.equal(onlyAdd.recognized[0].parsed.meta.monthlyBundle.wipers.length,2);assert.equal(M.compile(onlyAdd.recognized[0].parsed.meta.monthlyBundle).overall.wiper.accepted,9);
  await api.saveRecognizedEntry(onlyAdd.recognized[0],{scope:{mode:'all',label:'All people'}});assert.equal(JSON.stringify((await data.getCurrent('monthlyRetail',{includeRecord:true})).data),retailKept);assert.ok(await data.getCurrent('qa'));
+ const scorecard=await api.analyzeFiles([
+   csv('Scorecard KPI Export(1).csv',[['','','','','Appt Rate','Consumer Appointments','Consumer Opportunities','SMS Accepted','SMS Opportunities','SMS Rate'],
+     ['Lead','Total','Total','Total','50%',1,2,3,4,'75%'],['','New Coach','Total','Total','50%',1,2,3,4,'75%'],
+     ['','','New Rep','Fiscal MTD','50%',1,2,3,4,'75%']]),
+   csv('Scorecard Wipers Export(1).csv',[['COACH_FULL_NAME','EMPLOYEE_FULL_NAME','Wipers Accepted VAPs','Wipers Offered VAPs'],
+     ['New Coach','Total',2,5],['','New Rep',2,5]])
+ ],{monthlyArea:'retail'});
+ assert.deepEqual(plain(scorecard.errors.map(e=>e.error.message)),[]);
+ assert.equal(scorecard.recognized.length,1);
+ const preparedScorecard=await api.prepareRecognizedEntry(scorecard.recognized[0],{scope:{mode:'all',label:'All people'}});
+ const scoreRows=M.compile(preparedScorecard.dataset.meta.monthlyBundle).reps;
+ assert.equal(scoreRows[0].manager,'Lead');assert.equal(scoreRows[0].coach,'New Coach');
+ assert.equal(scoreRows[0].wiper.accepted,2);assert.equal(scoreRows[0].segments.consumer.rate,.5);
+ const byFile=await api.analyzeFiles([csv('December_KPI-Export (2).csv',[['Representative','Consumer Appointments'],['Taylor',3]])],{monthlyArea:'referral'});
+ assert.equal(byFile.recognized[0].parsed.meta.monthlyBundle.opportunity.rows[0].name,'Taylor');
+ console.log('PASS monthly scorecard file detection, hierarchy, normalized counts and shared import preparation');
  console.log('PASS Wipers-only Referral through shared intake, scoped roster selection, verified save and additive updates without Opportunity or Manager data');
  console.log('PASS independent Retail / Referral shared imports, safe legacy mixed migration, additive category updates and within-category overlap protection');
  console.log('PASS manager exports through shared Clean Upload / Update Data, full-scope subtotal authority and unresolved Wiper retention');

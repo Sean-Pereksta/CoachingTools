@@ -119,8 +119,8 @@
     <div class="modalHead"><div class="modalTitle">Update Data</div><button id="dataLayoutToggle" type="button" class="smallBtn gray" aria-pressed="false">Batch review layout</button><button class="dark" data-close="importModal">Close</button></div>
     <div class="modalBody">
       <section class="panel importSection coreSourcesSection"><div class="panelTitle">Data Sources · Individual Uploads</div><div class="grid2 importUploadGrid">
-          <div class="panel sourceStatusCard"><div class="panelTitle">Retail Monthly Stats</div><span class="hint">Replace / Add File</span><input id="retailFile" type="file" accept=".xlsx,.xls,.csv"><div id="retailFileName" class="fileName"></div><div data-source-status="retail_sv2"></div><button type="button" class="smallBtn" data-monthly-area="retail">Choose Opportunity + Wiper files</button></div>
-          <div class="panel sourceStatusCard"><div class="panelTitle">Referral Monthly Stats</div><span class="hint">Replace / Add File</span><input id="referralFile" type="file" accept=".xlsx,.xls,.csv"><div id="referralFileName" class="fileName"></div><div data-source-status="referral_sv2"></div><button type="button" class="smallBtn" data-monthly-area="referral">Choose Opportunity + Wiper files</button></div>
+          <div class="panel sourceStatusCard"><div class="panelTitle">Retail Monthly Stats</div><button type="button" class="green" data-monthly-area="retail">Choose KPI or Wipers exports</button><div class="hint">Select one or both to update this roster.</div><div id="retailFileName" class="fileName"></div><div data-source-status="retail_sv2"></div><details><summary>Older monthly workbook</summary><input aria-label="Older retail monthly workbook" id="retailFile" type="file" accept=".xlsx,.xls,.csv"></details></div>
+          <div class="panel sourceStatusCard"><div class="panelTitle">Referral Monthly Stats</div><button type="button" class="green" data-monthly-area="referral">Choose KPI or Wipers exports</button><div class="hint">Select one or both to update this roster.</div><div id="referralFileName" class="fileName"></div><div data-source-status="referral_sv2"></div><details><summary>Older monthly workbook</summary><input aria-label="Older referral monthly workbook" id="referralFile" type="file" accept=".xlsx,.xls,.csv"></details></div>
           <div class="panel sourceStatusCard"><div class="panelTitle">Retail Weekly Stats</div><span class="hint">Replace / Add File</span><input type="file" data-ds-upload="weeklyRetail" accept=".xlsx,.xls,.csv" multiple><div data-ds-summary="weeklyRetail"></div></div>
           <div class="panel sourceStatusCard"><div class="panelTitle">Referral Weekly Stats</div><span class="hint">Replace / Add File</span><input type="file" data-ds-upload="weeklyReferral" accept=".xlsx,.xls,.csv" multiple><div data-ds-summary="weeklyReferral"></div></div>
           <div class="panel sourceStatusCard"><div class="panelTitle">QA Stats</div><span class="hint">Replace / Add File</span><input id="qaFile" type="file" accept=".xlsx,.xls,.csv"><div id="qaFileName" class="fileName"></div><div data-source-status="qa"></div></div>
@@ -162,9 +162,9 @@
       </section>
 
       <section class="panel importSection">
-        <div class="panelTitle">Monthly Retail / Monthly Referral exports</div>
+        <div class="panelTitle">Monthly scorecards</div>
         <div class="row"><button type="button" id="monthlyRetailBtn" class="green">Upload Retail monthly exports</button><button type="button" id="monthlyReferralBtn" class="green">Upload Referral monthly exports</button><button type="button" id="monthlyManagersBtn">Manager report</button></div>
-        <p class="hint">Retail and Referral have separate file lists. Retail uses an Opportunity file and its Wiper files. Referral can use Wiper files alone, with names and coaches; Opportunity data is optional. Overlapping report labels across categories are allowed.</p>
+        <p class="hint">Select KPI Export, Wipers Export or both. Each category uses its own team roster. Only representative names are required.</p>
         <details><summary>Combined exports with automatic team assignments</summary><button type="button" id="monthlyMixedBtn">Upload combined monthly exports</button></details>
         <p id="monthlyImportSummary" role="status"></p>
         <div class="row"><button type="button" id="monthlyRetailSettingsBtn">Retail Data Settings</button><button type="button" id="monthlyReferralSettingsBtn">Referral Data Settings</button></div>
