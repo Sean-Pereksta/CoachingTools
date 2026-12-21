@@ -403,7 +403,7 @@ function allStarStorageWorker(){
 async function prepareAllstarStorageWriter(job,db){
   if(!job||typeof Worker==='undefined'||typeof Blob==='undefined')return null;
   const preference=localStorage.getItem('allStarWorkerStorage.v1');
-  const batched=job.monthlyUpload||job.categoryBuild;
+  const batched=job.monthlyUpload||job.categoryBuild||job.coachRename;
   if(batched){
     if((job.normalized<1000&&importCacheSourceRowCount()<1000)||preference==='off')return null;
   }else if(job.normalized<10000||!['qa','qa_direct','checklist','documented_coaching','comp_calls'].includes(job.source)||preference!=='on')return null;
@@ -468,7 +468,7 @@ async function prepareAllstarStorageWriter(job,db){
             ([source,result])=>[source,detach(result,['stats','sources',source])]))};
         }
         separate(value);
-        if(job.monthlyUpload&&value.monthlyBundle){
+        if((job.monthlyUpload||job.coachRename)&&value.monthlyBundle){
           value.monthlyBundle=detachBundle(value.monthlyBundle,['monthlyBundle']);
           value.monthlyHistory=Object.fromEntries(Object.entries(value.monthlyHistory||{}).map(
             ([key,bundle])=>[key,detachBundle(bundle,['monthlyHistory',key])]));
@@ -499,7 +499,7 @@ async function prepareAllstarStorageWriter(job,db){
       assertAllStarImportActive();
       job.monthlyProgress?.('Verifying saved monthly data…');
       if(job.categoryBuild)updateProgress('Committing categorized data.',99,{force:true});
-      else{importJobStage(job,'Verifying');updateProgress('Verifying saved Allstar sources…',94,{force:true});}
+      else if(!job.coachRename){importJobStage(job,'Verifying');updateProgress('Verifying saved Allstar sources…',94,{force:true});}
       assertAllStarImportActive();
       committing=true;
       const stores=[IMPORT_CACHE_META_STORE,IMPORT_CACHE_SOURCE_STORE,IMPORT_CACHE_BOOK_STORE,IMPORT_CACHE_MISC_STORE];
@@ -508,9 +508,9 @@ async function prepareAllstarStorageWriter(job,db){
         // A worker may stop after IndexedDB commits but before it acknowledges.
         // Its atomic marker distinguishes that case from an aborted replacement.
         close();
-        if(job.categoryBuild){
+        if(job.categoryBuild||job.coachRename){
           const marker=await idbReq(db.transaction(IMPORT_CACHE_META_STORE).objectStore(IMPORT_CACHE_META_STORE).get('current'));
-          if(marker?.categorizationId!==job.id||marker?.revision!==revision)throw error;
+          if(marker?.[job.coachRename?'coachRenameId':'categorizationId']!==job.id||marker?.revision!==revision)throw error;
           return;
         }
         const record=await idbReq(db.transaction(IMPORT_CACHE_MISC_STORE).objectStore(IMPORT_CACHE_MISC_STORE).get('sourceMeta'),'Checking the last committed import');
@@ -549,6 +549,7 @@ async function commitImportedDataToIndexedDB(reason='manual save', opts={}){
     const obsoleteBookKeys=existingBookKeys.filter(k=>!expectedBookIds.has(String(k)));
     const meta=importCacheMetadata(reason);
     if(opts.importJob?.categoryBuild)meta.categorizationId=opts.importJob.id;
+    if(opts.importJob?.coachRename)meta.coachRenameId=opts.importJob.id;
     snapshot={sources:new Set(dirty.sources),books:new Set(dirty.books),sheets:new Set(dirty.sheets),misc:new Set(dirty.misc),deletedSources:new Set(dirty.deletedSources),deletedBooks:new Set(dirty.deletedBooks),deletedSheets:new Set(dirty.deletedSheets)};
     // Edits arriving during the commit belong to the next batch. Clearing dirty
     // flags after awaiting IndexedDB used to discard those concurrent edits.

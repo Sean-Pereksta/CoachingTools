@@ -103,5 +103,108 @@ function harness(db=new IDBFactory(),storage=new Map()){
   const mergedReupload=mergedUpload.run("M.compile(M.add(state.data.referral.monthlyBundle,M.source([header,['9/6/2026','Target Upload Coach','Same Rep',5,30]],'merged-corrected.csv')).bundle)");assert.equal(mergedReupload.canApply,false);assert.equal(mergedReupload.overall.wiper.accepted,5);assert.equal(mergedReupload.overall.wiper.offered,30);assert.ok(mergedReupload.issues.some(x=>x.severity==='blocker'));
   const targetReplay=mergedUpload.run("M.compile(M.add(state.data.referral.monthlyBundle,M.source([header,['9/6/2026','Target Upload Coach','Same Rep',3,20]],'target-replay.csv')).bundle)");assert.equal(targetReplay.overall.wiper.accepted,5);assert.equal(targetReplay.canApply,true);
   console.log('PASS corrected monthly reuploads deduplicate exact activity and block ambiguous merged overlap');
+  const scoped=harness();
+  scoped.run(`
+    state.data.qa={fileName:'first.csv',headers:['Agent','COACH_FULL_NAME'],rows:[{Agent:'Old Name',COACH_FULL_NAME:'Old Name',_team:'Old Name',_rep:'Old Name',Notes:'Old Name'}]};
+    state.books.qa={fileName:'first.csv',sheetNames:['Raw'],selectedSheets:{qa:'Raw'},aoaBySheet:{Raw:[['Agent','COACH_FULL_NAME'],['Old Name','Old Name']]}};
+    state.data.checklist={fileName:'other.csv',rows:[{Coach:'Old Name',_rep:'Other'},{Coach:'Other Name',_rep:'Third'}]};
+    state.data.weeklyRetail={fileName:'second.csv',config:{coachField:'Lead person'},rows:[
+      {_dsFile:'first.csv','Lead person':'Old Name',_rep:'Person A'},
+      {_dsFile:'second.csv','Lead person':'Old Name',_rep:'Person B'}]};
+    state.orgs=[{id:'1',coachNames:['Old Name']}];
+    state.coachNameCorrections=[{from:'Typo',to:'Old Name'}];
+    state.researchItems=[{populationScope:{includeTeams:['Old Name']}}];
+    for(const key of ['qa','checklist','weeklyRetail'])markImportCacheDirty('source',key);
+    markBookCacheDirty('qa');
+  `);
+  const files=await scoped.run('coachRenameCatalog()');
+  assert.equal(files,await scoped.run('coachRenameCatalog()'),'the search index is reused');
+  assert.equal(files.files.size,4);
+  const qa=[...files.files.values()].find(f=>f.source==='qa');
+  const week=[...files.files.values()].find(f=>f.week==='first.csv');
+  assert.deepEqual([...qa.coaches],['Old Name']);
+  scoped.context.qaId=qa.id;scoped.context.weekId=week.id;
+  await assert.rejects(scoped.run("buildCoachRenamePlan('Other Name','Example',{fileId:qaId})"),/in this file/);
+  await assert.rejects(scoped.run("buildCoachRenamePlan('Old Name','Example',{fileId:'invalid'})"),/no longer available/);
+  scoped.context.preview=await scoped.run("buildCoachRenamePlan('Old Name','New Name',{fileId:qaId})");
+  assert.equal(scoped.context.preview.records,1);
+  await assert.rejects(scoped.run("renameCoachPermanently('Old Name','New Name',{fileId:weekId,preview})"),/selection changed/);
+  scoped.run("const realBuild=buildCoachRenamePlan;buildCoachRenamePlan=()=>{throw Error('double scan')}");
+  await scoped.run("renameCoachPermanently('Old Name','New Name',{fileId:qaId,preview,remember:true})");
+  scoped.run('buildCoachRenamePlan=realBuild;');
+  assert.equal(scoped.run('state.data.qa.rows[0].COACH_FULL_NAME'),'New Name');
+  assert.equal(scoped.run('state.data.qa.rows[0].Agent'),'Old Name');
+  assert.equal(scoped.run('state.data.qa.rows[0].Notes'),'Old Name');
+  assert.equal(scoped.run('state.books.qa.aoaBySheet.Raw[1][1]'),'New Name');
+  assert.equal(scoped.run('state.data.checklist.rows[0].Coach'),'Old Name');
+  assert.equal(scoped.run('state.orgs[0].coachNames[0]'),'Old Name');
+  assert.equal(scoped.run('state.researchItems[0].populationScope.includeTeams[0]'),'Old Name');
+  assert.equal(scoped.run("normalizeRememberedCoachName('Typo')"),'Old Name');
+  assert.equal(scoped.run('state.coachRenameReferences?.pendingSavedReports?.length||0'),0);
+  assert.equal(scoped.run('state.categorized.stale'),true);
+  scoped.context.stale=await scoped.run("buildCoachRenamePlan('Old Name','Week Name',{fileId:weekId})");
+  scoped.run("bumpVersion('data')");
+  await assert.rejects(scoped.run("renameCoachPermanently('Old Name','Week Name',{fileId:weekId,preview:stale})"),/changed/);
+  await scoped.run("renameCoachPermanently('Old Name','Week Name',{fileId:weekId})");
+  const verify=harness(scoped.db,scoped.storage);
+  assert.equal(await verify.run('loadImportedDataFromIndexedDB({deferRender:true})'),true);
+  assert.equal(verify.run('state.data.qa.rows[0]._team'),'New Name');
+  assert.equal(verify.run('state.data.checklist.rows[0].Coach'),'Old Name');
+  assert.equal(verify.run("state.data.weeklyRetail.rows[0]['Lead person']"),'Week Name');
+  assert.equal(verify.run("state.data.weeklyRetail.rows[1]['Lead person']"),'Old Name');
+  console.log('PASS file isolation, same filename across sources, weekly history, stale previews, no second scan and saved corrections');
+
+  const single=harness();single.context.fixture=fixture;
+  single.run(`
+    const M=window.CoachToolsMonthly;
+    let b=M.forArea(M.create('retail'),'retail');
+    b=M.add(b,M.source([...fixture.header,fixture.row('Manager','Old Monthly','Same Rep',[5,20,75])],'KPI Export.csv')).bundle;
+    b=M.add(b,M.source([fixture.wiper[0],['9/6/2026','Old Monthly','Same Rep',2,10]],'Wipers Export.csv')).bundle;
+    b=M.add(b,M.source([fixture.wiper[0],['9/7/2026','Old Monthly','Same Rep',1,10]],'Wipers Export 2.csv')).bundle;
+    state.data.retail=monthlyAreaData(b,'retail',state.data.retail);
+    state.data.retail.monthlyHistory={'2026-08':M.clone(b)};
+    const fileFor=async part=>[...(await coachRenameCatalog()).files.values()].find(f=>f.label.includes(part)).id;
+  `);
+  await single.run("(async()=>renameCoachPermanently('Old Monthly','Only Wipers',{fileId:await fileFor('Wipers 1 / Current')}))()");
+  assert.equal(single.run('state.data.retail.monthlyBundle.wipers[0].rows[0].coach'),'Only Wipers');
+  assert.equal(single.run('state.data.retail.monthlyBundle.wipers[1].rows[0].coach'),'Old Monthly');
+  assert.equal(single.run('state.data.retail.controlRoster[0]._team'),'Old Monthly','KPI owns the roster');
+  await single.run("(async()=>renameCoachPermanently('Old Monthly','KPI Lead',{fileId:await fileFor('KPI / Current')}))()");
+  assert.equal(single.run('state.data.retail.controlRoster[0]._team'),'KPI Lead');
+  assert.equal(single.run('state.data.retail.wiper[0]._team'),'KPI Lead');
+  assert.equal(single.run('state.data.retail.monthlyBundle.wipers[1].rows[0].coach'),'Old Monthly');
+  assert.equal(single.run("state.data.retail.monthlyHistory['2026-08'].opportunity.rows[0].coach"),'Old Monthly');
+  assert.equal(single.run("M.compile(state.data.retail.monthlyBundle).overall.wiper.accepted"),3);
+  await single.run("(async()=>renameCoachPermanently('Old Monthly','Historical Lead',{fileId:await fileFor('KPI / History')}))()");
+  const persisted=harness(single.db,single.storage);
+  assert.equal(await persisted.run('loadImportedDataFromIndexedDB({deferRender:true})'),true);
+  assert.equal(persisted.run("state.data.retail.monthlyHistory['2026-08'].opportunity.rows[0].coach"),'Historical Lead');
+  assert.equal(persisted.run("state.data.retail.monthlyHistory['2026-08'].wipers[0].rows[0].coach"),'Old Monthly');
+  assert.equal(persisted.run('state.data.retail.controlRoster[0]._team'),'KPI Lead');
+  assert.equal(persisted.run('state.data.retail.monthlyBundle.wipers[0].rows[0].coach'),'Only Wipers');
+  assert.equal(persisted.run('state.data.retail.monthlyBundle.wipers[1].rows[0].coach'),'Old Monthly');
+  assert.equal(persisted.run('const op=state.data.retail.monthlyBundle.opportunity;op.aoa[op.rows[0].row-1][op.mapping.coach]'),'KPI Lead');
+  console.log('PASS separate KPI, Wipers and history file changes retain the KPI roster and all Wipers activity');
+  const repeated=harness();
+  repeated.run(`
+    const M=window.CoachToolsMonthly;
+    const kpi=M.source([['','','','','Appt Rate','Consumer Appointments','Consumer Opportunities'],
+      ['Manager A','Oak','Sam','Fiscal MTD','50%',2,4],['Manager A','Oak','Sam','Fiscal MTD','33.3%',2,6],
+      ['Manager A','Oak','Pat','Fiscal MTD','50%',2,4],['Manager A','Oak','Pat','Fiscal MTD','50%',2,4],
+      ['Manager B','Pine','Sam','Fiscal MTD','70%',7,10]],'KPI Export.xlsx');
+    const w=M.source([['COACH_FULL_NAME','EMPLOYEE_FULL_NAME','Wipers Accepted VAPs','Wipers Offered VAPs'],
+      ['Oak','Sam',1,3],['Oak','Sam',3,7],['Oak','Pat',1,5],['Oak','Pat',1,5],['Pine','Sam',2,9]],'Wipers Export.xlsx');
+    const bundle=M.add(M.add(M.forArea(M.create('retail'),'retail'),kpi).bundle,w).bundle;
+    state.data.retail=monthlyAreaData(bundle,'retail',state.data.retail);
+    const counts=()=>{const d=state.data.retail,result=M.compile(d.monthlyBundle);return [d.controlRoster.length,d.teamTotals.rows.length,result.overall.wiper.accepted,result.overall.wiper.offered]};
+  `);
+  assert.deepEqual([...repeated.run('counts()')],[4,2,7,24]);
+  await repeated.run("(async()=>renameCoachPermanently('Oak','Corrected',{fileId:[...(await coachRenameCatalog()).files.values()].find(f=>f.label.includes('Retail KPI')).id}))()");
+  assert.deepEqual([...repeated.run('counts()')],[4,2,7,24],'repeated names keep the same KPI and Wipers assignment');
+  await repeated.run("renameCoachPermanently('Oak','Corrected',{confirmMerge:true})");
+  assert.deepEqual([...repeated.run('counts()')],[4,2,7,24],'identical scorecard rows still count once after both files are renamed');
+  repeated.stop();
+  console.log('PASS repeated scorecard details retain their original team match and count once after a correction');
+  for(const app of [scoped,verify,single,persisted])app.stop();
   for(const x of [h,reload,monthly,monthlyReload,custom,lazySeed,lazy,lazyReload,legacy,archive,repOnlyArchive,renamedUpload,mergedUpload])x.stop();
 })().catch(error=>{console.error(error);process.exitCode=1;});

@@ -472,7 +472,7 @@
     for(const f of [op,...active])if(f?.mappingRequired)issue('mapping-required','Choose the representative column in '+f.name+'.',{source:f.name},'blocker');
     // A KPI detail coach owns the current assignment. Wipers can fill a gap
     // but cannot move an exact name to another team. Preserve raw source rows.
-    const byName=new Map(),kpi=new Map(),detail=r=>!r.kind||r.kind==='detail';
+    const byName=new Map(),kpi=new Map(),kpiByOrigin=new Map(),detail=r=>!r.kind||r.kind==='detail';
     const useKpi=op&&(op.scorecard||uploadArea||/\bkpi[\s_-]*export/i.test(op.name));
     const nameKey=name=>key(name).replace(/^([^,]+),\s*([^,]+)$/,'$2 $1').trim();
     for(const f of [op,...active])for(const r of f?.rows||[]){
@@ -482,6 +482,13 @@
       if(!byName.has(id))byName.set(id,new Map());
       byName.get(id).set(key(r.coach),r.coach);
       if(useKpi&&f===op&&key(r.coach)!=='unassigned coach'){
+        // When a name occurs on several KPI teams, preserve the original
+        // team match through a correction made in just one of the exports.
+        const origin=key(r._coachRenameIdentity||r.coach);
+        if(!kpiByOrigin.has(id))kpiByOrigin.set(id,new Map());
+        const matches=kpiByOrigin.get(id);
+        if(!matches.has(origin))matches.set(origin,r.coach);
+        else if(key(matches.get(origin))!==key(r.coach))matches.set(origin,null);
         if(!kpi.has(id))kpi.set(id,r);
         else if(key(kpi.get(id)?.coach)!==key(r.coach))kpi.set(id,null);
       }
@@ -489,6 +496,8 @@
     const coachFor=r=>{
       const id=nameKey(r.name),owner=kpi.get(id);
       if(owner)return owner.coach;
+      const original=kpiByOrigin.get(id)?.get(key(r._coachRenameIdentity||r.coach));
+      if(original)return original;
       if(r.coach)return r.coach;
       const matches=byName.get(id);
       return matches?.size===1?[...matches.values()][0]:'Unassigned Coach';
@@ -501,8 +510,12 @@
       const first=new Map(),seen=new Map(),result=[];
       for(const row of rows){
         if(++tick%128===0)yield 'Checking repeated scorecard rows';
-        if(detail(row)&&row.name&&!row._coachRenameIdentity){
-          const id=identity(row);
+        if(detail(row)&&row.name){
+          // Renaming a coach does not turn a repeated export row into a new
+          // observation. Keep different pre-merge coaches distinct, though.
+          const id=row._coachRenameIdentity
+            ?JSON.stringify([identity(row),key(row._coachRenameIdentity)])
+            :identity(row);
           if(first.has(id)){
             if(!seen.has(id))seen.set(id,new Set([JSON.stringify(values(first.get(id)))]));
             const signature=JSON.stringify(values(row));
@@ -650,7 +663,10 @@
         // A date/coach/person is one source contribution, regardless of filename.
         // Legacy undated labels remain file-scoped when no report label is present.
         if(!r.name){const unattributedKey=reportDate+'|'+key(r._coachRenameIdentity||coach),prior=unattributedSources.get(unattributedKey);if(prior&&prior!==f.id){issue('duplicate-bucket','Unattributed activity overlaps another source. Select a replacement or exclude the row.',info,'blocker');continue;}unattributedSources.set(unattributedKey,f.id);}
-        const contributionIdentity=r._coachRenameIdentity?key(r._coachRenameIdentity)+'|'+key(name):identity;
+        // Rows split above for a repeated name still represent distinct
+        // contributions after a rename. Retain the same source-row suffix.
+        const suffix=separate&&!allocation?.repId?'|'+contributionId:'';
+        const contributionIdentity=r._coachRenameIdentity?key(r._coachRenameIdentity)+'|'+key(name)+suffix:identity;
         const bucket=(reportDate||f.id)+'|'+contributionIdentity+(!r.name?'|'+f.id+':'+r.row:''),signature=JSON.stringify([r.accepted.value,r.offered.value]);
         if(seenWiper.has(bucket)){
           if(seenWiper.get(bucket)!==signature)issue('duplicate-bucket','Conflicting overlapping Wiper records. Select the corrected source as a replacement or explicitly exclude the conflicting row.',info,'blocker');
