@@ -12,8 +12,16 @@ function monthlyAreaData(bundle,area,current={},selection=null){
   const headers=rs=>[...new Set(rs.flatMap(r=>Object.keys(r)))].filter(k=>!k.startsWith('_'));
   const sv2Headers=headers(sv2),wiperHeaders=headers(wiper),aoa=(hs,rs)=>[hs,...rs.map(r=>hs.map(h=>r[h]))];
   const history={...(current.monthlyHistory||{})};
-  if(current.monthlyBundle){const previous=M.compile(current.monthlyBundle).period,changed=current.monthlyBundle.opportunity?.canonical!==bundle.opportunity?.canonical;if((previous&&previous.id!==out.period?.id)||(!previous&&changed)){const key=previous?.id||`loaded-${current.monthlyBundle.importedAt||'unknown'}-${current.monthlyBundle.opportunity?.id||'wipers'}`;history[key]=M.clone(current.monthlyBundle);}}
-  return {...current,fileName,monthlyBundle:M.clone(bundle),monthlySelection:selection,monthlyHistory:history,monthlySummary:{period:out.period,undated:out.undated,importedAt:bundle.importedAt||'',partial:out.partial,wipersOnly:!!out.wipersOnly,issues:out.issues.length,files:bundle.wipers.map(f=>({id:f.id,name:f.name,importedAt:f.importedAt||'',assignments:f.assignments,replaces:f.replaces})),repCount:rows.length,teamCount:teamRows.length,managerCount:out.managers?.length||0,unclassifiedCount:out.reps.filter(r=>r.area==='unclassified').length},sv2,wiper,sv2Aoa:aoa(sv2Headers,sv2),wiperAoa:aoa(wiperHeaders,wiper),controlRoster,headers:{...(current.headers||{}),sv2:sv2Headers,wiper:wiperHeaders},...(area==='referral'&&current.itac?.length?{independentSourceStatus:{...(current.independentSourceStatus||{}),itac:'Preserved separately; coverage has not been confirmed for this Opportunity snapshot.'}}:{}),teamTotals:{...emptyTeamTotalsDataset(area),fileName:'Monthly team totals with source provenance',headers:headers(teamRows),rows:teamRows,_sourceKey:`${area}_team_totals`,diagnostics:{controlTeamsInspected:teamRows.length,teamsWithNoExtractedRow:[]}}};
+  if(current.monthlyBundle){
+    const saved=current.monthlyBundle,previous=M.compile(saved).period;
+    const replaced=saved.opportunity?.canonical!==bundle.opportunity?.canonical||
+      saved.wipers.some(f=>!bundle.wipers.some(next=>next.canonical===f.canonical));
+    if(previous?previous.id!==out.period?.id:replaced){
+      const key=previous?.id||`loaded-${saved.importedAt||'unknown'}-${saved.opportunity?.id||'wipers'}`;
+      history[key]=M.clone(saved);
+    }
+  }
+  return {...current,fileName,monthlyBundle:M.clone(bundle),monthlySelection:selection,monthlyHistory:history,monthlySummary:{period:out.period,undated:out.undated,importedAt:bundle.importedAt||'',partial:out.partial,wipersOnly:!!out.wipersOnly,issues:out.issues.length,files:bundle.wipers.map(f=>({id:f.id,name:f.name,importedAt:f.importedAt||'',assignments:f.assignments,replaces:f.replaces})),repCount:controlRoster.length,teamCount:teamRows.length,managerCount:out.managers?.length||0,unclassifiedCount:out.reps.filter(r=>r.area==='unclassified').length},sv2,wiper,sv2Aoa:aoa(sv2Headers,sv2),wiperAoa:aoa(wiperHeaders,wiper),controlRoster,headers:{...(current.headers||{}),sv2:sv2Headers,wiper:wiperHeaders},...(area==='referral'&&current.itac?.length?{independentSourceStatus:{...(current.independentSourceStatus||{}),itac:'Preserved separately; coverage has not been confirmed for this Opportunity snapshot.'}}:{}),teamTotals:{...emptyTeamTotalsDataset(area),fileName:'Monthly team totals with source provenance',headers:headers(teamRows),rows:teamRows,_sourceKey:`${area}_team_totals`,diagnostics:{controlTeamsInspected:teamRows.length,teamsWithNoExtractedRow:[]}}};
 }
 function restoreMonthlyBundles(data){
   if(!window.CoachToolsMonthly)return;
@@ -54,12 +62,19 @@ function applyMonthlyBundleInStage(bundle,onlyArea,selection=null,options={}){
   return true;
 }
 async function commitMonthlyBundle(bundle,options={}){
-  if(!bundle?.opportunity&&!window.CoachToolsMonthly.referralWipersOnly(bundle))throw new Error('Choose an Opportunity file, or choose Referral to save Wiper files on their own.');
+  if(!bundle?.opportunity&&!bundle?.wipers?.length)throw new Error('Choose a KPI or Wipers file.');
   if(options.throwOnFailure&&(state.activeImportJob||state.centralSyncStageActive||state.importCacheLoading||state.startup?.running))throw new Error('All-Star is still loading or saving data. Your files are retained; try Save monthly data again when it finishes.');
   const areas=monthlyBundleAreas(bundle);
   const source=areas.length===2?'monthly':areas[0];
   let failure;
-  const ok=await runAllStarImport(source,{name:window.CoachToolsMonthly.bundleName(bundle),size:0},{...options,label:'Monthly export bundle',onError:error=>{failure=error;options.onError?.(error);}},async()=>applyMonthlyBundleInStage(bundle));
+  const ok=await runAllStarImport(source,{name:window.CoachToolsMonthly.bundleName(bundle),size:0},{
+    ...options,label:'Monthly export bundle',
+    onCommitted:job=>{
+      rebuildTeams({mutateRows:false});
+      return options.onCommitted?.(job);
+    },
+    onError:error=>{failure=error;options.onError?.(error);}
+  },async()=>applyMonthlyBundleInStage(bundle));
   if(ok)renderMonthlyImportSummary();
   else if(options.throwOnFailure)throw failure||new Error('Monthly data was not saved. Your selected files are retained; please retry.');
   return ok;
@@ -69,7 +84,9 @@ async function monthlyFileRoute(area,file,options={}){
   if(options.monthlyBundle)return {handled:true,result:await commitMonthlyBundle(options.monthlyBundle,options)};
   const wb=options.workbook||await readFileWorkbook(file);
   if(wb.__monthlyBundle)return {handled:true,result:await commitMonthlyBundle(wb.__monthlyBundle,options)};
-  const sn=(wb.SheetNames||[]).find(sn=>window.CoachToolsMonthly.detect(sheetAoa(wb,sn)));
+  const M=window.CoachToolsMonthly,sheets=wb.SheetNames||[];
+  const sn=sheets.find(sn=>M.detect(sheetAoa(wb,sn)))||
+    (M.fileKind(file.name)&&sheets.find(sn=>sheetAoa(wb,sn).some(r=>r.some(M.display))));
   if(!sn)return {handled:false,workbook:wb};
   const src=window.CoachToolsMonthly.source(sheetAoa(wb,sn),file.name);
   const current=state.data[area]?.monthlyBundle;
@@ -86,9 +103,9 @@ async function openMonthlyImport(area='mixed',readOnly=false,period=''){
 function renderMonthlyImportSummary(){
   const node=el('monthlyImportSummary');if(!node)return;
   const lines=[];
-  for(const area of ['retail','referral']){const d=state.data[area],s=d.monthlySummary;if(!d.monthlyBundle||!s)continue;lines.push(`${area==='retail'?'Monthly Retail':'Monthly Referral'}: ${monthlyImportLabel(s)} · ${s.repCount} reps / ${s.teamCount} teams · ${s.managerCount||0} manager groups · ${s.files.length} Wiper files${s.wipersOnly?' · Wipers only; Opportunity optional':''} · ${s.partial?'PARTIAL — review missing data':'loaded records complete'}`);}
+  for(const area of ['retail','referral']){const d=state.data[area],s=d.monthlySummary;if(!d.monthlyBundle||!s)continue;lines.push(`${area==='retail'?'Monthly Retail':'Monthly Referral'}: ${monthlyImportLabel(s)} · ${s.repCount} reps / ${s.teamCount} teams · ${s.managerCount||0} manager groups · ${s.files.length} Wiper files${s.wipersOnly?' · Wipers only':''} · ${s.partial?'PARTIAL — review missing data':'loaded records complete'}`);}
   if(state.data.referral.independentSourceStatus?.itac)lines.push('ITAC: '+state.data.referral.independentSourceStatus.itac);
-  node.textContent=lines.join(' | ')||'Upload Opportunity and Wiper exports here. Existing monthly Excel workbooks remain available under individual uploads.';
+  node.textContent=lines.join(' | ')||'Choose Retail or Referral to import monthly scorecards.';
   const banner=el('monthlyCompleteness');if(banner){banner.hidden=!lines.length;banner.textContent=lines.join(' | ');}
   const history=el('monthlyHistory');if(history){history.replaceChildren();for(const area of ['retail','referral'])for(const [key,bundle] of Object.entries(state.data[area]?.monthlyHistory||{})){const btn=document.createElement('button');btn.type='button';const dates=String(key).match(/^(\d{4}-\d{2}-\d{2})_(\d{4}-\d{2}-\d{2})$/),period=bundle.reportingSummary?.period||bundle.period||(dates?{start:dates[1],end:dates[2]}:null);btn.textContent=`${area} ${monthlyImportLabel({undated:bundle.dateMode==='undated',importedAt:bundle.importedAt,period})}`;btn.onclick=()=>openMonthlyImport(area,true,key);history.append(btn);}}
 }

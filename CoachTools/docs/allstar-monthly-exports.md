@@ -1,14 +1,24 @@
-# All-Star monthly Opportunity, Wiper and Metrics workflow
+# All-Star monthly scorecards
 
-Use Upload Retail monthly exports or Upload Referral monthly exports, then select
-one Opportunity export and one or more Wiper exports for Retail. Referral can
-save Wiper exports alone: representative names and coaches in those files build
-its roster, with no Opportunity or Manager data required. Appointments and
-opportunities remain unavailable (N/A), while Wiper counts and rates work in
-representative, coach and manager-group reports. Valid Wiper-only Referral data
-does not become partial just because optional Opportunity data is absent. The
-Category selector beside Add Opportunity / Wiper files keeps separate file lists
-and unsaved drafts for Retail and Referral. Save applies only the selected category.
+In **Update Data**, select **Choose KPI or Wipers exports** under Retail or
+Referral. Use **Auto-detect files** to select one or both scorecards together.
+The importer recognizes KPI Export and Wipers Export in longer filenames and
+also checks worksheet headers. Use **Choose files manually** to put a differently
+named file in either slot. Check the representative and team counts and save.
+
+Only representative names are required for either roster. If prompted, choose
+the representative column by its Excel letter, header and sample value. Use
+**Change columns** to correct a selection or the first data row. Coaches and
+managers are optional. A missing coach is filled when the selected files agree
+on one coach for that name. Otherwise the rep stays under Unassigned Coach.
+Missing measurements stay unavailable. Selecting Wipers alone on a fresh
+category builds a roster without appointment or opportunity data.
+
+The Category selector keeps separate file lists and unsaved drafts for Retail
+and Referral. Saving updates only the selected category. A new Wipers scorecard
+replaces that category's previous Wipers snapshot when saved. Choose multiple
+Wipers files in the same update to combine their activity. Removing a file from
+the draft has no effect on saved data until you save.
 The same representative, coach or report label can appear in both categories;
 duplicate detection and conflicting-overlap checks run within each category.
 Explicit categories retain all imported teams in the chosen category, including
@@ -26,6 +36,19 @@ leaves the previous committed data intact. Legacy monthly workbooks and older
 monthly bundles retain their supported paths.
 
 ## Source hierarchy and totals
+
+The KPI scorecard uses Manager, Coach, Representative and Fiscal Period before
+the measures. Those four headings may be blank. Wipers uses COACH_FULL_NAME
+and EMPLOYEE_FULL_NAME with Wipers Accepted VAPs and Wipers Offered VAPs.
+In grouped exports the importer carries each coach down to their representatives
+and resets the coach at each new manager. Grand totals and subtotals never
+become representatives. Consumer fields supply Cash metrics. ITAC, Email,
+SMS and the three appointment segments are available in monthly statistics.
+
+If several rows in one scorecard have the same coach, representative name and
+period, they remain distinct. Uncertain Wiper matches contribute to team counts
+and stay out of individual rankings until assigned under **Missing or unmatched
+data**. Row position does not establish a match.
 
 The Opportunity importer recognizes the three-row segment header and leading
 Manager → Coach → Representative → Fiscal Period hierarchy, as well as the old
@@ -77,7 +100,7 @@ is sufficient to assign activity, save monthly data and run coach/representative
 reports. Missing managers never block save or report runs. Mapped manager counts plus unassigned
 counts equal overall included Wiper counts. Missing representative coverage is
 shown at manager level. All Wiper rates use summed accepted / offered counts.
-Repeated Opportunity detail with identical counts is counted once even when only
+Repeated legacy Opportunity detail with identical counts is counted once even when only
 its optional manager differs. Conflicting managers remain a warning; conflicting
 performance counts still require correction.
 
@@ -100,9 +123,9 @@ Metrics and Research expose Monthly Opportunity — All Areas and Monthly Wipers
 All Areas, including unresolved records. Imported Manager and Area fields support
 filtering/grouping. Mixed bundles stored in both monthly areas are deduplicated;
 independent Retail and Referral records remain separate even with identical sources.
-Wiper-only Referral records appear in Monthly Wipers — All Areas; they do not
-create Opportunity records in Monthly Opportunity — All Areas. Later Wiper files
-remain additive, and adding an optional Opportunity file keeps existing Wipers.
+Wiper-only records appear in Monthly Wipers - All Areas and stay out of Monthly
+Opportunity - All Areas. Legacy weekly Wiper files remain additive. Adding the
+first KPI file keeps existing Wipers.
 Additional segment-qualified fields become available automatically. Previously
 loaded independent ITAC data remains stored separately, with a visible warning
 that its coverage has not been confirmed for the new Opportunity snapshot; it is

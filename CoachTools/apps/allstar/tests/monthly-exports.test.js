@@ -117,7 +117,7 @@ async function categoryIsolationTest(){
  let reload,central;
  try{
   let pending=h.run('openMonthlyImport("retail")');
-  assert.equal(doc.getElementById('monthlyUploadArea').value,'retail');assert.match(doc.getElementById('monthlyImportReview').textContent,/Add Retail Opportunity \/ Wiper files/);
+  assert.equal(doc.getElementById('monthlyUploadArea').value,'retail');assert.match(doc.getElementById('monthlyImportReview').textContent,/Choose KPI Export, Wipers Export or both/);
   await upload([w,op]);assert.equal(doc.getElementById('monthlyApply').disabled,false);assert.match(doc.getElementById('monthlyRepPreview').textContent,/Wiper Only/);
   switchArea('referral');assert.equal(doc.getElementById('monthlyApply').disabled,true,'switching to a fresh category must not reuse Retail files');
   await upload([op,w]);assert.equal(doc.getElementById('monthlyApply').disabled,false);assert.match(doc.getElementById('monthlyApply').textContent,/Referral/);
@@ -158,9 +158,20 @@ async function referralWipersOnlyTest(){
  const fresh=()=>M.forArea(M.create('referral'),'referral'),b=M.add(M.add(fresh(),first).bundle,second).bundle,out=M.compile(b);
  assert.equal(b.opportunity,null);assert.equal(out.canApply,true);assert.equal(out.wipersOnly,true);assert.equal(out.partial,false,'optional Opportunity data must not mark valid Wiper-only data incomplete');assert.equal(out.reps.length,3);assert.equal(out.teams.length,2);assert.equal(out.overall.wiper.accepted,11);assert.equal(out.overall.wiper.offered,40);assert.ok(out.reps.every(r=>r.area==='referral'&&!r.hasOpportunity&&M.SEGMENTS.every(s=>r.segments[s].opportunities===null&&r.segments[s].appointments===null)));
  assert.equal(M.toDataset(b,'referral').meta.monthlyWipersOnly,true);assert.equal(M.compile(fresh()).canApply,false);
- for(const row of [['9/6/2026','','Rep',1,2],['9/6/2026','Coach','',1,2],['9/6/2026','Coach','Rep',3,2]]){const invalid=M.compile(M.add(fresh(),M.source([header,row],'unusable.csv')).bundle);assert.equal(invalid.canApply,false);assert.ok(invalid.issues.some(i=>i.code==='wiper-roster-required'));}
- assert.equal(M.compile(M.add(fresh(),wiper('9/6/2026',[['Rep',1,2]])).bundle).canApply,false,'names without coaches cannot establish a Wiper-only roster');
- for(const area of ['retail','mixed']){const other=M.clone(b);other.scope=area;if(area==='retail')other.uploadArea=area;else delete other.uploadArea;assert.equal(M.compile(other).canApply,false,'Opportunity remains required outside Referral');}
+ const withoutNames=M.compile(M.add(fresh(),M.source([header,['9/6/2026','Coach','',1,2]],'nameless.csv')).bundle);
+ assert.equal(withoutNames.canApply,false,'a subtotal or anonymous count cannot establish a roster');
+ for(const area of ['retail','referral']){
+  const category=M.forArea(M.create(area),area);
+  for(const file of [wiper('9/6/2026',[['Rep',1,2]]),M.source([header,['9/6/2026','','Rep',1,2]],'no-coach.csv')]){
+   const result=M.compile(M.add(category,file).bundle);
+   assert.equal(result.canApply,true);assert.equal(result.reps[0].coach,'Unassigned Coach');assert.equal(result.reps[0].area,area);
+  }
+  const invalid=M.compile(M.add(category,M.source([header,['9/6/2026','Coach','Rep',3,2]],'invalid-counts.csv')).bundle);
+  assert.equal(invalid.canApply,true,'unavailable counts do not remove a named rep');
+  assert.equal(invalid.reps[0].wiper.accepted,null);assert.ok(invalid.issues.some(i=>i.code==='invalid-wiper'));
+ }
+ const mixed=M.clone(b);mixed.scope='mixed';delete mixed.uploadArea;
+ assert.equal(M.compile(mixed).canApply,false,'automatic area selection still needs KPI data');
  const conflict=M.source([header,['9/6/2026','Referral Coach A','Shared Rep',9,10]],'correction.csv'),blocked=M.add(b,conflict).bundle;
  assert.equal(M.compile(blocked).canApply,false);blocked.wipers.at(-1).replaces=first.id;assert.equal(M.compile(blocked).canApply,true);
  const h=harness();let reload,central;
@@ -174,7 +185,7 @@ async function referralWipersOnlyTest(){
   let staged=h.run('window.CoachToolsMonthlyReview.review({bundle:window.CoachToolsMonthly.create("mixed"),sources:incomingWipers})');assert.equal(doc.getElementById('monthlyApply').disabled,true);
   const category=doc.getElementById('monthlyUploadArea');category.value='referral';category.onchange();assert.equal(doc.getElementById('monthlyApply').disabled,false,'incoming Wipers can be routed to Referral without adding an Opportunity');
   await doc.getElementById('monthlyApply').onclick();assert.equal((await staged).opportunity,null);
-  let pending=h.run('openMonthlyImport("referral")');await upload([second,first]);assert.equal(doc.getElementById('monthlyApply').disabled,false);assert.match(doc.getElementById('monthlyImportReview').textContent,/Opportunity optional/);assert.match(doc.getElementById('monthlyRepPreview').textContent,/Shared Rep/);assert.match(doc.getElementById('monthlyRepPreview').textContent,/N\/A/);
+  let pending=h.run('openMonthlyImport("referral")');await upload([second,first]);assert.equal(doc.getElementById('monthlyApply').disabled,false);assert.match(doc.getElementById('monthlyImportReview').textContent,/Choose KPI Export, Wipers Export or both/);assert.match(doc.getElementById('monthlyRepPreview').textContent,/Shared Rep/);assert.match(doc.getElementById('monthlyRepPreview').textContent,/N\/A/);
   await doc.getElementById('monthlyApply').onclick();const saved=await pending;assert.equal(saved.opportunity,null);assert.equal(h.run('JSON.stringify(state.data.retail)'),retailBefore);assert.equal(h.run('state.data.referral.controlRoster.length'),3);assert.equal(h.run('state.data.referral.controlRoster.every(r=>r.sheetName==="Monthly Wipers")'),true);assert.equal(h.run('state.data.referral.monthlySummary.wipersOnly'),true);assert.equal(h.run('state.data.referral.monthlySummary.partial'),false);
   assert.equal(h.run('monthlySourceRows("monthly_opportunity").filter(r=>r._sourceArea==="referral").length'),0);assert.equal(h.run('monthlySourceRows("monthly_wiper").filter(r=>r._sourceArea==="referral").length'),3);
   h.run('openMonthlyManagerReport()');assert.match(doc.getElementById('monthlyManagerReport').textContent,/referral-week-one.csv/);doc.querySelector('[data-monthly-close]').click();
@@ -189,6 +200,137 @@ async function referralWipersOnlyTest(){
   assert.equal(await h.run('commitMonthlyBundle(withOp)'),true);assert.equal(h.run('state.data.referral.wiper.reduce((n,r)=>n+r.Accepted,0)'),11);assert.equal(h.run('Object.values(state.data.referral.monthlyHistory)[0].opportunity'),null);assert.equal(h.run('JSON.stringify(state.data.retail)'),retailBefore);
   console.log('PASS Referral Wipers-only picker/save, source-owned roster, unavailable Opportunity fields, reports, duplicate/correction checks, reload, central sync and optional Opportunity history');
  }finally{h.stop();reload?.stop();central?.stop();}
+}
+function scorecardIdentityTest(){
+ const fresh=()=>M.forArea(M.create('retail'),'retail');
+ const namesOnly=M.source([['Representative'],['Taylor']], 'KPI Export(4).xlsx');
+ assert.equal(M.compile(M.add(fresh(),namesOnly).bundle).reps[0].coach,'Unassigned Coach');
+ assert.equal(M.fileKind('December_KPI-EXPORT(1).xlsx'),'opportunity');
+ assert.equal(M.fileKind('2026 Wipers Export copy.xlsx'),'wiper');
+ const unmapped=M.source([['Contact'],['Taylor']], 'KPI Export.xlsx');
+ assert.equal(unmapped.mappingRequired,true);
+ assert.equal(M.compile(M.add(fresh(),unmapped).bundle).canApply,false);
+ const rates=M.source([['Rep','Consumer AR'],['Taylor','48%']], 'KPI.xlsx');
+ const wiperRate=M.source([['Rep','Wipers Acceptance Rate'],['Taylor',.25]], 'Wipers.xlsx');
+ const only=M.compile(M.add(M.add(fresh(),rates).bundle,wiperRate).bundle).reps[0];
+ assert.equal(M.stats(only,true)['Cash Appointment Rate'],48);
+ assert.equal(M.wipers(only)['Wiper Rate'],25);
+ assert.equal(only.wiper.offered,null);
+
+ const kpi=M.source([['','','','','Appt Rate','Consumer Appointments','Consumer Opportunities'],
+   ['Manager A','Total','Total','Total','40%',4,10],['','Oak','Total','Total','40%',4,10],
+   ['','','Sam','Fiscal MTD','50%',2,4],['','','Sam','Fiscal MTD','33.3%',2,6],
+   ['Manager B','Total','Total','Total','70%',7,10],['','Pine','Total','Total','70%',7,10],
+   ['','','Sam','Fiscal MTD','70%',7,10]],'custom.xlsx');
+ const wipers=M.source([['COACH_FULL_NAME','EMPLOYEE_FULL_NAME','Wipers Accepted VAPs','Wipers Offered VAPs'],
+   ['Oak','Total',4,10],['','Sam',1,3],['','Sam',3,7],['Pine','Total',2,9],['','Sam',2,9]],'renamed.xlsx');
+ const both=M.add(M.add(fresh(),kpi).bundle,wipers).bundle;
+ const out=M.compile(both),roster=out.reps.filter(r=>r.ranked);
+ assert.equal(out.canApply,true);assert.equal(new Set(roster.map(r=>r.id)).size,3);
+ assert.deepEqual(roster.map(r=>[r.coach,r.manager,r.wiper.accepted]),[['Oak','Manager A',null],['Oak','Manager A',null],['Pine','Manager B',2]]);
+ assert.equal(out.overall.wiper.accepted,6);assert.equal(out.overall.wiper.offered,19);
+ const ambiguous=out.issues.filter(i=>i.code==='ambiguous-scorecard');
+ assert.equal(ambiguous.length,2);
+ both.allocations[ambiguous[0].contributionId]={repId:roster[1].id,reason:'Confirmed'};
+ const assigned=M.compile(both);
+ assert.equal(assigned.reps.find(r=>r.id===roster[1].id).wiper.accepted,1);
+ assert.equal(assigned.overall.wiper.accepted,6);
+ console.log('PASS Scorecard names only, rate-only fields, manager transitions and repeated names without positional matching');
+}
+async function scorecardIntakeTest(){
+ const h=harness(),doc=h.context.document;
+ let reload;
+ function workbook(name,rows){
+  const book=XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(book,XLSX.utils.aoa_to_sheet(rows),'Sheet 1');
+  const bytes=XLSX.write(book,{type:'array',bookType:'xlsx'});
+  return {name,arrayBuffer:async()=>bytes.slice(0)};
+ }
+ const pick=async(id,...files)=>{
+  const picker=doc.getElementById(id);
+  assert.equal(picker.dataset.coachtoolsAutoImport,'false','monthly pickers must not also start batch import');
+  Object.defineProperty(picker,'files',{configurable:true,value:files});
+  await picker.onchange();
+ };
+ const save=async pending=>{
+  const apply=doc.getElementById('monthlyApply');
+  assert.equal(apply.disabled,false,doc.querySelector('#monthlyImportReview [role=status]').textContent);
+  await apply.onclick();
+  assert.equal(doc.getElementById('monthlyImportReview'),null,JSON.stringify(h.errors));
+  return pending;
+ };
+ const kpiHeaders=['Appt Rate','Commercial Appointment Rate','Commercial Appointments','Commercial Opportunities',
+  'Consumer Appointment Rate','Consumer Appointments','Consumer Opportunities','ITAC ACCEPTED','ITAC OFFERED','ITAC Rate',
+  'Insurance Appointment Rate','Insurance Appointments','Insurance Opportunities','Email Accepted','Email Opportunities','Email Rate',
+  'SMS Accepted','SMS Opportunities','SMS Rate'];
+ const metrics=['75%','100%',1,1,'50%',1,2,3,4,'75%','100%',1,1,2,2,'100%',1,4,'25%'];
+ const kpi=workbook('Scorecard KPI Export(1).xlsx',[
+  ['Monthly scorecard'],['','','','','',...kpiHeaders],
+  ['','Grand Total','Total','Total','Total',...metrics],
+  ['','Manager North','Total','Total','Total',...metrics],
+  ['','','Team Lake','Total','Total',...metrics],
+  ['','','','Alex Blue','Fiscal MTD (2026-11-29 – 2026-12-14)',...metrics]
+ ]);
+ const wipers=workbook('Scorecard Wipers Export(1).xlsx',[
+  ['','COACH_FULL_NAME','EMPLOYEE_FULL_NAME','Wipers Accepted VAPs','Wipers Offered VAPs','Wipers Acceptance Rate'],
+  ['','Grand Total','Total',2,5,'40%'],['','Team Lake','Total',2,5,'40%'],['','','Alex Blue',2,5,'40%']
+ ]);
+ try{
+  h.run('window.XLSX=XLSX;');
+  vm.runInContext(fs.readFileSync(path.join(root,'../../shared/coachtools-monthly-review.js'),'utf8'),h.context);
+  let pending=h.run('openMonthlyImport("retail")');
+  await pick('monthlyFiles',wipers);
+  assert.equal((await save(pending)).opportunity,null,'Retail can start with Wipers only');
+  assert.equal(h.run('state.data.retail.controlRoster[0]._team'),'Team Lake');
+  pending=h.run('openMonthlyImport("retail")');
+  await pick('monthlyFiles',wipers,kpi);
+  const saved=await save(pending);
+  assert.equal(saved.opportunity.name,kpi.name);assert.equal(saved.wipers.length,1);
+  const retail=h.run('state.data.retail');
+  assert.deepEqual(Array.from(retail.controlRoster,r=>[r._rep,r._team,r._manager]),[['Alex Blue','Team Lake','Manager North']]);
+  assert.equal(retail.sv2[0]['Cash Appointment Rate'],50);assert.equal(retail.sv2[0]['SMS Rate'],25);
+  assert.equal(retail.wiper[0].Accepted,2);assert.equal(retail.wiper[0].Offered,5);
+  assert.equal(retail.teamTotals.rows[0].Accepted,2,'summary rows and reselected files are not additional activity');
+
+  // A manually chosen slot wins over its filename. A custom identity column
+  // should not require a manager, a period or a full set of metrics.
+  pending=h.run('openMonthlyImport("referral")');
+  await pick('monthlyKpiFile',workbook('Wipers Export.xlsx',[
+   ['Desk code','Contact owner','Consumer Appointments','Consumer Opportunities'],['West','Alex Blue',4,10]
+  ]));
+  const rep=doc.querySelector('[data-monthly-column="name"]');
+  assert.ok(rep,'a custom rep column is selectable');
+  rep.value='1';rep.onchange();
+  [...doc.querySelectorAll('#monthlyImportReview button')].find(b=>b.textContent==='Apply columns').click();
+  assert.equal(doc.getElementById('monthlyApply').disabled,false,'a KPI file with just names and optional measures is sufficient');
+  await pick('monthlyWiperFiles',workbook('other.xlsx',[
+   ['Coach','Representative','Wipers Accepted VAPs','Wipers Offered VAPs'],['Team Hill','Alex Blue',1,3]
+  ]));
+  const referral=await save(pending);
+  assert.equal(referral.opportunity.mapping.name,1);
+  assert.equal(referral.wipers[0].name,'other.xlsx');
+  reload=harness(h.db,h.storage);
+  await reload.run('loadImportedDataFromIndexedDB({deferRender:true})');
+  for(const [area,team,apps,accepted] of [['retail','Team Lake',1,2],['referral','Team Hill',4,1]]){
+   const data=reload.run('state.data.'+area);
+   assert.deepEqual(Array.from(data.controlRoster,r=>[r.sourceArea,r._rep,r._team]),[[area,'Alex Blue',team]]);
+   assert.equal(data.sv2[0]['Cash Apps'],apps);assert.equal(data.wiper[0].Accepted,accepted);
+  }
+  pending=h.run('openMonthlyImport("retail")');
+  const nextWipers=workbook('Wipers Export (2).xlsx',[
+   ['Coach','Rep','Wipers Accepted VAPs','Wipers Offered VAPs'],['New Team','New Rep',3,8]
+  ]);
+  await pick('monthlyFiles',nextWipers);
+  await pick('monthlyFiles',workbook('KPI Export (2).xlsx',[
+   ['Coach','Rep','Fiscal Period','Consumer Apps','Consumer Opps'],['New Team','New Rep','Next month',2,10]
+  ]));
+  await save(pending);
+  assert.deepEqual(Array.from(h.run('state.data.retail.teamTotals.rows'),r=>[r._team,r.Accepted]),[['New Team',3]]);
+  assert.equal(h.run('runTeamNames().includes("Team Lake")'),false);
+  assert.equal(h.run('runTeamNames().includes("Team Hill")'),true);
+  assert.equal(h.run('runTeamNames().includes("New Team")'),true);
+  console.log('PASS Scorecard XLSX auto and manual intake, independent rosters, refresh and saved column choices');
+ }finally{h.stop();reload?.stop();}
 }
 async function optionalManagerIntakeTest(){
  const fixture=require('./fixtures/monthly-hierarchy.js'),h=harness();
@@ -311,6 +453,8 @@ async function optionalManagerIntakeTest(){
  console.log('PASS sub-one-percent rates, new shared monthly updates, transfers and half-saved shared bundle rollback');
  for(const x of [h,reload,retained,mixed,central])x.stop();
  await categoryIsolationTest();
+ scorecardIdentityTest();
+ await scorecardIntakeTest();
  await optionalManagerIntakeTest();
  await referralWipersOnlyTest();
 })().catch(e=>{console.error(e);process.exitCode=1;});
