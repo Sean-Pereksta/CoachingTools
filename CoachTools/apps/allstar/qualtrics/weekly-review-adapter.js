@@ -75,7 +75,7 @@
     const byId=new Map(reports.map(r=>[r.id,r]));
     for(const file of state.dashboardFiles){
       if(file.status==='error'||!file.rows?.length)continue;
-      const {reviewRules}=reportIdentity(file.workbookName||file.fileName,file.sheetName,file.multi,file.excel,reports);
+      const {reviewRules}=reportIdentity(file.workbookName||file.fileName,file.sheetName,file.multi,file.excel,reports,file);
       const ids=new Set(reviewRules.map(r=>r.id));
       const assigned=byId.get(file.ruleId);
       if(assigned&&!QScore.active(assigned))ids.add(assigned.id);

@@ -555,7 +555,7 @@
         <button id="runMultiTab" class="runModeTab" type="button" role="tab" aria-selected="false">Multi</button>
       </div>
       <div id="allstarRunPanel">
-      <div class="row" style="align-items:center"><button id="executeRunBtn" class="green" type="button">Run report</button><button id="recentRunsBtn" type="button">Recent runs</button><span id="reportStage" role="status" aria-live="polite"></span><button id="reportCancel" type="button" hidden>Cancel run</button></div>
+      <div class="row" style="align-items:center"><button id="executeRunBtn" class="green" type="button">Run</button><button id="executeRunExportBtn" class="dark" type="button" title="Run and download a PDF for each report">Run &amp; Export</button><button id="recentRunsBtn" type="button">Recent runs</button><span id="reportStage" role="status" aria-live="polite"></span><button id="reportCancel" type="button" hidden>Cancel run</button></div>
       <div class="grid3">
         <div class="field"><label for="runModelSelect">Model</label><select id="runModelSelect"></select></div>
         <div class="field"><label for="runStartDate">Period start</label><input id="runStartDate" type="date"></div>
@@ -601,8 +601,8 @@
         <div class="runPanelTitle"><span>Organizations to Run Separately</span><span id="multiRunOrgBadge" class="teamCount">0 selected</span></div>
         <div class="teamPickerBar"><input id="multiRunOrgSearch" placeholder="Search organizations..."><button id="multiRunSelectVisibleBtn" class="green" type="button">Select Visible</button><button id="multiRunClearBtn" class="gray" type="button">Clear</button></div>
         <div id="multiRunOrgGrid" class="multiRunGrid"></div>
-        <div id="multiReportStatus" aria-live="polite"></div><div id="multiRunSummary" class="multiRunSummary">Choose two or more organizations. Every organization will use the same model, dates, view, QA settings, no-score setting, and saved PDF options.</div>
-        <div class="hint">Multi runs are sequential: generate → export PDF → generate → export PDF. Each PDF filename starts with its organization name.</div>
+        <div id="multiReportStatus" aria-live="polite"></div><div id="multiRunSummary" class="multiRunSummary">Choose organizations to run with the same model and dates.</div>
+        <div class="hint">Run opens one tab per organization. Run &amp; Export also downloads a separate PDF for each organization.</div>
       </div>
       </div>
     </div>

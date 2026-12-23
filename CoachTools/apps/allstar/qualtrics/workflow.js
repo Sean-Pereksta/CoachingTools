@@ -34,9 +34,31 @@
     if(attachment.error) return {kind:'review',label:'! File Changed / Review Required'};
     return draftDirty||attachment.fingerprint!==fingerprint(rules)?{kind:'dirty',label:'● Unsaved Changes'}:{kind:'current',label:'✓ Up to Date'};
   }
+  // Keep "contains" semantics, including export IDs attached directly to a word.
+  const reportName=value=>String(value??'').normalize('NFKC').toLowerCase()
+    .replace(/[\u200b-\u200d\ufeff]/g,'').replace(/[\s_.\-\u2010-\u2015]+/g,' ').trim();
+  function nameIncludes(name,phrase){
+    const key=reportName(phrase);
+    return !!key&&reportName(name).includes(key);
+  }
   function matchingRules(name,rules){
-    const low=String(name||'').toLowerCase();
-    return rules.filter(rule=>!['statRule','statCount','coachingCorrective'].includes(rule.ruleType)&&rule.baseName&&low.includes(String(rule.baseName).toLowerCase()));
+    const value=reportName(name);
+    return rules.filter(rule=>{
+      if(['statRule','statCount','coachingCorrective'].includes(rule.ruleType))return false;
+      const key=reportName(rule.baseName);
+      return !!key&&value.includes(key);
+    });
+  }
+  function reportHeaderIssue(rule,headers){
+    const count=rule.ruleType==='headerCount';
+    const name=(count&&rule.countRule?.nameHeader)||rule.agentHeader;
+    const aliases=['agentname','associatename','representativename','repname','agent','representative','rep','csrname','name'];
+    if(!headers.includes(name)&&!headers.includes(rule.agentHeader)&&
+      !headers.some(h=>aliases.includes(String(h).toLowerCase().replace(/[^a-z0-9]/g,''))))
+      return 'Missing column: '+(name||'Agent Name');
+    if(!count&&rule.criteria&&(!Array.isArray(rule.criteria)||rule.criteria.some(c=>!c?.header)))return 'Check the saved column conditions';
+    const missing=!count&&(rule.criteria||[]).find(c=>!headers.includes(c.header));
+    return missing?'Missing column: '+missing.header:'';
   }
   const searchCache=new WeakMap();
   function invalidateSearch(rule){ searchCache.delete(rule); }
@@ -94,7 +116,7 @@
     const cell=value=>{ let text=String(value??''); if(/^[\s]*[=+@-]/.test(text)) text="'"+text; return '"'+text.replace(/"/g,'""')+'"'; };
     return '\ufeff'+[COACHING_NEEDS_COLUMNS,...(rows||[]).map(row=>COACHING_NEEDS_COLUMNS.map(column=>row[column]))].map(row=>row.map(cell).join(',')).join('\r\n');
   }
-  return {EMAIL_COLUMNS,EMAIL_BODY_COLUMNS,emailFields,fingerprint,rulesetStatus,matchingRules,matchesSearch,invalidateSearch,COACHING_NEEDS_COLUMNS,coachingNeedsRows,coachingNeedsCsv};
+  return {EMAIL_COLUMNS,EMAIL_BODY_COLUMNS,emailFields,fingerprint,rulesetStatus,nameIncludes,matchingRules,reportHeaderIssue,matchesSearch,invalidateSearch,COACHING_NEEDS_COLUMNS,coachingNeedsRows,coachingNeedsCsv};
 });
 
 /* Cross-workbook measures use percentage points internally. Index each selected sheet
@@ -150,12 +172,12 @@ globalThis.QScore=(()=>{
   function matches(m,f){
     if(!sourceReady(m))return false;
     const mode=sourceMode(m);
-    return (mode==='sheet'||norm(f.workbookName||f.fileName).includes(norm(m.book)))&&
-      (mode==='file'||(m.matchBy?norm(f.sheetName).includes(norm(m.sheet)):norm(f.sheetName)===norm(m.sheet)));
+    return (mode==='sheet'||QualtricsWorkflow.nameIncludes(f.workbookName||f.fileName,m.book))&&
+      (mode==='file'||(m.matchBy?QualtricsWorkflow.nameIncludes(f.sheetName,m.sheet):norm(f.sheetName)===norm(m.sheet)));
   }
   const uses=(m,f)=>matches(m,f)&&(!m.matchBy||!m.column||column(m,f)!=null);
   // Workbook intake asks for matches before any sheet headers have been read.
-  const mapped=(r,f)=>r.plan?.metrics?.some(m=>m.kind==='field'&&matches(m,f));
+  const mapped=(r,f)=>Array.isArray(r.plan?.metrics)&&r.plan.metrics.some(m=>m?.kind==='field'&&matches(m,f));
   const leaves=g=>g.items.flatMap(c=>c.items?leaves(c):[c]);
   function validCondition(c){
     if(!Object.hasOwn(operators,c.op))return false;
@@ -207,25 +229,42 @@ globalThis.QScore=(()=>{
     for(const m of p.metrics)if(m.kind==='formula'){refs.add(m.left);refs.add(m.right);}
     return p.metrics.filter(m=>!m.matchBy||refs.has(m.id));
   }
+  function fieldIssue(p,m,matched){
+    if(!sourceReady(m))return 'Enter the file or sheet name for '+m.name+'.';
+    if(!norm(m.column))return 'Choose a header for '+m.name+'.';
+    if(matched.some(f=>candidates(m,f).length>1))return 'Several headers contain “'+m.column+'”. Choose a full header.';
+    const tabs=matched.filter(f=>uses(m,f)).map(f=>layout(m,f));
+    if(!tabs.length)return matched.length?'Header not found: '+m.column:'Missing source for '+m.name;
+    if(!m.matchBy&&new Set(tabs.map(f=>f.sheetName)).size>1&&!m.sheet)return 'Choose a sheet for '+m.name;
+    const dated=p.windows&&m.range!=='all';
+    if(dated&&m.range==='custom'&&(!parseDate(m.from)||!parseDate(m.to)||m.from>m.to))return 'Check dates for '+m.name;
+    if(dated&&m.range==='days'&&!(+m.days>0))return 'Enter days for '+m.name;
+    if(m.matchBy&&tabs.some(f=>!repColumn(m,f)))return 'Check the representative header for '+m.name+' under Advanced settings.';
+    for(const key of [...(m.matchBy?[]:[m.column,m.agent]),...(dated?[m.date]:[])]){
+      if(!key||tabs.some(f=>!(f.headers||Object.keys(f.rows[0]||{})).includes(key)))return 'Check '+(key||'column')+' for '+m.name;
+    }
+    return '';
+  }
+  // The upload checklist uses the same active measures and checks as scoring.
+  function sourceChecks(plan,files){
+    return enabledMetrics(plan,true).filter(m=>m.kind==='field').map(m=>{
+      const matched=files.filter(f=>matches(m,f)),mode=sourceMode(m);
+      return {book:mode==='sheet'?'':m.book,sheet:mode==='file'?'':m.sheet,
+        column:m.column,headerRow:m.headerRow,problem:fieldIssue(plan,m,matched),
+        files:matched.filter(f=>uses(m,f))};
+    });
+  }
   function issue(p,files,scoring=true){
+    if(!Array.isArray(p.metrics)||p.metrics.some(m=>!m))return 'Check the saved measures.';
+    if((scoring||p.enabled)&&p.mode!=='points'&&!Array.isArray(p.filter?.items))return 'Complete the qualification conditions.';
+    if((scoring||p.enabled)&&p.mode!=='conditions'&&!Array.isArray(p.points))return 'Complete the point conditions and minimum.';
     const ids=new Set(),names=new Set(['score','firstname','coach']);
     for(const m of enabledMetrics(p,scoring||p.enabled)){
       if(!norm(m.name)||names.has(norm(m.name))||/[{}]/.test(m.name))return 'Use a distinct label for each measure.';
       names.add(norm(m.name));
       if(m.kind==='field'){
-        if(!sourceReady(m))return 'Enter the file or sheet name for '+m.name+'.';
-        if(!norm(m.column))return 'Choose a header for '+m.name+'.';
-        if(files.some(f=>matches(m,f)&&candidates(m,f).length>1))return 'Several headers contain “'+m.column+'”. Choose a full header.';
-        const tabs=files.filter(f=>uses(m,f)).map(f=>layout(m,f));
-        if(!tabs.length)return files.some(f=>matches(m,f))?'Header not found: '+m.column:'Missing source for '+m.name;
-        if(!m.matchBy&&new Set(tabs.map(f=>f.sheetName)).size>1&&!m.sheet)return 'Choose a sheet for '+m.name;
-        const dated=p.windows&&m.range!=='all';
-        if(dated&&m.range==='custom'&&(!parseDate(m.from)||!parseDate(m.to)||m.from>m.to))return 'Check dates for '+m.name;
-        if(dated&&m.range==='days'&&!(+m.days>0))return 'Enter days for '+m.name;
-        if(m.matchBy&&tabs.some(f=>!repColumn(m,f)))return 'Check the representative header for '+m.name+' under Advanced settings.';
-        for(const key of [...(m.matchBy?[]:[m.column,m.agent]),...(dated?[m.date]:[])]){
-          if(!key||tabs.some(f=>!(f.headers||Object.keys(f.rows[0]||{})).includes(key)))return 'Check '+(key||'column')+' for '+m.name;
-        }
+        const problem=fieldIssue(p,m,files.filter(f=>matches(m,f)));
+        if(problem)return problem;
       }else if(m.kind==='formula'&&(!ids.has(m.left)||(!ids.has(m.right)&&!m.constant)))return 'Choose earlier measures for '+m.name;
       ids.add(m.id);
     }
@@ -437,7 +476,7 @@ globalThis.QScore=(()=>{
       }
     }
   }
-  return {rawSheet,layout,candidates,headers,column,repColumn,operators,rangeOp,unary,sourceMode,sourceReady,validCondition,targetFor,inferPercent,leaves,trigger,apply,description,active,mapped,matches,issue,index,evaluate,compare,group,ordering,tiers,bucketInfo,number};
+  return {rawSheet,layout,candidates,headers,column,repColumn,operators,rangeOp,unary,sourceMode,sourceReady,validCondition,targetFor,inferPercent,leaves,trigger,apply,description,active,mapped,matches,sourceChecks,issue,index,evaluate,compare,group,ordering,tiers,bucketInfo,number};
 })();
 
 // One draft, rendered next to the matching, placement and message settings it extends.

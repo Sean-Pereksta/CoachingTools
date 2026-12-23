@@ -236,7 +236,7 @@ function renderRunWorkflow({openDetails=false}={}){
     });
   }
   const details=el('runPreflightDetails'); if(details){ details.innerHTML=`<div class="dependencySummary"><strong>Uses</strong><span>${result.requiredSources.length?result.requiredSources.map(s=>esc(labelSource(s))).join(' · '):'No imported sources required'}</span></div><div class="checkResultList">${diagnosticRowsHtml(result.diagnostics)}</div>`; if(openDetails) details.classList.remove('hidden'); }
-  if(els.executeRunBtn) els.executeRunBtn.disabled=!!result.counts.blocking||!!state.multiRunActive||!!activeReportJob;
+  setReportButtonsBusy(!!result.counts.blocking||!!state.multiRunActive||!!activeReportJob);
   state.lastRunPreflight=result; return result;
 }
 
@@ -491,7 +491,7 @@ buildRun=async function(runRequest={}){
   if(runRequest instanceof Event) runRequest={};
   const settings=runRequest.settings||{...captureRunExecutionSettings(),reportNote:el('runReportNote')?.value||''}, model=findModel(settings.modelId||els.runModelSelect?.value), preflight=runPreflight(model,settings);
   if(preflight.counts.blocking){ renderRunWorkflow({openDetails:true}); if(runRequest.rethrow) throw new Error('Run Preflight found blocking problems.'); alert('Run Preflight found blocking problems. Open View Details to resolve them.'); return null; }
-  const report=await workflowBaseBuildRun({...runRequest,settings}); if(report&&report.model){ try{ await saveCompletedReport(report,settings,runPreflight(model,settings)); }catch(error){ console.warn('[Saved Reports] Snapshot could not be stored',error); } injectCompletedReportActions(); } return report;
+  const report=await workflowBaseBuildRun({...runRequest,settings}); if(report&&report.model){ try{ await saveCompletedReport(report,settings,runPreflight(model,settings)); }catch(error){ console.warn('[Saved Reports] Snapshot could not be stored',error); } if(!runRequest.background)injectCompletedReportActions(); } return report;
 };
 
 workflowBindUi();

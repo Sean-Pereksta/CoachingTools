@@ -200,4 +200,49 @@ run(`
   assert.equal(current().recentMatchedDate,'');
   assert.match(current().recentReason,/missing its event date/);
   console.log('Weekly Review passed 246-rep coverage, dated checklist and coaching alternatives, phrase evidence, source gaps, valid zero and identity joins.');
+  run(read('weekly-review-flow.js'));
+  run(`
+    const field=(id,book,column)=>({kind:'field',id,name:id,matchBy:'file',book,column,agg:'last',agent:'Agent Name'});
+    const measures=[field('cash','View Insurance','Offers'),field('pay','Afterpay Misinformation','Issues')];
+    const plan={enabled:true,autoTarget:true,limit:'',mode:'conditions',metrics:measures,
+      filter:{logic:'and',items:measures.map(m=>({metric:m.id,op:'gt',value:0}))}};
+    const upload=(fileName,data)=>({fileName,rows:[{'Agent Name':'Morgan Reed','Employee ID':'R01',...data}]});
+    state.rules=[
+      normalizeRule({id:'ok',title:'Cash only',baseName:'View Insurance',criteria:[{header:'Offers',operator:'gt',value:'0'}]}),
+      normalizeRule({id:'join',title:'Joined',plan}),
+      normalizeRule({id:'bad',title:'Wrong header',baseName:'View Insurance',criteria:[{header:'Not present'}]}),
+      normalizeRule({id:'missing',title:'Unavailable QA',ruleType:'statRule',statRule:{metric:'callQuality'}})
+    ];
+    state.selectedOtherRuleIds=new Set(['missing']);
+    state.masterRows.qa=[];state.keySlotInfo={};
+    state.dashboardFiles=[upload('View_Insurance Cash Offers 5Ac7.xlsx',{Offers:7})];
+  `);
+  run("individualRuleSelection().add('ok').add('join')");
+  const messageIds=()=>Array.from(run('individualSelectedRules(state.dashboardFiles)'),r=>r.id);
+  assert.deepEqual(messageIds(),['ok']);
+  const ready=()=>Array.from(run('WeeklyFlow.selection().ids'));
+  assert.deepEqual(ready(),['ok']);
+  assert.deepEqual(Array.from(run('WeeklyFlow.reportSheets()'),f=>f.ruleId),['ok']);
+  assert.deepEqual(Array.from(run('WeeklyFlow.selection().skipped'),x=>x.id),['join','bad','missing']);
+  const needed=run('QScore.sourceChecks(plan,state.dashboardFiles)');
+  assert.equal(needed[0].problem,'');
+  assert.equal(needed[1].book,'Afterpay Misinformation');
+  assert.match(needed[1].problem,/Missing source/);
+  const weekly=()=>run('WeeklyReviewAdapter.evaluate({week:els.reportDate.value,settings:{trackedRuleIds:[...WeeklyFlow.selection().ids]}})');
+  const partial=await weekly();
+  assert.ok(partial.observations.some(o=>o.ruleId==='ok'&&o.below));
+  assert.ok(partial.observations.every(o=>o.ruleId==='ok'));
+  run("state.dashboardFiles.push(upload('Afterpay Misinformation123456.csv',{Issues:2}))");
+  assert.deepEqual(ready(),['ok','join']);
+  assert.deepEqual(messageIds(),['ok','join']);
+  assert.deepEqual(Array.from(run('WeeklyFlow.reportSheets()'),f=>f.ruleId),['ok','join','join']);
+  assert.ok((await weekly()).observations.some(o=>o.ruleId==='join'&&o.below));
+  run("state.dashboardFiles[1].rows=[{'Agent Name':'Morgan Reed',Other:2}]");
+  assert.deepEqual(ready(),['ok']);
+  assert.match(run("WeeklyFlow.selection().errors.get('join')"),/Header not found/);
+  run("state.dashboardFiles.pop();state.rules[1].plan.filter=null");
+  assert.deepEqual(ready(),['ok'],'a malformed saved plan cannot stop another rule');
+  assert.equal(run('state.rules.length'),4);
+  assert.ok(run("state.selectedOtherRuleIds.has('missing')"));
+  console.log('PASS partial weekly runs, matched worksheet reuse, file checklist and automatic recovery.');
 })().catch(error => {console.error(error);process.exitCode=1;});

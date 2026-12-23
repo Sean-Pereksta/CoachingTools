@@ -218,7 +218,8 @@ function wire(){
   if(els.teamConnectThreshold) els.teamConnectThreshold.oninput=renderTeamConnectionPanel;
   if(els.connectVisibleRepMatchesBtn) els.connectVisibleRepMatchesBtn.onclick=()=>connectRepMatches(true);
   if(els.connectAllRepMatchesBtn) els.connectAllRepMatchesBtn.onclick=()=>connectRepMatches(false);
-  els.executeRunBtn.onclick=buildRun;
+  els.executeRunBtn.onclick=()=>buildRun();
+  el('executeRunExportBtn').onclick=()=>buildRun({exportAfterRun:true});
 
 }
 

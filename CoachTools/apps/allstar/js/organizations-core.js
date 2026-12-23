@@ -283,8 +283,9 @@ function loadRunSettings(){
 function applyRunMode(mode){
   state.runMode=mode==='multi'?'multi':'single'; const multi=state.runMode==='multi';
   els.runSingleTab?.classList.toggle('active',!multi); els.runMultiTab?.classList.toggle('active',multi); els.runSingleTab?.setAttribute('aria-selected',String(!multi)); els.runMultiTab?.setAttribute('aria-selected',String(multi));
-  els.singleRunSelectionPanel?.classList.toggle('hidden',multi); els.multiRunPanel?.classList.toggle('hidden',!multi); if(els.executeRunBtn) els.executeRunBtn.textContent=multi?'Run & Export Selected Orgs':'Run Single Report';
+  els.singleRunSelectionPanel?.classList.toggle('hidden',multi); els.multiRunPanel?.classList.toggle('hidden',!multi);
   if(multi) renderMultiRunOrgSelect(); saveRunSettings();
+  if(els.runModal?.classList.contains('open'))renderRunWorkflow();
 }
 function visibleMultiRunOrgs(){ const q=normalizeOrgName(state.multiRunOrgSearch||''); return (state.orgs||[]).filter(o=>!q||normalizeOrgName(o.name).includes(q)); }
 function renderMultiRunOrgSelect(){
@@ -295,7 +296,7 @@ function renderMultiRunOrgSelect(){
 }
 function updateMultiRunSummary(){
   const orgs=[...(state.multiRunOrgIds||[])].map(idv=>(state.orgs||[]).find(o=>o.id===idv)).filter(Boolean), count=orgs.length; if(els.multiRunOrgBadge) els.multiRunOrgBadge.textContent=`${count} selected`;
-  if(els.multiRunSummary){ const model=findModel(els.runModelSelect?.value), dates=els.runStartDate?.value&&els.runEndDate?.value?`${els.runStartDate.value} to ${els.runEndDate.value}`:'all available dates', ranking=els.rankRepresentativesWithinTeam?.checked?'team-specific representative ranks on team pages':'overall representative ranks on every page'; els.multiRunSummary.textContent=count?`${count} organization PDF${count===1?'':'s'} queued · ${model?.name||'No model selected'} · ${dates} · ${els.runViewSelect?.selectedOptions?.[0]?.textContent||'Both'} · ${ranking}.`:'Choose one or more organizations. Every organization will use the same model, dates, view, QA settings, no-score setting, ranking scope, and saved PDF options.'; }
+  if(els.multiRunSummary){ const model=findModel(els.runModelSelect?.value), dates=els.runStartDate?.value&&els.runEndDate?.value?`${els.runStartDate.value} to ${els.runEndDate.value}`:'all available dates', ranking=els.rankRepresentativesWithinTeam?.checked?'team-specific representative ranks on team pages':'overall representative ranks on every page'; els.multiRunSummary.textContent=count?`${count} organization report${count===1?'':'s'} selected · ${model?.name||'No model selected'} · ${dates} · ${els.runViewSelect?.selectedOptions?.[0]?.textContent||'Both'} · ${ranking}.`:'Choose one or more organizations. Each report uses the same model, dates and scoring settings.'; }
 }
 function compileRunCriterionPlan(model, opts={}){
   return window.AllStarAnalysis ? window.AllStarAnalysis.modelPlan(model,opts,()=>compileRunCriterionPlanUncached(model,opts)) : compileRunCriterionPlanUncached(model,opts);
