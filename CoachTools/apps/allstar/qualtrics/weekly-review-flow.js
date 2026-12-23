@@ -62,28 +62,27 @@ globalThis.WeeklyFlow = (() => {
     return {selected:ids,onChange(){choose(ids);if(els.ruleTypeFilter.value==='weeklySelected')renderRules();}};
   }
   function issue(r,map){
+    if(rulesetDraftDirty&&!state.ruleStudio&&r.id===state.currentRuleId)return 'Save rule changes';
     if(!r.title?.trim())return 'Name this rule';
     if(!r.id)return 'Save this rule first';
+    if(isCoreDataRule(r)){
+      const missing=ruleKeySources(r).filter(id=>isStatCountRule(r)?!state.masterRows[id]?.length:!hasSlot(id));
+      if(missing.length)return 'Missing '+missing.map(id=>labels[id]||id).join(', ');
+    }
     if(isStatRule(r))return metricSourceValidation(r.statRule)||(!String(r.statRule.goalRaw??'').trim()?'Set a goal':'');
     if(isStatCountRule(r))return !r.statCount.conditionHeader?'Select a count column':'';
-    if(isCoachingCorrectiveRule(r))return ccCoachingPhraseValidation(r).ok?'':'Check coaching phrases';
+    if(isCoachingCorrectiveRule(r))return ccCoachingPhraseValidation(r,{mark:false}).ok?'':'Check coaching phrases';
     const files=map.get(r.id);
     if(!files?.length)return 'No matching report';
     if(r.plan?.enabled&&QScore.active(r))return QScore.issue(r.plan,files);
-    const name=(isHeaderCountRule(r)&&r.countRule?.nameHeader)||r.agentHeader;
-    const aliases=['Agent Name','Associate Name','Representative Name','Rep Name','Agent','Representative','Rep','CSR Name','Name'];
     for(const f of files){
-      const headers=f.headers||Object.keys(f.rows[0]||{});
-      if(!headers.includes(name)&&!headers.includes(r.agentHeader)&&!headers.some(c=>aliases.some(h=>headerKey(c)===headerKey(h))))
-        return 'Missing column: '+(name||'Agent Name');
-      const missing=!isHeaderCountRule(r)&&(r.criteria||[]).find(c=>c.header&&!headers.includes(c.header));
-      if(missing)return 'Missing column: '+missing.header;
+      const problem=QualtricsWorkflow.reportHeaderIssue(r,f.headers||Object.keys(f.rows[0]||{}));
+      if(problem)return problem;
     }
     return '';
   }
-  function keyChecks(rules,keyOnly){
-    // Dashboard runs retain the full identity and coaching checks.
-    const required=new Set(keyOnly?rules.flatMap(ruleKeySources):slots().map(([id])=>id));
+  function keyChecks(rules){
+    const required=new Set(rules.flatMap(ruleKeySources));
     const parsed=new Set(rules.filter(r=>!isStatCountRule(r)).flatMap(ruleKeySources));
     if(currentWeeklyStatsFilter().enabled){
       required.add('weeklyStats');
@@ -91,40 +90,52 @@ globalThis.WeeklyFlow = (() => {
     }
     return [...required].map(id=>{
       // Count rules read the raw column, which may not contain a QA score.
-      const ready=keyOnly&&!parsed.has(id)?!!state.masterRows[id]?.length:hasSlot(id);
+      const ready=!parsed.has(id)?!!state.masterRows[id]?.length:hasSlot(id);
       return [labels[id],ready,'keyfiles'];
     });
   }
   let library={};
   function matches(r,filter){
-    return ({weeklySelected:library.ids?.has(r.id),fileMatch:library.map?.has(r.id),
+    return ({weeklySelected:library.requestedIds?.has(r.id),fileMatch:library.map?.has(r.id),
       needsFile:!isCoreDataRule(r)&&!library.map?.has(r.id),issues:library.errors?.has(r.id),pulled:proof?.rules.has(r.id)})[filter]||false;
   }
+  // Keep the user's selection intact. A missing upload only affects this run.
+  function selection(){
+    const map=fileMap(),requested=selected(map),errors=new Map();
+    for(const r of state.rules){
+      try{
+        const why=issue(r,map);
+        if(why)errors.set(r.id,why);
+      }catch(error){
+        console.warn('Skipped Qualtrics rule',r.id,error);
+        errors.set(r.id,'Check the saved conditions and source settings');
+      }
+    }
+    const rules=requested.filter(r=>!errors.has(r.id));
+    const skipped=requested.filter(r=>errors.has(r.id)).map(r=>({id:r.id,title:r.title,reason:errors.get(r.id)}));
+    return {map,errors,rules,skipped,ids:new Set(rules.map(r=>r.id)),requestedIds:new Set(requested.map(r=>r.id))};
+  }
   function read(){
-    const map=fileMap(), rules=selected(map), ids=new Set(rules.map(r=>r.id)), files=tables();
-    const errors=new Map();
-    for(const r of state.rules){const why=issue(r,map);if(why)errors.set(r.id,why);}
-    const failed=rules.find(r=>errors.has(r.id));
+    const chosen=selection(),{map,rules,skipped}=chosen,files=tables();
     const week=els.reportDate.value, audience=normalizeReportAudienceSettings({scope:els.reportAudienceScope.value,value:els.reportAudienceValue.value,minPeople:els.minTeamReportReps.value});
     const needsReports=rules.some(ruleNeedsReportFile);
     const keyOnly=rules.length>0&&!needsReports;
-    const checks=keyChecks(rules,keyOnly);
+    const checks=keyChecks(rules);
     const sources=new Set(rules.flatMap(r=>map.get(r.id)||[]));
     const usedFiles=files.filter(f=>sources.has(f));
     if(keyOnly)checks.push(['Key files only · No report upload needed',true,'reportfiles']);
     if(needsReports)checks.push([usedFiles.length?usedFiles.length+' matching report sheet'+(usedFiles.length===1?'':'s'):'Upload matching report files',!!usedFiles.length,'reportfiles']);
     checks.push(
-      [failed?failed.title+' · '+errors.get(failed.id):rules.length?rules.length+(rules.length===1?' rule selected':' rules selected'):'Select rules',!!rules.length&&!failed,'rules'],
+      [rules.length?rules.length+(rules.length===1?' rule ready':' rules ready'):skipped.length?'No rules ready':'Select rules',!!rules.length,'rules'],
       [week||'Choose week ending',!!week&&ymd(parseDate(week))===week,'qtWeek']);
     if(audience.scope!=='all')checks.push(['Select '+(audience.scope==='org'?'organization':'coach'),!!audience.value,'reportAudienceValue']);
     if(state.coachAliasIndex?.unresolved?.length)checks.push(['Resolve coach names',false,'keyfiles']);
     if(state.hireDateSettings?.filterEnabled&&!state.hireDateByRep.size)checks.push(['Check hire-date mapping',false,'hireDateSource']);
-    if(rulesetDraftDirty&&!state.ruleStudio)checks.push(['Save rule changes',false,'rules']);
-    return {week,audience,team:$('qtTeam').value,checks,ok:checks.every(c=>c[1]),files,usedFiles,keyOnly,map,rules,ids,errors};
+    return {...chosen,week,audience,team:$('qtTeam').value,checks,ok:checks.every(c=>c[1]),files,usedFiles,keyOnly};
   }
   function signature(x){
     return JSON.stringify([x.week,x.team,x.audience,state.evaluationRevision,state.keySlotEpoch,state.keySlotInfo,
-      x.files.map(f=>[f.id,f.ruleId,f.fileName,f.rows.length,f.matchSignature]),QualtricsWorkflow.fingerprint(x.rules),
+      x.files.map(f=>[f.id,f.ruleId,f.fileName,f.rows.length,f.matchSignature]),QualtricsWorkflow.fingerprint(x.rules),x.skipped,
       state.hireDateSettings,state.hireDateByRep.size,state.coachAliasOverrides,state.organizations,
       els.globalCoachLookback.value,currentWeeklyStatsFilter(),state.reportSettings,state.historyRevision]);
   }
@@ -144,6 +155,24 @@ globalThis.WeeklyFlow = (() => {
     if(!live)return;
     clearTimeout(timer);timer=setTimeout(update,50);
   }
+  function fileChecklist(map,errors){
+    const items=[];
+    for(const rule of state.rules.filter(QScore.active)){
+      let checks;
+      try{checks=QScore.sourceChecks(rule.plan,map.get(rule.id)||[]);}
+      catch{checks=[];} // The saved rule error is shown alongside the title.
+      const rows=checks.map(c=>{
+        const needed=[c.book&&'File “'+c.book+'”',c.sheet&&'Sheet “'+c.sheet+'”',c.column&&'Column “'+c.column+'”',
+          c.headerRow&&'Header row '+c.headerRow].filter(Boolean).join(' · ');
+        const found=c.files.map(f=>[f.workbookName||f.fileName,f.sheetName].filter(Boolean).join(' / ')).join(', ');
+        return '<li>'+esc(needed)+' — '+esc(c.problem?'⚠ '+c.problem:'✓ '+found)+'</li>';
+      });
+      const problem=errors.get(rule.id);
+      items.push('<li><strong>'+esc(rule.title)+'</strong> · '+esc(problem||'Ready')+
+        (rows.length?'<ul>'+[...new Set(rows)].join('')+'</ul>':'')+'</li>');
+    }
+    return items.length?'<details class="qt-book" data-checklist><summary>Files needed for multi-file rules ('+items.length+')</summary><ul>'+items.join('')+'</ul></details>':'';
+  }
   function update(){
     if(!live)return;
     const x=read();library=x;
@@ -158,7 +187,7 @@ globalThis.WeeklyFlow = (() => {
     const ready=slots().filter(([id])=>hasSlot(id)).length;
     $('qtCount').textContent=ready+' of 4 ready';$('qtReady').value=ready;
     const matched=new Set([...map.values()].flat()), missing=state.dashboardFiles.length-matched.size;
-    const ruleStats=card('Total rules',state.rules.length,'all')+card('Selected',rules.length,'weeklySelected')+
+    const ruleStats=card('Total rules',state.rules.length,'all')+card('Selected',x.requestedIds.size,'weeklySelected')+
       card('Matched sheets',matched.size,'fileMatch')+card('Needs attention',errors.size,'issues')+card('Unique reps matched',proof?.count??'Preview','pulled');
     $('qtRuleStats').innerHTML='<div class="qt-stats">'+ruleStats+'</div>';
     const groups=new Map();
@@ -167,10 +196,17 @@ globalThis.WeeklyFlow = (() => {
       if(!groups.has(key))groups.set(key,[]);
       groups.get(key).push(f);
     }
+    const checklistOpen=$('qtFileStats').querySelector('[data-checklist]')?.open;
     $('qtFileStats').innerHTML='<div class="qt-stats">'+card('Files',groups.size)+card('Worksheets',files.length)+
       card('Records',number(files.reduce((n,f)=>n+f.rows.length,0)))+card('Matching rules',map.size)+card('Needs review',missing)+'</div>'+
+      fileChecklist(map,errors)+
       [...groups].map(([name,list])=>'<details class="qt-book"><summary>'+esc(name)+' · '+list.length+' sheets</summary>'+
-        list.map(f=>'<p>'+esc(f.sheetName||f.fileName)+' — '+esc(state.rules.filter(r=>map.get(r.id)?.includes(f)).map(r=>r.title).join(', ')||'No matching rule')+'</p>').join('')+'</details>').join('');
+        list.map(f=>'<p>'+esc(f.sheetName||f.fileName)+' — '+esc(reportSheetStatus(f,state.rules.filter(r=>map.get(r.id)?.includes(f))))+'</p>').join('')+'</details>').join('');
+    if(checklistOpen)$('qtFileStats').querySelector('[data-checklist]')?.setAttribute('open','');
+    const missingKeys=x.keyOnly||!rules.length?[]:slots().filter(([id])=>!hasSlot(id)).map(([id])=>labels[id]);
+    $('qtSkipped').innerHTML=(x.skipped.length?'<details class="qt-book" open><summary>'+x.skipped.length+
+      ' skipped this run · saved rules unchanged</summary><ul>'+x.skipped.map(r=>'<li>'+esc(r.title)+' — '+esc(r.reason)+'</li>').join('')+'</ul></details>':'')+
+      (missingKeys.length?'<p>Coverage may be incomplete. Unavailable key data: '+esc(missingKeys.join(', '))+'</p>':'');
     $('qtChecks').innerHTML=checks.map(([label,ok,to])=>'<button type="button" class="'+(ok?'qt-ok':'qt-warn')+'" data-go="'+to+'">'+(ok?'✓ ':'! ')+esc(label)+'</button>').join('');
     $('generateWeeklyReport').disabled=running||!x.ok;
     $('reviewReportBtn').disabled=$('exportEmailCoachingNeedsBtn').disabled=running||!x.ok||!!state.emailWorkflowRunning;
@@ -184,7 +220,7 @@ globalThis.WeeklyFlow = (() => {
     $('qtDirty').textContent=state.ruleStudio?.dirty?'Unsaved draft':rulesetDraftDirty?'Unsaved changes':'';
     $('qtDiscard').disabled=!$('qtDirty').textContent;
     const satisfied=step=>checks.filter(c=>c[2]===step).every(c=>c[1]);
-    const statuses={keyfiles:satisfied('keyfiles'),reportfiles:x.keyOnly||!!x.usedFiles.length,rules:rules.length>0&&!rules.some(r=>errors.has(r.id)),report:!!active&&!running};
+    const statuses={keyfiles:satisfied('keyfiles'),reportfiles:x.keyOnly||!!x.usedFiles.length,rules:rules.length>0,report:!!active&&!running};
     for(const b of document.querySelectorAll('.tabBtn')){
       b.dataset.state=statuses[b.dataset.tab]?'ok':b.dataset.tab in statuses?'pending':'';
       if(b.dataset.tab===state.activeTab)b.setAttribute('aria-current','step');else b.removeAttribute('aria-current');
@@ -217,9 +253,10 @@ globalThis.WeeklyFlow = (() => {
   }
   // Resolve the same checked rule/sheet pairs as Step 3. The original
   // opportunity report owns all email metrics, grouping and ranking.
-  function reportSheets(ids){
-    const files=[], map=fileMap();
-    if(!ids)ids=new Set(selected(map).map(r=>r.id));
+  function reportSheets(ids,map){
+    if(!ids)({map,ids}=selection());
+    map=map||fileMap();
+    const files=[];
     for(const file of tables()){
       for(const id of ids)if(map.get(id)?.includes(file)){
         files.push(file.ruleId===id ? file : {...file,ruleId:id});
@@ -275,7 +312,7 @@ globalThis.WeeklyFlow = (() => {
     const x=read();
     if(!x.ok){update();return;}
     const {audience,team,week,rules,usedFiles:files}=x;
-    const inputs={rules:structuredClone(rules),audience,week,team,
+    const inputs={rules:structuredClone(rules),skipped:x.skipped,audience,week,team,
       keyFiles:slots().filter(([id])=>state.masterRows[id]?.length).map(([id])=>({slot:id,file:state.masterFileNames[id],sheets:state.keySlotInfo?.[id]?.sheets||[],rows:state.masterRows[id].length})),
       reports:files.map(f=>({file:f.workbookName||f.fileName,sheet:f.sheetName,rows:f.rows.length})),
       lookback:currentCoachLookbackWeeks(),stats:currentWeeklyStatsFilter(),hireDate:{...state.hireDateSettings}};
@@ -437,5 +474,5 @@ globalThis.WeeklyFlow = (() => {
     });
     renderKeyFileSlots();renderRules();enter(state.activeTab);
   }
-  return {mount,enter,slotCard,treeOptions,update,schedule,editorChanged,matches,reportSheets,selected};
+  return {mount,enter,slotCard,treeOptions,update,schedule,editorChanged,matches,reportSheets,selected,selection};
 })();

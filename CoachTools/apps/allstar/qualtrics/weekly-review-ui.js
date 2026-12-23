@@ -769,6 +769,7 @@
         ...(s.inputs?.keyFiles ? [['Key files',s.inputs.keyFiles.map(f=>f.file).join(', ')],
           ['Report sources',arr(s.inputs.reports).map(f=>[f.file,f.sheet].filter(Boolean).join(' / ')).join(', ')],
           ['Selected rules',arr(s.inputs.rules).map(r=>r.title).join(', ')]]:[]),
+        ...(arr(s.inputs?.skipped).length?[['Skipped rules',s.inputs.skipped.map(r=>r.title+' — '+r.reason).join(' · ')]]:[]),
         ['Exported emails',arr(s.emails).length]
       ].map(([k,v]) => '<dt>' + h(k) + '</dt><dd>' + h(v) + '</dd>').join('') + '</dl>' +
         (arr(s.exclusions).length ? '<details><summary>View exclusions</summary><ul>' + s.exclusions.map(v => '<li>' + h([v.repName,v.source,v.reason].filter(Boolean).join(' · ')) + '</li>').join('') + '</ul></details>' : '') +

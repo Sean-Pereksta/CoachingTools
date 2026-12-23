@@ -92,7 +92,7 @@ async function checkReportSheets(){
   const state={rules:rules.slice(),dashboardFiles:[],reportSettings:{}};
   const els={ruleAgentHeader:{value:'Agent Name'},ruleBaseName:{value:'',dispatchEvent:noop},
     sampleOnly:{},sampleHint:{},sampleHeaderHint:{classList:{remove:noop}}};
-  const ctx=vm.createContext({state,els,XLSX,window:{XLSX},QualtricsWorkflow:workflow,QualtricsIndividualMessages:engine,Event,
+  const ctx=vm.createContext({state,els,XLSX,window:{XLSX},QScore:globalThis.QScore,QualtricsWorkflow:workflow,QualtricsIndividualMessages:engine,Event,
     uid:()=>String(++id),reportSettingForFile:noop,saveReportSettings:noop,setProgress:noop,setStatus:noop,
     invalidateIndividualScopeIndex:noop,renderDashboardFileList:noop,renderHeaderOptions:noop,
     individualReportSelection:()=>selected,individualRuleSelection:()=>selectedRules,
@@ -104,6 +104,7 @@ async function checkReportSheets(){
     section('function parseDelimitedText','function findHeader'),
     section('function autoSelectUploadedRules','function currentRule'),
     section('function reportIdentity','function viewReportRows'),
+    section('function reportSheetStatus','function renderDashboardFileList'),
     section('function previewSourceRowsForRule','function criteriaValueSummary')].join('\n'),ctx);
   ctx.chooseReportSheets=(name,choices,sample)=>{opened++;return choose(choices,sample);};
   function workbook(names,bookType='xlsx'){
@@ -155,7 +156,7 @@ async function checkReportSheets(){
   registered.get('click')();
   assert.deepEqual([...selectedRules].sort(),['a','b'],'uploaded reports count even after Clear Reports');
   assert.equal(selected.size,0);
-  assert.equal(ctx.individualRulesForFile({fileName:'Other',workbookName:file.name,sheetName:'Other',multi:true,excel:true}).length,0);
+  assert.equal(ctx.individualRulesForFile({fileName:'Other',workbookName:file.name,sheetName:'Other',multi:true,excel:true,sheetNames:added[0].sheetNames}).length,0);
 
   state.rules=rules.slice();
   ctx.els=els;
@@ -175,6 +176,27 @@ async function checkReportSheets(){
   assert.equal(opened,before);assert.equal(single.ruleId,'a');assert.equal(csv.ruleId,'b');
   assert.deepEqual(Array.from(ctx.individualRulesForFile(single),rule=>rule.id),['a','b'],'single-sheet workbooks support both the file name and sheet name');
   assert.equal(ctx.reportIdentity('Generic.xlsx','QA 90',false,true).rules[0].id,'b');
+
+  // Exercise the real parser and picker, including a cover sheet that should
+  // not poison the compatible data sheet when only the workbook name matches.
+  state.rules=[{id:'view',title:'Insurance',baseName:' View Insurance ',criteria:[{header:'Value 1'}]},
+    {id:'pay',title:'Afterpay',baseName:'Afterpay Misinformation'}];
+  const exportBook=workbook(['Cover','Details']);
+  exportBook.name='View Insurance Cash Offers_A782b19.xlsx';
+  choose=choices=>choices.filter(c=>ctx.selectReportSheet(c,'matched'));
+  const [cover,details,pay]=await ctx.addDashboardFiles([exportBook,
+    {name:'Afterpay Misinformation123456.csv',text:async()=>'Agent Name,Score\\nMorgan Reed,11'}]);
+  assert.equal(cover.ruleId,'');
+  assert.match(ctx.reportSheetStatus(cover,[]),/Filename matched.*Missing column: Value 1/);
+  assert.equal(details.ruleId,'view');
+  assert.equal(pay.ruleId,'pay');
+  ctx.refreshReportMatches();
+  assert.deepEqual(Array.from(ctx.individualRulesForFile(details),r=>r.id),['view']);
+  assert.equal(cover.ruleId,'');
+  assert.ok(workflow.nameIncludes('VIEW_Insurance-Cash-A1.xlsx','view insurance'));
+  assert.ok(workflow.nameIncludes('Afterpay\u00a0  Misinformation_21.csv','Afterpay Misinformation'));
+  assert.ok(!workflow.nameIncludes('Afterpay Information_21.csv','Afterpay Misinformation'));
+  assert.ok(!workflow.nameIncludes('anything.csv','  '));
 }
 (async()=>{
   await checkReportSheets();

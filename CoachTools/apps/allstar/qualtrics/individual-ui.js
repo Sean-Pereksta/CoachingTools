@@ -143,7 +143,7 @@ function individualReportSelection(){
 }
 function individualRulesForFile(file,availableRules=state.rules){
   if(file.status==='error') return [];
-  const regular=reportIdentity(file.workbookName||file.fileName,file.sheetName,file.multi,file.excel,availableRules).reviewRules;
+  const regular=reportIdentity(file.workbookName||file.fileName,file.sheetName,file.multi,file.excel,availableRules,file).reviewRules;
   if(!availableRules.some(r=>r.plan))return regular;
   return availableRules.filter(r=>QScore.mapped(r,file)||(!QScore.active(r)&&regular.includes(r)));
 }
@@ -173,7 +173,14 @@ function selectIndividualRulesMatchingFiles(){
   renderIndividualDataSelection();
   toast(`Selected ${matching.size} saved rule${matching.size===1?'':'s'} matching uploaded reports.`);
 }
-function individualSelectedRules(){ const selected=individualRuleSelection(); return state.rules.filter(rule=>selected.has(rule.id)); }
+// The picker keeps all checked rules. Evaluation supplies files to skip
+// incomplete multi-file mappings without disturbing the selection.
+function individualSelectedRules(files){
+  const ids=individualRuleSelection(),selected=state.rules.filter(rule=>ids.has(rule.id));
+  if(!files||!selected.some(rule=>rule.plan?.enabled||rule.plan?.metrics?.length))return selected;
+  const byRule=individualReportFilesByRule(files.filter(f=>f.rows?.length));
+  return selected.filter(rule=>!individualPlanIssue(rule,byRule.get(rule.id)||[]));
+}
 function individualSelectedReportFiles(){ const selected=individualReportSelection(); return state.dashboardFiles.filter(file=>selected.has(file.id)&&file.status!=='error'); }
 function renderIndividualReportOptions(){
   if(!els.individualReportOptions) return;
@@ -555,7 +562,7 @@ async function buildIndividualRunContext(scopeIndex,rules,reportFiles,signal,onP
   let processed=0;
   for(const file of files){
     individualThrowIfCancelled(signal);
-    const matched=individualRulesForFile(file,rules||[]).filter(r=>!r.plan||QScore.active(r)||reportIdentity(file.workbookName||file.fileName,file.sheetName,file.multi,file.excel,[r]).reviewRules.length);
+    const matched=individualRulesForFile(file,rules||[]).filter(r=>!r.plan||QScore.active(r)||reportIdentity(file.workbookName||file.fileName,file.sheetName,file.multi,file.excel,[r],file).reviewRules.length);
     const targets=matched.length?matched:[null];
     for(const {id} of matched) if(!dashboardByRuleRep.has(id)) dashboardByRuleRep.set(id,new Map());
     for(const raw of file.rows||[]){
@@ -623,10 +630,15 @@ function loadPastedIndividualRoster(){
     setStatus(`Loaded ${parsed.rows.length.toLocaleString()} pasted representative roster row(s). Nothing was sent.`);
   }catch(error){ toast(`Pasted roster could not be loaded: ${error.message||error}`); }
 }
+function individualPlanIssue(rule,files){
+  if(!rule.plan?.enabled&&!rule.plan?.metrics?.length)return '';
+  try{return QScore.issue(rule.plan,files,false);}
+  catch{return 'Check the saved measures and conditions.';}
+}
 async function evaluateIndividualMessages(){
   if(!state.individualRosterRows?.length){ toast('Load the representative email roster first.'); return; }
-  const selectedRules=individualSelectedRules(), selectedReportFiles=individualSelectedReportFiles();
-  if(!selectedRules.length){ toast('Select at least one rule to run in Report Files & Rules.'); return; }
+  const selectedReportFiles=individualSelectedReportFiles(), selectedRules=individualSelectedRules(selectedReportFiles);
+  if(!selectedRules.length){ toast('Select a rule with the required files in Report Files & Rules.'); return; }
   if(state.individualReviewRun||state.individualCoachingExportRun||state.emailWorkflowRunning) return;
   const controller=new AbortController(), run={id:uid(),controller}; state.individualReviewRun=run; renderIndividualScopeSummary();
   const timings={}, totalStarted=performance.now(), mark=(label,started)=>{ timings[label]=performance.now()-started; };
@@ -778,7 +790,7 @@ function individualPreflight(){
     const matched=filesByRule.get(rule.id)||[];
     const headers=new Set(matched.flatMap(file=>file.headers||[]).map(headerKey));
     const requireMaster=(key,label)=>{ if(!rows[key]?.length) issues.push(`${label} is not loaded`); };
-    if(rule.plan?.metrics?.length){const reason=QScore.issue(rule.plan,matched,false);if(reason)issues.push(reason);}
+    const reason=individualPlanIssue(rule,matched.filter(f=>f.rows?.length));if(reason)issues.push(reason);
     if(ruleNeedsReportFile(rule)&&!matched.length) issues.push('No matching checked report file');
     if(!config.concern.enabled&&!config.strength.enabled&&!rule.plan?.messages?.some(m=>m.enabled)) issues.push('No Individual Message outcome enabled');
     for(const side of [config.concern,config.strength].filter(side=>side.enabled)){
@@ -864,7 +876,7 @@ function downloadCoachingNeeds(records,reportDate,source,status){
 }
 async function exportIndividualCoachingNeeds(){
   if(state.individualCoachingExportRun||state.individualReviewRun||state.emailWorkflowRunning) return;
-  const rules=individualSelectedRules(), files=individualSelectedReportFiles(), representatives=individualResolvedScope();
+  const files=individualSelectedReportFiles(), rules=individualSelectedRules(files), representatives=individualResolvedScope();
   if(!rules.length){ toast('Select at least one rule to identify coaching needs.'); return; }
   if(!representatives.length){ toast('Select at least one representative to identify coaching needs.'); return; }
   const controller=new AbortController(), run={id:uid(),controller}, reportDate=parseDate(els.reportDate?.value)||new Date();
@@ -891,7 +903,8 @@ async function exportIndividualCoachingNeeds(){
     }
     individualThrowIfCancelled(controller.signal);
     const currentDate=parseDate(els.reportDate?.value)||new Date();
-    if(signature!==individualReviewSignature(individualResolvedScope(),individualSelectedRules(),individualSelectedReportFiles(),template,currentDate)) throw Object.assign(new Error('Coaching export inputs changed.'),{name:'AbortError'});
+    const currentFiles=individualSelectedReportFiles();
+    if(signature!==individualReviewSignature(individualResolvedScope(),individualSelectedRules(currentFiles),currentFiles,template,currentDate)) throw Object.assign(new Error('Coaching export inputs changed.'),{name:'AbortError'});
     downloadCoachingNeeds(records,reportDate,'individual',els.individualCoachingNeedsStatus);
   }catch(error){
     const message=error?.name==='AbortError'?'Coaching export cancelled or inputs changed. Export again with the current selections.':`Coaching list could not be exported: ${error.message||error}`;
