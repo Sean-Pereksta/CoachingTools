@@ -226,7 +226,7 @@
         if(!team.roster.has(obs.repId))team.roster.set(obs.repId,{id:obs.repId,key:'Rep'+(team.roster.size+1),
           name:owner.repName,coach:owner.coach,team:owner.team,history:[]});
         const person=team.roster.get(obs.repId);
-        if(!team.groups.has(id))team.groups.set(id,{id,name:ev.ruleName,unit:ev.unit,
+        if(!team.groups.has(id))team.groups.set(id,{id,name:ev.ruleName,unit:ev.unit,scoreDescriptor:ev.scoreDescriptor,
           goal:num(ev.goal)?(lower(ev.direction)?'At most ':'Goal ')+display(ev.goal,ev.unit):'',
           guidance:root.WeeklyReviewEmails?.guidanceContent(model.ruleGuidance?.[id])?.text||'',
           description:(ev.criteria||[]).join(' '),

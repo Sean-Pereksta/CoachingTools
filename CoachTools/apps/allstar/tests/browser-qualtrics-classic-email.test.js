@@ -110,6 +110,18 @@ async function exportCoachEmail(page) {
   await page.locator('#keyBatchTools').waitFor({state:'hidden'});
   await page.locator('[data-tab="rules"]').click();
   assert.equal(await page.locator('[data-weekly-rule]:checked').count(),3);
+  const initialVersion=await page.evaluate(async()=>{
+    const rule=state.rules.find(r=>r.id==='cashAppointmentRate');
+    await beginRuleStudio(rule);
+    QPlan.jump('qpSource');
+    return rule.updatedAt;
+  });
+  await page.clock.setFixedTime(new Date('2026-12-16T17:01:00Z'));
+  const descriptor=page.locator('#qpSource #ruleScoreDescriptor');
+  assert.equal(await descriptor.inputValue(),'');
+  await descriptor.fill('  Cash appointment rate when offering discounts  ');
+  await page.evaluate(()=>saveStudioDraft());
+  assert.equal((await page.evaluate(()=>studioRuleRead('cashAppointmentRate'))).updatedAt,initialVersion);
   await page.locator('[data-tab="report"]').click();
   await page.locator('#qtClass summary').click();
   const setting=key=>page.locator('#qtClassFields input[name="'+key+'"]');
@@ -201,12 +213,15 @@ async function verifyArchivedHistory(page) {
     const team=snap.assessment.byRuleReview.teams[0];
     const output=WeeklyRuleMail.report(snap.assessment.byRuleReview,team.coach);
     const doc=new DOMParser().parseFromString(output.html,'text/html');
-    return {html:output.html,classic:snap.assessment.opportunityEmails.find(e=>e.audience==='coach').html,anchors:doc.querySelectorAll('[id="Topic1"]').length,
+    return {html:output.html,plain:output.text,classic:snap.assessment.opportunityEmails.find(e=>e.audience==='coach').html,anchors:doc.querySelectorAll('[id="Topic1"]').length,
       labels:[...doc.querySelectorAll('h2')].map(el=>el.textContent),flags:snap.ruleDetails.length,
       classified:snap.ruleDetails.filter(r=>r.classification?.title&&r.classification.tags.length<=2).length,
       gain:snap.settings.classification.rules.cashAppointmentRate.gain};
   });
   assert.equal(sample.flags,10);
+  assert.match(sample.html,/<b>45%<\/b> Cash appointment rate when offering discounts/);
+  assert.ok(sample.plain.includes('45% Cash appointment rate when offering discounts'));
+  assert.equal(sample.html.match(/Cash appointment rate when offering discounts/g).length,4);
   for(const html of [sample.html,sample.classic]){
     assert.ok(html.includes('Recurring Concern'));
     assert.ok(html.includes('Coaching Gap'));
@@ -261,6 +276,58 @@ async function verifyArchivedHistory(page) {
   await page.waitForFunction(()=>document.querySelector('#historyBrowseTable').textContent.includes('2026-12-12'));
 }
 
+async function verifyRuleSetup(page){
+  await page.locator('[data-tab="rules"]').click();
+  const version=await page.evaluate(async()=>{
+    const rule=state.rules.find(r=>r.id==='cashAppointmentRate');
+    await beginRuleStudio(rule);
+    QPlan.jump('qpSource');
+    return rule.updatedAt;
+  });
+  await page.clock.setFixedTime(new Date('2026-12-16T17:02:00Z'));
+  const rating=page.locator('#qpSource #qpRulePriority'),descriptor=page.locator('#qpSource #ruleScoreDescriptor');
+  assert.equal(await descriptor.inputValue(),'Cash appointment rate when offering discounts');
+  await descriptor.fill('');
+  assert.equal(await rating.inputValue(),'');
+  await rating.selectOption('4');
+  assert.equal(await page.locator('#qpPriority [data-field-key="prioritize"]').isChecked(),true);
+  await rating.selectOption('');
+  assert.equal(await page.locator('#qpPriority [data-field-key="prioritize"]').isChecked(),false);
+  await rating.selectOption('5');
+  await page.evaluate(()=>saveStudioDraft());
+  const single=await page.evaluate(()=>studioRuleRead('cashAppointmentRate'));
+  assert.equal(single.updatedAt,version);
+  assert.equal(single.scoreDescriptor,'');
+  assert.equal(single.plan.priority,'5');
+  assert.ok(single.plan.prioritize);
+  assert.equal(await rating.inputValue(),'5');
+  await page.locator('#qPlan').getByText('Multi-file scoring',{exact:true}).click();
+  await descriptor.fill('Discounts & offers');
+  await rating.selectOption('4');
+  await page.evaluate(()=>saveStudioDraft());
+  const multi=await page.evaluate(()=>studioRuleRead('cashAppointmentRate'));
+  assert.notEqual(multi.updatedAt,version);
+  assert.ok(multi.plan.enabled);
+  assert.equal(multi.plan.priority,'4');
+  assert.equal(multi.scoreDescriptor,'Discounts & offers');
+  assert.equal(await rating.inputValue(),'4');
+  await page.clock.setFixedTime(new Date('2026-12-16T17:03:00Z'));
+  await descriptor.fill('Discounts only');
+  await rating.selectOption('2');
+  await page.evaluate(()=>saveStudioDraft());
+  const revised=await page.evaluate(()=>studioRuleRead('cashAppointmentRate'));
+  assert.equal(revised.updatedAt,multi.updatedAt);
+  assert.equal(revised.plan.priority,'2');
+  assert.equal(revised.scoreDescriptor,'Discounts only');
+  await page.clock.setFixedTime(new Date('2026-12-16T17:04:00Z'));
+  const changed=await page.evaluate(async()=>{
+    const rule=await studioRuleRead('cashAppointmentRate');
+    rule.plan.filter.items[0].value='42';
+    return saveRuleObj(rule,{commitStudio:true,expected:state.ruleStudio.expected,fullRender:false});
+  });
+  assert.notEqual(changed.updatedAt,revised.updatedAt);
+}
+
 (async()=>{
   const browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_PATH || undefined});
   const page=await browser.newPage({acceptDownloads:true});
@@ -280,6 +347,7 @@ async function verifyArchivedHistory(page) {
     assert.ok(html.includes('Recurring Concern'));
     assert.ok(plain.includes('Awaiting Data'));
     await verifyArchivedHistory(page);
+    await verifyRuleSetup(page);
     assert.deepEqual(errors,[]);
     if(process.env.QUALTRICS_SAMPLE_EML_PATH)await fs.writeFile(process.env.QUALTRICS_SAMPLE_EML_PATH,raw);
     console.log('Classic coach email passed the ten-rep CSV, three linked KPI, color key and best-three checks.');

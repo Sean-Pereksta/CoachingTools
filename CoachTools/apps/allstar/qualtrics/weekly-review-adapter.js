@@ -722,7 +722,7 @@
       obs.ruleEvidence=[{...(rule.plan?{order:obs.order||QScore.ordering(rule)}:{}),ruleId:obs.ruleId,ruleName:rule.title || obs.behavior,ruleVersion:obs.ruleVersion,pulled,recentRecords,checkIssue,
         hireDate:ymd((hireDateForRep(obs.repId)||(canonical(key)===obs.repId&&hireDateForRep(key)))?.date),
         ...(!checklistNames.has(key)?correctiveEvidence(correctives.get(obs.repId),contexts.get(rule.id),end):{}),
-        valueHeader:d.measureLabel,measured:obs.measured,result:obs.measured && finite(obs.result) ? obs.result : null,
+        scoreDescriptor:text(rule.scoreDescriptor),valueHeader:d.measureLabel,measured:obs.measured,result:obs.measured && finite(obs.result) ? obs.result : null,
         conditionResults:obs.measured ? secondaryMeasures(d.secondary,items) : [],
         goal:obs.goal,direction:obs.direction,unit:obs.unit,displayValue:obs.displayValue,
         numerator:obs.measured ? obs.numerator ?? null : null,denominator:obs.denominator ?? null,

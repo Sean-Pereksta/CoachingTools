@@ -191,7 +191,7 @@ label{color:#526174;font-size:10.5px}input,select,textarea{border-color:#d6dee8;
       <nav class="qpNav" aria-label="Go to rule section">
         <button type="button" data-qp-jump="matchingSection">Matching &amp; scoring</button>
         <button type="button" data-qp-jump="individualRuleSection">Individual messages</button>
-        <button type="button" data-qp-jump="weeklyPlacement">Weekly priority</button>
+        <button type="button" data-qp-jump="qpEmailPriority">Weekly priority</button>
       </nav>
       <button type="button" class="btn" id="qtSelect">Select Rules Matching Files</button>
       <button type="button" class="btn" id="qtPreview">Preview Selected Rules</button>
@@ -240,6 +240,14 @@ label{color:#526174;font-size:10.5px}input,select,textarea{border-color:#d6dee8;
               <div class="fileIdentityGrid">
                 <label>Rule set title<input id="ruleTitle" placeholder="Skipped Insurance Cash"></label>
                 <label>Rule type<select id="ruleType"><option value="multiHeader">Match conditions across headers</option><option value="headerCount">Count matching report rows</option><option value="statRule">Check weekly or QA performance</option><option value="statCount">Count matching key-file rows</option><option value="coachingCorrective">Check coaching-to-corrective follow-up</option></select></label>
+              </div>
+              <div class="fileIdentityGrid" style="margin:10px 0">
+                <div class="qpMount" id="qpEmailPriority"></div>
+                <label>Weekly score descriptor (optional)<input id="ruleScoreDescriptor" placeholder="Cash appointment rate when offering discounts" aria-describedby="ruleScoreDescriptorHelp">
+                  <span class="sub" id="ruleScoreDescriptorHelp">Appears after the score in the middle column of Weekly by rule emails.</span>
+                </label>
+              </div>
+              <div class="fileIdentityGrid">
                 <label class="qpSingle">File or worksheet name contains<input id="ruleBaseName" placeholder="Insurance_Cash_Usage"></label>
                 <label class="qpSingle">Agent header<input id="ruleAgentHeader" value="Agent Name"></label>
                 <label id="ruleDisplayColumnToggleField" class="inlineCheck"><input id="ruleDisplayColumnEnabled" type="checkbox"> Use report-file display column beside representative names</label>
@@ -1814,12 +1822,29 @@ function renderOpenRuleSetName(rule=currentRule()){
   if(els.openRuleSetType) els.openRuleSetType.textContent = type;
   if(els.openRuleSetEditorPill) els.openRuleSetEditorPill.textContent = `Open: ${name}`;
 }
+// A weekly email label or placement change must keep the same scoring
+// version so the next week's archive comparison can still use this rule.
+function evidenceDefinition(rule){
+  const {scoreDescriptor,plan,...definition}=rule;
+  // Inactive forms populate their hidden headers from the current uploads.
+  if(!isStatRule(rule))delete definition.statRule;
+  if(!isStatCountRule(rule))delete definition.statCount;
+  if(!isCoachingCorrectiveRule(rule))delete definition.coachingCorrective;
+  if(!isHeaderCountRule(rule))delete definition.countRule;
+  if(plan?.enabled){
+    const {priority,prioritize,limit,rank,...scoring}=plan;
+    definition.plan=scoring;
+  }
+  return studioDefinition(definition);
+}
 async function saveRuleObj(rule, options={}){
   if(state.ruleStudio?.value.id===rule.id&&!options.commitStudio)return updateStudioDraft(rule,options);
   const fullRender=options.fullRender!==false;
   const preview=options.preview===true;
   rule = normalizeRule(rule);
-  rule.updatedAt = new Date().toISOString();
+  const savedRule=state.rules.find(r=>r.id===rule.id);
+  rule.updatedAt=savedRule?.updatedAt && savedRule!==rule && evidenceDefinition(savedRule)===evidenceDefinition(rule)
+    ? savedRule.updatedAt : new Date().toISOString();
   QualtricsWorkflow.invalidateSearch(rule);
   try{
     if(options.commitStudio)await writeStudioRule(rule,options.expected);
@@ -1861,6 +1886,8 @@ function correctiveContextFormSnapshot(){
 function readRuleForm(){
   let rule = currentRule()?JSON.parse(JSON.stringify(currentRule())):newRule();
   rule.title = els.ruleTitle.value.trim() || 'Untitled Rule Set';
+  const descriptor=els.ruleScoreDescriptor.value.trim();
+  if(descriptor||rule.scoreDescriptor!=null)rule.scoreDescriptor=descriptor;
   rule.baseName = els.ruleBaseName.value.trim();
   rule.ruleType = els.ruleType?.value || rule.ruleType || 'multiHeader';
   rule.agentHeader = els.ruleAgentHeader.value.trim() || 'Agent Name';
@@ -1891,6 +1918,7 @@ function fillRuleForm(rule){
   if(els.ruleEditorSubtitle) els.ruleEditorSubtitle.textContent = rule ? (isCoreDataRule(rule) ? 'Runs directly from the four key files; select it under Add Other Types.' : `Matches file or sheet names containing: ${rule.baseName || 'base filename not set'}`) : 'Choose a saved rule or create a new one.';
   renderOpenRuleSetName(rule);
   els.ruleTitle.value = rule?.title || '';
+  els.ruleScoreDescriptor.value = rule?.scoreDescriptor || '';
   els.ruleBaseName.value = rule?.baseName || '';
   if(els.ruleType) els.ruleType.value = rule?.ruleType || 'multiHeader';
   els.ruleAgentHeader.value = rule?.agentHeader || 'Agent Name';
@@ -7652,7 +7680,7 @@ function bind(){
   els.refreshRulePreviewBtn.onclick=()=>{ setStatus('Calculating representative preview...'); requestAnimationFrame(()=>{ renderRuleNamePreview(); setStatus('Representative preview refreshed.'); }); };
   if(els.ruleType) els.ruleType.onchange=async()=>{ updateRuleTypeVisibility(); globalThis.QPlan?.draw(); const r=readRuleForm(); await saveRuleObj(r); toast(`Rule type set to ${ruleTypeLabel(r)}.`); };
   if(els.ruleCriteriaLogic) els.ruleCriteriaLogic.onchange=async()=>{ const r=readRuleForm(); await saveRuleObj(r); toast(`Dashboard criteria logic set to ${String(r.criteriaLogic).toUpperCase()}.`); };
-  ['ruleTitle','ruleBaseName','ruleAgentHeader'].forEach(id=>{ if(els[id]) els[id].addEventListener('input',()=>{ if(id==='ruleTitle' && els.ruleEditorTitle) els.ruleEditorTitle.textContent=els.ruleTitle.value||'Untitled Rule Set'; if(id==='ruleBaseName' && els.ruleEditorSubtitle && !isCoreDataRule(readRuleForm())) els.ruleEditorSubtitle.textContent=`Matches file or sheet names containing: ${els.ruleBaseName.value||'base filename not set'}`; autoSaveRuleEdit(); }); });
+  ['ruleTitle','ruleBaseName','ruleAgentHeader','ruleScoreDescriptor'].forEach(id=>{ if(els[id]) els[id].addEventListener('input',()=>{ if(id==='ruleTitle' && els.ruleEditorTitle) els.ruleEditorTitle.textContent=els.ruleTitle.value||'Untitled Rule Set'; if(id==='ruleBaseName' && els.ruleEditorSubtitle && !isCoreDataRule(readRuleForm())) els.ruleEditorSubtitle.textContent=`Matches file or sheet names containing: ${els.ruleBaseName.value||'base filename not set'}`; autoSaveRuleEdit(); }); });
   ['countNameHeader','countMin','countLabel'].forEach(id=>{ if(els[id]) els[id].addEventListener(id==='countNameHeader'?'change':'input', autoSaveRuleEdit); });
   if(els.ruleDisplayColumnEnabled) els.ruleDisplayColumnEnabled.addEventListener('change',()=>{ updateRuleTypeVisibility(); autoSaveRuleEdit(); markRulePreviewStale('Display column setting saved. Generated reports will use the selected report-file value beside representative names.'); });
   if(els.ruleDisplayColumn) els.ruleDisplayColumn.addEventListener('change',()=>{ autoSaveRuleEdit(); markRulePreviewStale('Display column changed. Generate the report to use the selected value beside representative names.'); });
