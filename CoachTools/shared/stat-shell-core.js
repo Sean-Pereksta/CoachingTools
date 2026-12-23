@@ -311,6 +311,69 @@
     return counts?.every(n => Number.isSafeInteger(n) && n >= 0) ? counts : null;
   }
 
-  return { metrics, modes, defaultViews, key, parseRows, parseWorkbook, join, ranks, rateCounts };
+  const teamId = row => pairKey(row.manager, row.coach);
+  const opportunityFields = ['Consumer Opportunities', 'Commercial Opportunities', 'Insurance Opportunities'];
+
+  function aggregateKpi(rows, subtotal = {}) {
+    const stats = {};
+    for (const { header, source, rate } of metrics) {
+      if (source !== 'kpi' || rate) continue;
+      const values = rows.map(r => r.stats[header]).filter(Number.isFinite);
+      stats[header] = values.length ? values.reduce((a, b) => a + b, 0) : null;
+    }
+    for (const [field, value] of Object.entries(subtotal)) {
+      if (value != null) stats[field] = value;
+    }
+    for (const { header, source, rate } of metrics) {
+      if (source !== 'kpi' || !rate || subtotal[header] != null) continue;
+      const pair = rateCounts(stats, header);
+      stats[header] = pair?.[1] ? Number((100 * pair[0] / pair[1]).toFixed(10)) : null;
+    }
+    return stats;
+  }
+
+  // Prefer each KPI subtotal. Expanded exports may only have names and rep rows.
+  function buildRoster(kpi, wipers) {
+    const teams = groupBy(kpi.reps, teamId);
+    const coaches = new Map(), managers = new Map();
+    for (const row of kpi.managers) managers.set(key(row.name), row);
+    const subtotals = new Set(kpi.coaches);
+    for (const row of [...kpi.coaches, ...kpi.reps]) {
+      const id = teamId(row);
+      if (coaches.has(id)) continue;
+      const members = teams.get(id) || [];
+      const subtotal = subtotals.has(row) ? row.stats : {};
+      const stats = aggregateKpi(members, subtotal);
+      const counts = opportunityFields.map(field => stats[field]);
+      const total = counts.every(n => Number.isFinite(n) && n >= 0)
+        ? counts.reduce((a, b) => a + b, 0) : null;
+      coaches.set(id, { ...row, name: row.coach, stats, id,
+        share: total ? 100 * counts[0] / total : null });
+      if (row.manager && !managers.has(key(row.manager))) {
+        managers.set(key(row.manager), { row: row.row, manager: row.manager, name: row.manager, coach: '', stats: {} });
+      }
+    }
+    return join({ ...kpi, coaches: [...coaches.values()], managers: [...managers.values()] }, wipers);
+  }
+
+  function automaticMode(coach, threshold) {
+    return coach.share != null && coach.share >= threshold ? 'Retail' : 'Referral';
+  }
+
+  function splitRoster(roster, mode, threshold = 20, overrides = new Map()) {
+    const coaches = roster.coaches.filter(c => (overrides.get(c.id) ?? automaticMode(c, threshold)) === mode);
+    const ids = new Set(coaches.map(c => c.id));
+    const reps = roster.reps.filter(r => ids.has(teamId(r)));
+    const byManager = groupBy(coaches, c => key(c.manager));
+    const managers = roster.managers.map(manager => {
+      const teams = byManager.get(key(manager.name)) || [];
+      const linked = teams.filter(c => !c.reason && validCounts(c.stats));
+      return { ...manager, stats: { ...aggregateKpi(teams), ...pooledCounts(linked) },
+        wipersCoverage: { matched: linked.length, total: teams.length } };
+    });
+    return { ...roster, coaches, reps, managers };
+  }
+
+  return { buildRoster, automaticMode, splitRoster, metrics, modes, defaultViews, key, parseRows, parseWorkbook, join, ranks, rateCounts };
 });
 
