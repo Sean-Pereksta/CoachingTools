@@ -142,3 +142,14 @@ test('Only a full measured week after coaching can enter the impact average. Low
   assert.deepEqual(team(all,[coaching(1)]).rules[0].changes,[]);
 });
 
+
+test('Weekly scores label each numeric trend once, with literal text and no changes to blank rules',()=>{
+  const label='Cash appointment rate when offering discounts';
+  const labeled=team([score(-1,17.5),score(0,5,true,{scoreDescriptor:label})]);
+  assert.ok(mail.summary(labeled).includes('<b>17.5% → 5%</b> '+label));
+  const plain=team([score(0,5)]);
+  const blank=team([score(0,5,true,{scoreDescriptor:'   '})]);
+  assert.equal(mail.summary(plain),mail.summary(blank));
+  const unsafe=team([score(0,0,true,{scoreDescriptor:'<notes> & details'})]);
+  assert.ok(mail.summary(unsafe).includes('<b>0%</b> &lt;notes&gt; &amp; details'));
+});

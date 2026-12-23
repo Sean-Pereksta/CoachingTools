@@ -55,9 +55,11 @@
     const renderRow=(row,tint)=>{
       const shade=tint?' bgcolor="'+tint+'"':'';
       const tone=palette(row.tone)[0];
+      const descriptor=String(rule.scoreDescriptor||'').trim();
+      const label=descriptor && /\d/.test(row.trend)?' '+esc(descriptor):'';
       return '<tr'+shade+'><td'+shade+' width="24%" style="border-bottom:1px solid #dae3eb;padding:10px 6px;color:#164d70">'+
         (rule.classic?esc(row.repName):link(row.key,row.repName))+'<div style="font-size:13px;color:#53697d">'+esc(row.span)+'</div></td>'+
-        '<td'+shade+' width="25%" style="border-bottom:1px solid #dae3eb;padding:10px 5px"><b>'+esc(row.trend)+'</b>'+
+        '<td'+shade+' width="25%" style="border-bottom:1px solid #dae3eb;padding:10px 5px"><b>'+esc(row.trend)+'</b>'+label+
         '<div style="font-size:13px;color:#53697d">'+esc(row.coaching)+'</div></td>'+
         '<td'+shade+' style="border-bottom:1px solid #dae3eb;padding:10px 5px"><div style="padding-left:10px;border-left:3px solid '+tone+'"><b style="color:'+tone+'">'+esc(row.title)+
         '</b> '+indicators(row)+'<div style="font-size:14px">'+esc(row.detail)+'</div></div></td></tr>';

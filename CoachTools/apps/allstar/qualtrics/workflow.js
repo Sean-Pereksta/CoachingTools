@@ -826,7 +826,13 @@ globalThis.QPlan=(()=>{
     const measureTools=row(button('+ File column',()=>add('field'),'blue'),button('+ Calculation',()=>add('formula')),button('+ Days since coaching',()=>add('coaching')));
     const ranking={balanced:'Severity + persistence',streak:'Longest streak',high:'Highest value',low:'Lowest value'};
     if(advanced)for(const m of p.metrics)ranking[m.id]=m.name+' · high first';
+    const priorityChoices={'5':'5 · Critical','4':'4 · High','3':'3 · Standard','2':'2 · Development','1':'1 · Supplemental'};
+    const rating=advanced||p.prioritize?String(p.priority||3):'';
     const markup={
+      qpEmailPriority:'<label>Weekly email priority<select id="qpRulePriority" data-field-key="priority">'+
+        (advanced?'':'<option value="">Default · 3 Standard</option>')+
+        Object.entries(priorityChoices).reverse().map(([key,name])=>'<option value="'+key+'"'+(key===rating?' selected':'')+'>'+name+'</option>').join('')+
+        '</select><span class="qpHint">Higher ratings appear first in each email section.</span></label>',
       qPlan:multi?'<div class="qpSwitch">'+row(
         button('Single-file conditions',()=>{p.enabled=false;},!advanced?'qpSelected':''),
         button('Multi-file scoring',()=>{
@@ -844,7 +850,7 @@ globalThis.QPlan=(()=>{
         advancedControls()+'<p id="qpSentence" class="qpHint"></p>':'',
       qpCheck:advanced||p.messages.length?row(button(advanced?'Test scoring and messages':'Test extra messages',test,'blue')):'',
       qpPriority:(!advanced?check(p,'prioritize','Customize weekly priority and Vitals',true):'')+
-        (advanced||p.prioritize?row(field(p,'priority','Rule priority',{'5':'5 · Critical','4':'4 · High','3':'3 · Standard','2':'2 · Development','1':'1 · Supplemental'}),field(p,'limit','Vitals per coach',null,'number'),field(p,'rank','Rank by',ranking))+
+        (advanced||p.prioritize?row(field(p,'limit','Vitals per coach',null,'number'),field(p,'rank','Rank by',ranking))+
         '<p class="qpHint">Higher priorities appear first. Leave the limit blank for all. Extra matches stay in Non-Vitals. Recently coached reps appear under the same rule in Vitals, in Coached · follow-up.</p>':''),
       qpConcern:extras('concern','Concern'),qpStrength:extras('strength','Strength')
     };
@@ -968,6 +974,12 @@ globalThis.QPlan=(()=>{
       node.innerHTML=html;node.hidden=!html;
       node.oninput=input;node.onchange=change;node.onclick=click;
     }
+    byId('qpRulePriority').onchange=event=>{
+      const rating=event.target.value;
+      p.prioritize=!!rating;
+      p.priority=rating||'3';
+      changed();draw();
+    };
     const extra=byId('qpAdvanced'),sources=byId('qpSources');
     if(extra)extra.ontoggle=()=>{if(extra.isConnected)advancedOpen=extra.open;};
     if(sources)sources.ontoggle=()=>{if(sources.isConnected)sourcesOpen=sources.open;};
