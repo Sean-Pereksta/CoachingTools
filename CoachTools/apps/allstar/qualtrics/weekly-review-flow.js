@@ -352,7 +352,7 @@ globalThis.WeeklyFlow = (() => {
       out.innerHTML='<h3>Selected rules · '+count+' unique reps</h3><p>Reps coached '+WeeklyReviewEmails.repText(recent)+
         ' · Recent coaching by flag '+WeeklyReviewEmails.flagText(recent)+(recent.unknown?' · '+recent.unknown+' to verify':'')+'</p>'+
         (recent.scorable?'<progress value="'+recent.matched+'" max="'+recent.scorable+'"></progress>':'')+
-        '<p>'+esc((recent.start?recent.start+' through '+model.cutoff+' · ':'')+'Before team minimums · Current files only')+'</p>';
+        '<p>'+esc((recent.start?recent.start+' through '+model.cutoff+' · ':'')+'Before team minimums · Current files and saved coaching')+'</p>';
       let index=0;
       const more=document.createElement('button');more.className='btn small';more.textContent='Show more';out.append(more);
       more.onclick=()=>{

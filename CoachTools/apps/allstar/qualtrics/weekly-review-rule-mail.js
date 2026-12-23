@@ -49,15 +49,24 @@
     const heading=rule.classic?esc(rule.name):mail ? (rule.secondary?'':anchor('Topic'+index))+link('Rule'+index,rule.name):disclosure(rule);
     const caption=short(clean(rule.guidance || rule.description || rule.goal),95);
     const metric=average(rule);
-    const body=rule.rows.map(row=>{
+    const renderRow=(row,tint)=>{
+      const shade=tint?' bgcolor="'+tint+'"':'';
       const tone=palette(row.tone)[0];
-      return '<tr><td width="24%" style="border-bottom:1px solid #dae3eb;padding:10px 6px;color:#164d70">'+
+      return '<tr'+shade+'><td'+shade+' width="24%" style="border-bottom:1px solid #dae3eb;padding:10px 6px;color:#164d70">'+
         (rule.classic?esc(row.repName):link(row.key,row.repName))+'<div style="font-size:13px;color:#53697d">'+esc(row.span)+'</div></td>'+
-        '<td width="25%" style="border-bottom:1px solid #dae3eb;padding:10px 5px"><b>'+esc(row.trend)+'</b>'+
+        '<td'+shade+' width="25%" style="border-bottom:1px solid #dae3eb;padding:10px 5px"><b>'+esc(row.trend)+'</b>'+
         '<div style="font-size:13px;color:#53697d">'+esc(row.coaching)+'</div></td>'+
-        '<td style="border-bottom:1px solid #dae3eb;padding:10px 5px"><div style="padding-left:10px;border-left:3px solid '+tone+'"><b style="color:'+tone+'">'+esc(row.title)+
+        '<td'+shade+' style="border-bottom:1px solid #dae3eb;padding:10px 5px"><div style="padding-left:10px;border-left:3px solid '+tone+'"><b style="color:'+tone+'">'+esc(row.title)+
         '</b><div style="font-size:14px">'+esc(row.detail)+'</div></div></td></tr>';
-    }).join('');
+    };
+    const body=rule.combined ? [
+      ['Vitals','Not coached','#fff6e7','#874708'],
+      ['Coached · follow-up','Coached · follow-up','#eaf8f2','#096349']
+    ].map(([bucket,label,tint,color])=>{
+      const rows=rule.rows.filter(row=>row.bucket===bucket);
+      return rows.length?'<tr><td colspan="3" bgcolor="'+tint+'" style="padding:8px 6px;font-size:14px;font-weight:bold;color:'+color+'">'+
+        label+' ('+rows.length+')</td></tr>'+rows.map(row=>renderRow(row,tint)).join(''):'';
+    }).join('') : rule.rows.map(row=>renderRow(row)).join('');
     return '<table '+table+' style="margin-top:15px;table-layout:fixed"><tr bgcolor="'+bg+'"><td style="padding:9px 12px;color:'+fg+';font-size:17px;font-weight:bold">'+heading+
       (mail && caption?'<div style="color:#354e64;font-size:14px;font-weight:normal">'+esc(caption)+'</div>':'')+
       '</td><td width="32%" align="right" style="padding:10px;color:'+fg+';font-size:14px"><b>'+esc(rule.flagged)+' of '+esc(rule.measured)+' flagged</b>'+
@@ -66,12 +75,16 @@
   }
   function ranked(team,mail=false,classic=false){
     const show=team.rules.filter(r=>r.rows.length);
-    const sections=['Vitals','Coached · follow-up','Progress','Non-Vitals'].map((bucket,k)=>{
+    // Combine at render time so saved reports keep their buckets and per-coach caps.
+    const area=row=>row.bucket==='Coached · follow-up'?'Vitals':row.bucket;
+    const anchored=new Set();
+    const sections=['Vitals','Progress','Non-Vitals'].map((bucket,k)=>{
       const body=show.map((g,i)=>{
-        const rows=g.rows.filter(r=>r.bucket===bucket).map(r=>({...r,detail:[r.detail,r.summary].filter(Boolean).join(' · ')}));
+        const rows=g.rows.filter(r=>area(r)===bucket).map(r=>({...r,detail:[r.detail,r.summary].filter(Boolean).join(' · ')}));
         if(!rows.length)return '';
-        const first=show[i].rows.find(r=>r.bucket==='Vitals')?.bucket||['Coached · follow-up','Progress','Non-Vitals'].find(b=>g.rows.some(r=>r.bucket===b));
-        return section({...g,rows,secondary:first!==bucket,classic},i+1,mail);
+        const secondary=anchored.has(i);
+        anchored.add(i);
+        return section({...g,rows,secondary,classic,combined:bucket==='Vitals'},i+1,mail);
       }).join('');
       return !body?'':'<h2 style="font-size:19px;margin:22px 0 5px;color:'+(k===0?'#9a3412':'#174763')+'">'+esc(bucket)+'</h2>'+body;
     }).join('');

@@ -3216,7 +3216,7 @@ function trendHtml(trend,label){
 }
 function matchingCoachingRowsForRule(repK,rule,reportDate){
   const {end}=coachingDateRange(reportDate,currentCoachLookbackWeeks());
-  return rowsForRep('coachingByRep',repK).filter(c=>c.date&&c.date<=end && coachingMatchInfo(c,rule).matches).sort((a,b)=>b.date-a.date);
+  return coachMatch({repKey:repK},rule,end).matched;
 }
 function evaluateStatRuleForRep(repK, config, reportDate, forcedEnd=null){
   const relative=config?.dateMode!=='fixed' || !!forcedEnd;
@@ -3578,6 +3578,7 @@ function rowMeetsRule(row, rule){
 }
 function getAgentFromRow(row, rule){ return String(row[rule.agentHeader] || rowVal(row,['Agent Name','Associate Name','Representative Name','Rep Name','Agent','Representative','Rep','CSR Name','Name']) || '').trim(); }
 function coachingMatchInfo(c, rule){
+  if(c.archivedMatch)return {matches:c.archivedMatch.ruleId===rule?.id,reason:c.archivedMatch.reason||'Weekly Archive'};
   if(rule?.ruleType==='coachingCorrective'){
     const matches=coachingTopicMatches(c,rule.coachingCorrective||{});
     return {matches,reason:matches?`coaching topic: ${rule.coachingCorrective?.coachingTopic||'any coaching'}`:''};
@@ -3614,7 +3615,8 @@ function coachMatch(row, rule, reportDate, lookbackWeeks){
   const repK=row.repKey||row.key;
   const {start:from,end}=coachingDateRange(reportDate,lookbackWeeks??currentCoachLookbackWeeks());
   // Representative-name-only match. Do not require coach/team alignment because coach assignments can move over time.
-  const allRows=rowsForRep('coachingByRep',repK).filter(c=>c.date&&c.date<=end).slice().sort((a,b)=>b.date-a.date);
+  const live=rowsForRep('coachingByRep',repK);
+  const allRows=(state.archiveHistory && rule?.id ? withSavedCoaching(live,repK,rule) : live).filter(c=>c.date&&c.date<=end).slice().sort((a,b)=>b.date-a.date);
   const recent=allRows.filter(c=>c.date>=from);
   const matched=allRows.map(c=>Object.assign({}, c, {matchInfo:coachingMatchInfo(c, rule)})).filter(c=>c.matchInfo.matches);
   const recentMatched=matched.filter(c=>c.date>=from);
@@ -3726,19 +3728,122 @@ function normalizeConcernHistoryLoad(raw){
     counts:new Map(names.map(item=>[item.key,item.count])),reportCounts,reportLabels
   };
 }
+// Legacy counts can include undated appearances. Keep their source intact,
+// and add only distinct archived rep/weeks that have no dated legacy equivalent.
+function combinedReportHistory(saved,events,epoch){
+  const legacy=legacyConcernHistoryNameSummary(), nameKey=QualtricsInsights.normalizeConcernName;
+  const labels=new Map(legacy.names.map(r=>[r.key||nameKey(r.name),r.name]));
+  const dates=new Map(), detail=new Map(), byRule=new Map(), sessions=new Map();
+  const stable=new Map(), datesById=new Map();
+  const sources=[...state.history,...saved.rows];
+  for(const row of sources){
+    const name=repKey(row.repName);
+    if(name && row.repKey.startsWith('stable:')) stable.set(name,stable.has(name)&&stable.get(name)!==row.repKey?null:row.repKey);
+  }
+  const identity=row=>row.repKey.startsWith('stable:')?row.repKey:stable.get(repKey(row.repName))||row.repKey;
+  for(const row of sources){
+    const name=nameKey(row.repName), id=identity(row);
+    if(!datesById.has(id))datesById.set(id,new Set());
+    datesById.get(id).add(row.reportDate);
+    const key=JSON.stringify([id,row.ruleId,row.reportDate]);
+    if(!detail.has(key)||row.archived)detail.set(key,{...detail.get(key),...row,repKey:id});
+    if(!name)continue;
+    if(!labels.has(name))labels.set(name,row.repName);
+    if(!dates.has(name))dates.set(name,new Map());
+    const weeks=dates.get(name);
+    if(!weeks.has(row.reportDate)||!row.archived)weeks.set(row.reportDate,!row.archived);
+  }
+  const rows=[...detail.values()].sort((a,b)=>b.reportDate.localeCompare(a.reportDate));
+  for(const row of rows){
+    const key=concernRepRuleIndexKey(row.repKey,row.ruleId);
+    if(!byRule.has(key))byRule.set(key,[]);
+    byRule.get(key).push(row);
+  }
+  const counts=new Map();
+  for(const [name,label] of labels){
+    const weeks=dates.get(name)||new Map();
+    const known=[...weeks.values()].filter(Boolean).length;
+    counts.set(name,{label,dates:[...weeks.keys()],undated:Math.max(0,(legacy.counts.get(name)||0)-known)});
+  }
+  const names=[...counts].map(([key,item])=>({key,name:item.label,count:item.undated+item.dates.length}));
+  const summary=!saved.latest ? legacy : normalizeConcernHistoryLoad({...legacy,version:2,names,
+    fileName:['Weekly Archive'+(saved.latest?' through '+saved.latest:''),legacy.names.length?legacy.fileName:''].filter(Boolean).join(' + ')});
+  for(const event of events){
+    if(event.type!=='coaching'||event.recordKind==='checklist'||!event.repId)continue;
+    for(const match of event.ruleMatches||[]){
+      if(!match.topicVerified||!match.ruleId)continue;
+      const key=concernRepRuleIndexKey(event.repId,match.ruleId);
+      if(!sessions.has(key))sessions.set(key,[]);
+      sessions.get(key).push({event,match});
+    }
+  }
+  return {epoch,revision:state.historyRevision,latest:saved.latest,rows,byRule,counts,summary,sessions,stable,datesById};
+}
+async function refreshReportHistory(force=false){
+  await ensureDatedConcernHistory();
+  const archive=globalThis.WeeklyReviewArchive;
+  if(!archive?.reportHistory)return;
+  const epoch=await archive.getEpoch();
+  if(!force && state.archiveHistory?.epoch===epoch && state.archiveHistory.revision===state.historyRevision)return;
+  const [saved,events]=await Promise.all([archive.reportHistory(),archive.listEvents({type:'coaching'})]);
+  if(epoch!==await archive.getEpoch())throw Error('The weekly archive changed. Refresh history and run again.');
+  state.archiveHistory=combinedReportHistory(saved,events,epoch);
+  renderConcernHistoryStatus();
+}
 function activeConcernHistoryNameSummary(){
+  return state.archiveHistory?.summary||legacyConcernHistoryNameSummary();
+}
+function reportHistoryRows(){
+  return state.archiveHistory?.rows||state.history||[];
+}
+// A single coaching may have been carried forward in many weekly files or
+// matched several behaviors. Use the same source fingerprint as the adapter.
+function withSavedCoaching(live,repK,rule){
+  const entries=state.archiveHistory?.sessions.get(concernRepRuleIndexKey(repK,rule.id));
+  if(!entries?.length)return live;
+  const version=rule.updatedAt||rule.createdAt||QualtricsWorkflow.fingerprint([rule]);
+  const seen=new Set(live.map(row=>JSON.stringify([ymd(row.date),QualtricsWorkflow.fingerprint([{type:row.type,text:row.searchText||row.desc,incident:row.incident}])])));
+  const rows=live.slice();
+  for(const {event,match} of entries){
+    if(match.ruleVersion && match.ruleVersion!==version)continue;
+    let sourceId=event.id;
+    try{
+      const parts=JSON.parse(event.id);
+      if(Array.isArray(parts)&&parts.length===5&&parts[0]==='coaching')sourceId=parts[4];
+    }catch{} // Manual events use an opaque ID.
+    const key=JSON.stringify([event.date,sourceId]);
+    if(seen.has(key))continue;
+    seen.add(key);
+    rows.push({id:key,repKey:repK,date:parseDate(event.date),coach:event.coach,source:event.source,
+      type:match.ruleName||rule.title,desc:match.reason||event.evidence||'Weekly Archive',archivedMatch:match});
+  }
+  return rows;
+}
+function legacyConcernHistoryNameSummary(){
   if(state.concernHistoryLoad?.counts instanceof Map) return state.concernHistoryLoad;
   const index=state.historyIndex?.nameCounts instanceof Map?state.historyIndex:rebuildConcernHistoryIndex();
   const names=[...(index.nameCounts||new Map())].map(([key,count])=>({key,count,name:index.nameLabels?.get(key)||key})).sort((a,b)=>b.count-a.count||a.name.localeCompare(b.name));
   return {fileName:'Saved Concern History',sheetName:'',loadedAt:'',totalAppearances:Number(index.nameTotal||0),names,counts:index.nameCounts||new Map(),reportCounts:index.reportCounts||new Map(),reportLabels:index.reportLabels||new Map()};
 }
-function concernHistoryReportCount(rec,rule){
+function concernHistoryReportCount(rec,rule,reportDate){
+  const history=state.archiveHistory;
+  const stable=history?.stable.get(repKey(rec.repName));
+  // An ambiguous name cannot assign another employee's flags or name-only totals.
+  if(reportDate && (stable===null || (stable && rec.repKey?.startsWith('stable:') && stable!==rec.repKey))){
+    const day=ymd(reportDate);
+    return [...(history.datesById.get(rec.repKey)||[])].filter(date=>date<day).length;
+  }
+  const record=history?.counts.get(QualtricsInsights.normalizeConcernName(rec.repName));
+  if(record && reportDate){
+    const day=ymd(reportDate);
+    return record.undated+record.dates.filter(date=>date<day).length;
+  }
   return Number(activeConcernHistoryNameSummary().counts.get(QualtricsInsights.normalizeConcernName(rec.repName))||0);
 }
 function concernHistoryLoadedTimeLabel(value){ const date=new Date(value); return value&&!isNaN(date)?date.toLocaleString():''; }
 function emailHistoryStatusText(){
   const summary=activeConcernHistoryNameSummary();
-  return summary.names.length?`✓ History checked — ${summary.totalAppearances.toLocaleString()} prior entries`:'! No history loaded — history frequency was not applied';
+  return summary.names.length?`✓ History checked — ${summary.totalAppearances.toLocaleString()} saved entries${state.archiveHistory?.latest?' · Weekly Archive through '+state.archiveHistory.latest:''}`:'! No history loaded — history frequency was not applied';
 }
 function renderConcernHistoryStatus(){
   if(typeof invalidateExecutiveHistoryPreview==='function') invalidateExecutiveHistoryPreview();
@@ -3771,7 +3876,7 @@ function refreshReportConcernHistory(render=true){
 }
 async function clearConcernHistory(){
   const confirmed=window.confirm(
-    'Clear all saved and loaded Concern History? This removes prior appearance counts such as 2X and 3X, but keeps your rules, source files, settings, and report configuration.'
+    'Clear saved and loaded legacy Concern History? Weekly Archive records will still count. Your rules, files and settings will be kept.'
   );
   if(!confirmed) return;
   try{
@@ -3824,6 +3929,7 @@ async function commitConcernHistory(transform,{replaceDetails=false,details=[],r
   state.evaluationRevision=(state.evaluationRevision||0)+1;
   state.historyRevision=(state.historyRevision||0)+1;
   state.concernHistoryLoad=normalizeConcernHistoryLoad(snapshot);
+  state.archiveHistory=null;
   if(replaceDetails){state.history=details.slice();state.historyDeferred=false;}
   else if(details.length) state.history=[...(state.history||[]),...details];
   rebuildConcernHistoryIndex(); renderConcernHistoryStatus(); refreshReportConcernHistory(false);
@@ -3918,7 +4024,7 @@ function rebuildConcernHistoryIndex(){
 function concernRepRuleIndexKey(repK,ruleId){ return `${QualtricsInsights.normalizeConcernIdentity(repK)}\u001f${QualtricsInsights.normalizeConcernIdentity(ruleId)}`; }
 function concernHistoryForRecord(rec,rule,reportDate){
   const runId=state.report?.runId||ymd(reportDate), occurrenceKey=QualtricsInsights.concernOccurrenceKey({repKey:rec.repKey,ruleId:rec.ruleId,runId});
-  const index=state.historyIndex?.occurrences instanceof Map?state.historyIndex:rebuildConcernHistoryIndex(), prior=concernHistoryReportCount(rec,rule), appearances=prior;
+  const index=state.historyIndex?.occurrences instanceof Map?state.historyIndex:rebuildConcernHistoryIndex(), prior=concernHistoryReportCount(rec,rule,reportDate), appearances=prior;
   const related=coachMatch(rec,rule,reportDate,3), relatedCoachingLast21=Number(related.recentMatchCount||related.recentCount||0);
   const status=QualtricsInsights.classifyConcernHistory({appearances,relatedCoachingLast21});
   return {appearanceCount:appearances,appearanceLabel:`${appearances}X`,status:status.label,statusKey:status.key,relatedCoachingLast21,occurrenceKey,runId};
@@ -3926,7 +4032,9 @@ function concernHistoryForRecord(rec,rule,reportDate){
 function historyStats(repK, ruleId, reportDate){
   const days=Number(els.historyWindowDays.value)||30; const from=addDays(reportDate,-days);
   const index=state.historyIndex?.rowsByRepRule instanceof Map?state.historyIndex:rebuildConcernHistoryIndex();
-  const rows=(ruleId?(index.rowsByRepRule.get(concernRepRuleIndexKey(repK,ruleId))||[]):state.history.filter(h=>h.repKey===repK)).filter(h=>{ const d=parseDate(h.reportDate); return d && d>=from && d<=reportDate; });
+  const byRule=state.archiveHistory?.byRule||index.rowsByRepRule;
+  const rows=(ruleId?(byRule.get(concernRepRuleIndexKey(repK,ruleId))||[]):reportHistoryRows().filter(h=>h.repKey===repK))
+    .filter(h=>{const d=parseDate(h.reportDate);return d && d>=from && h.reportDate<ymd(reportDate);});
   const dates=[...new Set(rows.map(h=>h.reportDate))].sort();
   return {count:rows.length, dateCount:dates.length, first:dates[0]||'', last:dates[dates.length-1]||''};
 }
@@ -5004,6 +5112,7 @@ function impactRowId(row){ return [row?.repKey||row?.key||'',ymd(row?.date),Stri
 function impactPhraseMatch(text,phrase){ return cleanTextForSearch(text).includes(cleanTextForSearch(phrase)); }
 function impactRowMatchesRule(row,rule){
   if(!row||!rule) return {matches:false,evidence:[]};
+  if(row.archivedMatch)return {matches:row.archivedMatch.ruleId===rule.id,evidence:[row.archivedMatch.reason||'Weekly Archive']};
   const phrases=impactRulePhrases(rule), text=[row.type,row.searchText,row.desc].join(' | '), evidence=phrases.filter(function(phrase){ return impactPhraseMatch(text,phrase); });
   let matches=evidence.length>0;
   if(!phrases.length&&isCoachingCorrectiveRule(rule)) matches=coachingTopicMatches(row,rule.coachingCorrective||{});
@@ -5013,7 +5122,12 @@ function impactRowMatchesRule(row,rule){
   if(resolution&&resolution.indexOf('assign:')===0) matches=resolution.slice(7)===rule.id;
   return {matches:matches,evidence:evidence};
 }
-function impactRowsForRep(repKey,reportDate){ const {end}=coachingDateRange(reportDate,currentCoachLookbackWeeks()); return rowsForRep('coachingByRep',repKey).filter(function(row){ return row.date&&row.date<=end; }).sort(function(a,b){ return a.date-b.date; }); }
+function impactRowsForRep(repKey,reportDate,rule){
+  const {end}=coachingDateRange(reportDate,currentCoachLookbackWeeks());
+  const rows=rowsForRep('coachingByRep',repKey);
+  return (state.archiveHistory&&rule?withSavedCoaching(rows,repKey,rule):rows)
+    .filter(row=>row.date&&row.date<=end).sort((a,b)=>a.date-b.date);
+}
 function impactEpisodeChecklist(repKey,rule,start,end){
   const phrases=impactRulePhrases(rule), from=addDays(start,-7), through=addDays(end,28);
   return rowsForRep('checklistByRep',repKey).filter(function(row){ if(row.date<from||row.date>through) return false; if(!phrases.length) return true; return phrases.some(function(phrase){ return impactPhraseMatch(row.searchText||'',phrase); }); });
@@ -5024,7 +5138,7 @@ function impactPrimaryCoach(rows,fallback){
 }
 function impactBuildEpisodes(record,rule,reportDate){
   const exact=[];
-  impactRowsForRep(record.repKey,reportDate).forEach(function(row){ const info=impactRowMatchesRule(row,rule); if(info.matches) exact.push(Object.assign({},row,{impactEvidence:info.evidence})); });
+  impactRowsForRep(record.repKey,reportDate,rule).forEach(function(row){ const info=impactRowMatchesRule(row,rule); if(info.matches) exact.push(Object.assign({},row,{impactEvidence:info.evidence})); });
   const episodes=[];
   exact.forEach(function(row){
     let episode=episodes[episodes.length-1];
@@ -5125,7 +5239,7 @@ function impactSuggestedAction(need){
   return need.broadGroup==='Positive'?'Reinforce the successful behavior and monitor sustainability.':'Review the underlying records and confirm the next coaching action.';
 }
 function impactAnalyzeNeed(record,rule,reportDate,recentDays){
-  const settings=impactNormalizeSettings(rule.coachingImpact,rule), config=impactMetricConfig(rule), allRows=impactRowsForRep(record.repKey,reportDate), recentStart=addDays(reportDate,-recentDays), recentRows=allRows.filter(function(row){ return row.date>=recentStart; });
+  const settings=impactNormalizeSettings(rule.coachingImpact,rule), config=impactMetricConfig(rule), allRows=impactRowsForRep(record.repKey,reportDate,rule), recentStart=addDays(reportDate,-recentDays), recentRows=allRows.filter(function(row){ return row.date>=recentStart; });
   const recentExact=recentRows.filter(function(row){ return impactRowMatchesRule(row,rule).matches; }), recentOther=recentRows.filter(function(row){ return !impactRowMatchesRule(row,rule).matches; });
   const alignmentGroup=recentExact.length?'Exact-Topic Coaching':recentRows.length?'Other-Topic Coaching':'No Recent Coaching', episodes=impactBuildEpisodes(record,rule,reportDate), series=config?impactMetricSeries(record.repKey,config,reportDate):[];
   episodes.forEach(function(episode){ const result=config?impactMovementForWindow(record,rule,config,series,episode.startDate,episode.endDate,episode,reportDate):{broadGroup:'Not Yet Measurable',status:'Missing Assigned Statistic',measurable:false,pre:{value:NaN},post:{value:NaN},current:{value:NaN},prePeriods:0,postPeriods:0,rawChange:NaN,favorableChange:NaN,later:null}; Object.assign(episode,result); episode.assignedStatistic=config?metricLabel(config.metric,config.customHeader):'Not assigned'; });
@@ -5158,7 +5272,7 @@ function* impactDiagnosticRowsSteps(needs,rules,reportDate){
   return diagnostics;
 }
 function impactPreviousHistory(need,reportDate){
-  return (state.history||[]).filter(function(row){ return row.repKey===need.repKey&&row.ruleId===need.ruleId&&parseDate(row.reportDate)<reportDate; }).sort(function(a,b){ return parseDate(b.reportDate)-parseDate(a.reportDate); })[0]||null;
+  return reportHistoryRows().filter(function(row){ return row.repKey===need.repKey&&row.ruleId===need.ruleId&&parseDate(row.reportDate)<reportDate; }).sort(function(a,b){ return parseDate(b.reportDate)-parseDate(a.reportDate); })[0]||null;
 }
 function impactTransitionForNeed(need,reportDate){
   const prior=impactPreviousHistory(need,reportDate); if(!prior) return null;
@@ -5166,7 +5280,7 @@ function impactTransitionForNeed(need,reportDate){
   if(fromAlignment&&fromAlignment!==need.alignmentGroup) changes.push(fromAlignment+' → '+need.alignmentGroup);
   if(fromStatus&&fromStatus!==need.status) changes.push(fromStatus+' → '+need.status);
   if(!changes.length&&need.alignmentGroup==='No Recent Coaching'){
-    const repeats=(state.history||[]).filter(function(row){ return row.repKey===need.repKey&&row.ruleId===need.ruleId&&(row.coachingAlignmentGroup||row.alignmentGroup)==='No Recent Coaching'; }).length;
+    const repeats=reportHistoryRows().filter(function(row){ return row.repKey===need.repKey&&row.ruleId===need.ruleId&&(row.coachingAlignmentGroup||row.alignmentGroup)==='No Recent Coaching'; }).length;
     if(repeats>=2) changes.push('Uncoached for multiple consecutive reports');
   }
   return changes.length?{need:need,prior:prior,changes:changes}:null;
@@ -5416,7 +5530,7 @@ function impactTopicViewHtml(ruleId,allNeeds){
 }
 function impactSelectedValues(select){ return select?[...select.selectedOptions].map(function(option){ return option.value; }).filter(Boolean):[]; }
 function impactHistoryNeeds(){
-  return (state.history||[]).filter(function(row){ return row.broadMovementGroup||row.detailedImpactStatus||row.coachingAlignmentGroup; }).map(function(row){ const episodeCount=Number(row.episodeCount)||0, measurableEpisodeCount=Number(row.measurableEpisodeCount)||0, episodes=Array.from({length:episodeCount},function(_,index){ return {measurable:index<measurableEpisodeCount,broadGroup:row.broadMovementGroup||'Not Yet Measurable',status:row.detailedImpactStatus||'',startDate:parseDate(row.latestCoachingDate)||parseDate(row.reportDate),endDate:parseDate(row.latestCoachingDate)||parseDate(row.reportDate),contactCount:Number(row.coachingContactCount)||0,matchingEvidence:[],checklistRecords:[]}; }); return {id:row.repKey+'::'+row.ruleId+'::'+row.reportDate,repKey:row.repKey,representative:row.repName,coach:row.coach||'Unassigned',team:row.team||row.coach||'Unassigned',ruleId:row.ruleId,ruleTitle:row.ruleTitle,topic:row.coachingTopic||row.category||row.ruleTitle,assignedStatistic:row.assignedStatistic||'Not assigned',alignmentGroup:row.coachingAlignmentGroup||'No Recent Coaching',broadGroup:row.broadMovementGroup||'Not Yet Measurable',status:row.detailedImpactStatus||'Missing Assigned Statistic',measurable:['Positive','Neutral','Negative'].includes(row.broadMovementGroup),preAverage:Number(row.preAverage),postAverage:Number(row.postAverage),currentValue:Number(row.currentValue),rawChange:Number(row.statisticalChange),favorableChange:Number(row.favorableChange),validPrePeriods:Number(row.validPrePeriods)||0,validPostPeriods:Number(row.validPostPeriods)||0,minimumPeriods:Number(row.minimumPeriods)||2,episodeCount:episodeCount,measurableEpisodeCount:measurableEpisodeCount,episodes:episodes,needDate:parseDate(row.needIdentificationDate),latestCoachingDate:parseDate(row.latestCoachingDate),daysToCoaching:Number(row.daysToCoaching),timelinessCategory:row.timelinessCategory||null,checklistFollowThrough:Number(row.checklistFollowThrough)||0,suggestedAction:row.suggestedAction||'',reportDate:row.reportDate,recentCoachingCount:Number(row.coachingContactCount)||0}; });
+  return reportHistoryRows().filter(function(row){ return row.broadMovementGroup||row.detailedImpactStatus||row.coachingAlignmentGroup; }).map(function(row){ const episodeCount=Number(row.episodeCount)||0, measurableEpisodeCount=Number(row.measurableEpisodeCount)||0, episodes=Array.from({length:episodeCount},function(_,index){ return {measurable:index<measurableEpisodeCount,broadGroup:row.broadMovementGroup||'Not Yet Measurable',status:row.detailedImpactStatus||'',startDate:parseDate(row.latestCoachingDate)||parseDate(row.reportDate),endDate:parseDate(row.latestCoachingDate)||parseDate(row.reportDate),contactCount:Number(row.coachingContactCount)||0,matchingEvidence:[],checklistRecords:[]}; }); return {id:row.repKey+'::'+row.ruleId+'::'+row.reportDate,repKey:row.repKey,representative:row.repName,coach:row.coach||'Unassigned',team:row.team||row.coach||'Unassigned',ruleId:row.ruleId,ruleTitle:row.ruleTitle,topic:row.coachingTopic||row.category||row.ruleTitle,assignedStatistic:row.assignedStatistic||'Not assigned',alignmentGroup:row.coachingAlignmentGroup||'No Recent Coaching',broadGroup:row.broadMovementGroup||'Not Yet Measurable',status:row.detailedImpactStatus||'Missing Assigned Statistic',measurable:['Positive','Neutral','Negative'].includes(row.broadMovementGroup),preAverage:Number(row.preAverage),postAverage:Number(row.postAverage),currentValue:Number(row.currentValue),rawChange:Number(row.statisticalChange),favorableChange:Number(row.favorableChange),validPrePeriods:Number(row.validPrePeriods)||0,validPostPeriods:Number(row.validPostPeriods)||0,minimumPeriods:Number(row.minimumPeriods)||2,episodeCount:episodeCount,measurableEpisodeCount:measurableEpisodeCount,episodes:episodes,needDate:parseDate(row.needIdentificationDate),latestCoachingDate:parseDate(row.latestCoachingDate),daysToCoaching:Number(row.daysToCoaching),timelinessCategory:row.timelinessCategory||null,checklistFollowThrough:Number(row.checklistFollowThrough)||0,suggestedAction:row.suggestedAction||'',reportDate:row.reportDate,recentCoachingCount:Number(row.coachingContactCount)||0}; });
 }
 function impactScopedNeeds(){
   let needs=els.impactHistoryScope?.value==='history'?impactHistoryNeeds():(state.report?.coachingImpact?.needs||[]).slice();
@@ -6008,8 +6122,11 @@ function simpleQualtricsRuleTableHtml(rows){
   if(state.report?.coachingUnavailable){
     const headings=['Rule','Breakdown','Representatives identified'].map(label=>'<th style="'+th+'">'+label+'</th>').join('');
     const body=sources.map(source=>{
-      const names=simpleQualtricsAnnotatedNames(source,new Set(),false);
-      return '<tr><td style="'+td+'">'+esc(source.dataSource||source.ruleTitle)+'</td><td style="'+td+'">'+simpleQualtricsRuleDescription(source)+'</td><td style="'+td+'">'+simpleQualtricsNamesHtml(names)+'</td></tr>';
+      const matched=simpleQualtricsCoachedRepKeys(source);
+      const names=simpleQualtricsAnnotatedNames(source,matched,false);
+      const coached=simpleQualtricsAnnotatedNames(source,matched,true);
+      const verified=coached.length?'<div style="background:#eaf8f2"><b>Has Been Coached</b>'+simpleQualtricsNamesHtml(coached)+'</div>':'';
+      return '<tr><td style="'+td+'">'+esc(source.dataSource||source.ruleTitle)+'</td><td style="'+td+'">'+simpleQualtricsRuleDescription(source)+'</td><td style="'+td+'">'+(names.length?simpleQualtricsNamesHtml(names):'')+verified+'</td></tr>';
     }).join('');
     return '<table style="width:100%;border-collapse:collapse"><thead><tr>'+headings+'</tr></thead><tbody>'+body+'</tbody></table>';
   }
@@ -6018,7 +6135,7 @@ function simpleQualtricsRuleTableHtml(rows){
     const coached=simpleQualtricsAnnotatedNames(source,coachedKeys,true);
     const needing=simpleQualtricsAnnotatedNames(source,coachedKeys,false);
     const ruleName=source.dataSource||source.ruleTitle||'Unknown rule';
-    return '<tr style="page-break-inside:avoid;break-inside:avoid"><td style="'+td+';font-weight:1000;color:#0f172a">'+esc(ruleName)+' <span style="color:#475569;font-size:10px">('+esc(simpleQualtricsRuleCoachingLabel(source))+')</span></td><td style="'+td+'">'+simpleQualtricsRuleDescription(source)+'</td><td style="'+td+'">'+simpleQualtricsNamesHtml(needing)+'</td><td style="'+td+';background:#fef2f2">'+simpleQualtricsUncoachedCell(source)+'</td><td style="'+td+';background:#f0fdf4">'+simpleQualtricsNamesHtml(coached)+'</td><td style="'+td+'">'+simpleQualtricsCoachedTrendHtml(source)+'</td></tr>';
+    return '<tr style="page-break-inside:avoid;break-inside:avoid"><td style="'+td+';font-weight:1000;color:#0f172a">'+esc(ruleName)+' <span style="color:#475569;font-size:10px">('+esc(simpleQualtricsRuleCoachingLabel(source))+')</span></td><td style="'+td+'">'+simpleQualtricsRuleDescription(source)+'</td><td style="'+td+';background:#fff6e7">'+simpleQualtricsNamesHtml(needing)+'</td><td style="'+td+';background:#fef2f2">'+simpleQualtricsUncoachedCell(source)+'</td><td style="'+td+';background:#eaf8f2">'+simpleQualtricsNamesHtml(coached)+'</td><td style="'+td+'">'+simpleQualtricsCoachedTrendHtml(source)+'</td></tr>';
   }).join('');
   return '<div style="overflow-x:auto;-webkit-overflow-scrolling:touch"><table style="width:100%;min-width:980px;border-collapse:collapse;table-layout:fixed"><colgroup><col style="width:14%"><col style="width:21%"><col style="width:18%"><col style="width:16%"><col style="width:15%"><col style="width:16%"></colgroup><thead><tr><th style="'+th+';background:#0f172a;color:#fff">Rule</th><th style="'+th+';background:#0f172a;color:#fff">Breakdown</th><th style="'+th+';background:#1e3a8a;color:#fff">Reps Needing Coaching</th><th style="'+th+';background:#991b1b;color:#fff">Average of Reps Not Coached</th><th style="'+th+';background:#166534;color:#fff">Has Been Coached</th><th style="'+th+';background:#0f766e;color:#fff">Coached Average &amp; Trend</th></tr></thead><tbody>'+body+'</tbody></table></div>';
 }
@@ -6140,7 +6257,7 @@ function simpleQualtricsIdentifiedMeta(count){
   return bands.slice().reverse().find(band=>Number(count)>=band.min)||bands[0];
 }
 function simpleQualtricsCoachingClarifierHtml(){
-  if(state.report?.coachingUnavailable)return '<p><strong>Coaching history unavailable.</strong> These representatives matched the selected rules. Verify recent coaching before following up.</p>';
+  if(state.report?.coachingUnavailable)return '<p><strong>Coaching history unavailable.</strong> Only archived matches can be verified. Check the current coaching file before following up.</p>';
   return '<div style="margin:8px 0;padding:9px 11px;border:1px solid #cbd5e1;border-left:4px solid #2563eb;border-radius:8px;background:#f8fafc;color:#334155;font-size:11px;line-height:1.45"><strong>About These Coaching Insights</strong><div>This section is not intended to measure whether coaching is occurring overall. It identifies specific performance areas where representatives are showing lower results so leaders can better focus coaching attention and maximize the impact of their approach.</div></div>';
 }
 function simpleQualtricsIdentifiedLegendHtml(){
@@ -6228,7 +6345,7 @@ async function generateReport(){
 // Both email entry points use the original calculations. A weekly run supplies
 // its selected sheets and team and leaves the supporting report untouched.
 async function calculateOpportunityReport(weekly=null){
-  await ensureDatedConcernHistory();
+  await refreshReportHistory();
   const evaluationRevision=state.evaluationRevision||0, sourceIndexes=state.indexes, initialSignature=emailEvaluationSignature();
   const weeklyFilterRunSignature=JSON.stringify({filter:currentWeeklyStatsFilter(),date:els.reportDate?.value}), weeklyStatsRunIndex=state.indexes?.weeklyByRep, weeklyFilterRunRevision=Number(state.weeklyStatsFilterRevision)||0;
   const coachRenameGeneration=Number(state.allStarCoachRenameGeneration||0);
@@ -6723,17 +6840,21 @@ function invalidateExecutiveHistoryPreview(){
   if(els.executiveHistoryStatus) els.executiveHistoryStatus.textContent='Inputs changed. Review or download to scan the latest dated history and coaching.';
 }
 function buildExecutiveHistoryReview(reportDate){
-  const settings=executiveHistorySettings(), coachingAvailable=executiveHistoryCoachingAvailable();
-  const history=(state.history||[]).map(function(row){
+  const settings=executiveHistorySettings(), hasFile=executiveHistoryCoachingAvailable();
+  const coachingAvailable=hasFile||!!state.archiveHistory?.sessions.size;
+  const history=reportHistoryRows().map(function(row){
     const key=String(row.repKey||''), exact=state.identityAliases?.get(repKey(row.repName||''));
     return exact&&!key.startsWith('stable:')?Object.assign({},row,{repKey:exact.key,repName:exact.name||row.repName}):row;
   });
   const review=QualtricsInsights.buildExecutiveHistoryReview({
     ...settings,history,reportDate:reportDate||els.reportDate?.value||ymd(new Date()),rules:state.rules||[],coachingAvailable,
     resolveRep:function(key,latest){ const current=state.teamMap?.get(key); return {repName:current?.name||state.fullNameByKey?.get(key)||latest.repName,coach:canonicalCoachName(current?.coach||latest.coach||'Unassigned'),team:canonicalTeamName(current?.team||latest.team||'')}; },
-    matchingCoachings:function(key,rule,range){ return rowsForRep('coachingByRep',key).filter(function(row){ return row.date&&row.date>=range.start&&row.date<=range.end&&coachingMatchInfo(row,rule).matches; }); }
+    matchingCoachings:function(key,rule,range){
+      const rows=coachMatch({repKey:key},rule,range.end).matched.filter(row=>row.date>=range.start&&row.date<=range.end);
+      return hasFile||rows.length ? rows : null;
+    }
   });
-  if(!(state.history||[]).length&&state.concernHistoryLoad?.names?.length) review.diagnostics.warnings.push('The loaded history contains name counts only. Load an Appearance History sheet with representative, rule/topic, report date, and report identity to apply these thresholds.');
+  if(!reportHistoryRows().length&&state.concernHistoryLoad?.names?.length) review.diagnostics.warnings.push('The loaded history contains name counts only. Load an Appearance History sheet with representative, rule/topic, report date, and report identity to apply these thresholds.');
   return review;
 }
 function executiveHistoryCoachingAvailable(){
@@ -7241,35 +7362,21 @@ function bindKeyFileWorkflow(){
 }
 function bindHistoryBrowser(){
   state.previewHistoryImport=true;
-  let offset=0,requestId=0,anchors=[null];
+  let offset=0,requestId=0;
   async function render(){
     const id=++requestId;
     const details=$('historyBrowseMode').value==='details',term=$('historyBrowseSearch').value.toLowerCase(),coach=$('historyBrowseCoach').value.toLowerCase(),rule=$('historyBrowseRule').value.toLowerCase(),from=$('historyBrowseFrom').value,through=$('historyBrowseThrough').value;
-    const snapshot=state.concernHistoryLoad;
+    try{await refreshReportHistory();}catch(error){if(id===requestId)$('historyPageStatus').textContent='Could not load history: '+error.message;return;}
+    if(id!==requestId)return;
+    const snapshot=activeConcernHistoryNameSummary();
     $('historyProvenance').textContent=snapshot?[snapshot.fileName,snapshot.sheetName,concernHistoryLoadedTimeLabel(snapshot.loadedAt)].filter(Boolean).join(' · '):'No history loaded.';
     $('historyBrowseFilters').hidden=!details;
     let records=[],total=0,more=false;
-    if(details&&state.db){
-      $('historyPageStatus').textContent='Loading appearances…';
-      try{
-        records=await new Promise((resolve,reject)=>{
-          const after=anchors[offset/50],entries=[];
-          const req=state.db.transaction(STORES.history).objectStore(STORES.history).openCursor(after==null?null:IDBKeyRange.lowerBound(after,true));
-          req.onerror=()=>reject(req.error);
-          req.onsuccess=()=>{
-            const cursor=req.result;
-            if(!cursor||id!==requestId){resolve(entries);return;}
-            const r=normalizeConcernHistoryRow(cursor.value);
-            if(r&&String(r.repName).toLowerCase().includes(term)&&(!from||r.reportDate>=from)&&(!through||r.reportDate<=through)&&String(r.coach||'').toLowerCase().includes(coach)&&String(r.ruleTitle||r.ruleId||'').toLowerCase().includes(rule)){
-              entries.push(r);if(entries.length===50)anchors[offset/50+1]=cursor.primaryKey;
-              if(entries.length>50){resolve(entries);return;}
-            }
-            cursor.continue();
-          };
-        });
-      }catch(error){if(id===requestId)$('historyPageStatus').textContent='Could not load history: '+error.message;return;}
-      if(id!==requestId)return;
-      more=records.length>50;records=records.slice(0,50);
+    if(details){
+      const filtered=reportHistoryRows().filter(r=>String(r.repName).toLowerCase().includes(term)&&(!from||r.reportDate>=from)&&(!through||r.reportDate<=through)&&
+        String(r.coach||'').toLowerCase().includes(coach)&&String(r.ruleTitle||r.ruleId||'').toLowerCase().includes(rule));
+      total=filtered.length;offset=Math.max(0,Math.min(offset,Math.floor(Math.max(0,total-1)/50)*50));
+      records=filtered.slice(offset,offset+50);more=offset+records.length<total;
     }else{
       const names=(snapshot?.names||[]).filter(r=>String(r.name).toLowerCase().includes(term));
       total=names.length;offset=Math.max(0,Math.min(offset,Math.floor(Math.max(0,total-1)/50)*50));
@@ -7282,7 +7389,7 @@ function bindHistoryBrowser(){
     $('historyBack').disabled=!offset;$('historyNext').disabled=!more;
   }
   state.renderHistoryBrowser=render;
-  for(const field of ['historyBrowseMode','historyBrowseSearch','historyBrowseFrom','historyBrowseThrough','historyBrowseCoach','historyBrowseRule'])$(field).addEventListener('input',debounce(()=>{offset=0;anchors=[null];render();},120));
+  for(const field of ['historyBrowseMode','historyBrowseSearch','historyBrowseFrom','historyBrowseThrough','historyBrowseCoach','historyBrowseRule'])$(field).addEventListener('input',debounce(()=>{offset=0;render();},120));
   $('historyBack').onclick=()=>{offset-=50;render();};$('historyNext').onclick=()=>{offset+=50;render();};
   $('openExecutiveHistory').onclick=()=>{switchTab('report');$('qtExtras').open=true;$('executiveHistoryEdition').open=true;$('executiveHistoryMonths').focus();};
   $('downloadHistoryHere').onclick=()=>withDatedHistory(exportProblemReps);
@@ -7353,7 +7460,7 @@ function readGeneratorSetting(key){
   return new Promise((resolve,reject)=>{const req=state.db.transaction(STORES.settings).objectStore(STORES.settings).get(key);req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);});
 }
 async function withDatedHistory(action){
-  try{await ensureDatedConcernHistory();await action();}catch(error){toast('Could not open dated history: '+(error.message||error));}
+  try{await refreshReportHistory();await action();}catch(error){toast('Could not open dated history: '+(error.message||error));}
 }
 
 
@@ -7373,7 +7480,7 @@ async function runEmailWorkflow(download=false){
 }
 function concernHistoryAppearanceExportRows(){
   rebuildConcernHistoryIndex();
-  return (state.history||[]).slice().sort((a,b)=>String(a.reportDate).localeCompare(String(b.reportDate))||String(a.repName).localeCompare(String(b.repName))||String(a.ruleTitle).localeCompare(String(b.ruleTitle))).map(h=>({OccurrenceKey:h.occurrenceKey,RunID:h.runId,ReportDate:h.reportDate,Representative:h.repName,RepKey:h.repKey,Coach:h.coach,Team:h.team,DateOfHire:h.hireDate||'',RuleID:h.ruleId,Rule:h.ruleTitle,Category:h.category,AppearanceCount:Number(h.appearanceCount||0),ConcernStatus:h.concernStatus||'',RelatedCoachingLast21:Number(h.relatedCoachingLast21||0),ReportPriority:Number(h.reportPriority??999999),ReportWeight:Number(h.reportWeight??1),Coached:h.coached?'Yes':'No',ElevatedPriority:h.alarming?'Yes':'No',NeedLevel:h.concern==='High'?'High Priority':h.concern==='Medium'?'Moderate Priority':'Monitor',NeedScore:h.concernScore,BroadMovement:h.broadMovementGroup||'',DetailedStatus:h.detailedImpactStatus||'',CoachingAlignment:h.coachingAlignmentGroup||'',CoachingTopic:h.coachingTopic||'',AssignedStatistic:h.assignedStatistic||'',Direction:h.statisticDirection||'',PreAverage:h.preAverage,PostAverage:h.postAverage,CurrentValue:h.currentValue,RawChange:h.statisticalChange,FavorableChange:h.favorableChange,EpisodeDates:h.episodeDates||'',EpisodeCount:h.episodeCount,MeasurableEpisodes:h.measurableEpisodeCount,CoachingContacts:h.coachingContactCount,LatestCoachingDate:h.latestCoachingDate||'',NeedIdentificationDate:h.needIdentificationDate||'',DaysToCoaching:h.daysToCoaching,Timeliness:h.timelinessCategory||'',ValidPrePeriods:h.validPrePeriods,ValidPostPeriods:h.validPostPeriods,ChecklistFollowThrough:h.checklistFollowThrough,Evidence:h.evidenceStatus||'',SuggestedAction:h.suggestedAction||'',CreatedAt:h.createdAt}));
+  return reportHistoryRows().slice().sort((a,b)=>String(a.reportDate).localeCompare(String(b.reportDate))||String(a.repName).localeCompare(String(b.repName))||String(a.ruleTitle).localeCompare(String(b.ruleTitle))).map(h=>({OccurrenceKey:h.occurrenceKey,RunID:h.runId,ReportDate:h.reportDate,Representative:h.repName,RepKey:h.repKey,Coach:h.coach,Team:h.team,DateOfHire:h.hireDate||'',RuleID:h.ruleId,Rule:h.ruleTitle,Category:h.category,AppearanceCount:Number(h.appearanceCount||0),ConcernStatus:h.concernStatus||'',RelatedCoachingLast21:Number(h.relatedCoachingLast21||0),ReportPriority:Number(h.reportPriority??999999),ReportWeight:Number(h.reportWeight??1),Coached:h.coached?'Yes':'No',ElevatedPriority:h.alarming?'Yes':'No',NeedLevel:h.concern==='High'?'High Priority':h.concern==='Medium'?'Moderate Priority':'Monitor',NeedScore:h.concernScore,BroadMovement:h.broadMovementGroup||'',DetailedStatus:h.detailedImpactStatus||'',CoachingAlignment:h.coachingAlignmentGroup||'',CoachingTopic:h.coachingTopic||'',AssignedStatistic:h.assignedStatistic||'',Direction:h.statisticDirection||'',PreAverage:h.preAverage,PostAverage:h.postAverage,CurrentValue:h.currentValue,Numerator:h.numerator,Denominator:h.denominator,Goal:h.goal,RawChange:h.statisticalChange,FavorableChange:h.favorableChange,EpisodeDates:h.episodeDates||'',EpisodeCount:h.episodeCount,MeasurableEpisodes:h.measurableEpisodeCount,CoachingContacts:h.coachingContactCount,LatestCoachingDate:h.latestCoachingDate||'',NeedIdentificationDate:h.needIdentificationDate||'',DaysToCoaching:h.daysToCoaching,Timeliness:h.timelinessCategory||'',ValidPrePeriods:h.validPrePeriods,ValidPostPeriods:h.validPostPeriods,ChecklistFollowThrough:h.checklistFollowThrough,Evidence:h.evidenceStatus||'',SuggestedAction:h.suggestedAction||'',CreatedAt:h.createdAt}));
 }
 function concernHistorySummaryExportRows(){
   return activeConcernHistoryNameSummary().names.map(item=>({Representative:item.name,Count:item.count}));
@@ -7409,6 +7516,7 @@ async function importProblemReps(file){
     const details=(detailSheet?.rows||rows).map(normalizeConcernHistoryRow).filter(Boolean);
     if(state.previewHistoryImport&&!window.confirm('Replace saved Concern History with '+summary.names.length+' representative counts and '+details.length+' dated appearances from '+snapshot.fileName+'?'))return;
     await commitConcernHistory(()=>snapshot,{replaceDetails:true,details});
+    await refreshReportHistory();
     refreshReportConcernHistory(); state.concernHistoryExpanded=false;
     els.concernHistoryViewer?.classList.add('hidden'); els.concernHistoryStatusBtn?.setAttribute('aria-expanded','false');
     const total=summary.names.reduce((sum,item)=>sum+item.count,0);

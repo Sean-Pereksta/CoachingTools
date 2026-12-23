@@ -530,7 +530,7 @@
     obs.ruleEvidence[0].sourceEvidence.push(evidence);
   }
   function legacyNames() {
-    return (activeConcernHistoryNameSummary().names || []).map(item=>({
+    return (legacyConcernHistoryNameSummary().names || []).map(item=>({
       repId:repKey(item.name),repName:item.name,count:item.count,label:'Earlier appearances · dates and behaviors unknown'
     }));
   }
@@ -556,6 +556,7 @@
       if(revision!==startRevision)throw Error('Sources changed. Generate the report again.');
     }
     if (!end) throw Error('Choose a valid reporting week.');
+    await refreshReportHistory();
     end.setHours(23,59,59,999);
     const observations=[],exclusions=[],readiness=[],people=new Map(),selected=[];
     const rosterIndex=state.individualRosterRows?.length ? QualtricsIndividualMessages.buildRosterIndex(state.individualRosterRows) : null;
@@ -715,5 +716,9 @@
     return {observations,events,roster,readiness,exclusions,coachingSource,ruleGuidance,priorConcerns:state.history,
       legacyAppearances:state.concernHistoryLoad?.names?.length ? legacyNames() : []};
   }
-  root.WeeklyReviewAdapter={rules,reportFilesByRule,evaluate,context,legacyHistory,invalidate,setReportingWeek};
+  async function historyChanged(){
+    await refreshReportHistory(true);
+    await state.renderHistoryBrowser?.();
+  }
+  root.WeeklyReviewAdapter={historyChanged,rules,reportFilesByRule,evaluate,context,legacyHistory,invalidate,setReportingWeek};
 })(window);
