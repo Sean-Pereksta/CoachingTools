@@ -113,7 +113,8 @@
   function checkIn(items){
     const priority=items.flatMap(({rule})=>(rule.rows||[]).slice(0,1).map(row=>({rule,row})))
       .sort((a,b)=>a.row.priority-b.row.priority)[0];
-    const action=priority?.row.title?esc(priority.row.title)+' · '+esc(priority.row.repName)+' · '+esc(priority.rule.name):'';
+    const action=priority?.row.title?[priority.row.title,...(priority.row.tags||[]),priority.row.repName,
+      priority.rule.name,priority.row.deadline].filter(Boolean).map(esc).join(' · '):'';
     if(action&&priority.row.priority<=3)return action;
     const late=items.filter(item=>item.gaps).sort((a,b)=>b.gaps-a.gaps)[0];
     if(late)return 'Review missed deadlines for '+esc(late.rule.name)+'.';

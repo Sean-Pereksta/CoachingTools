@@ -111,6 +111,21 @@ async function exportCoachEmail(page) {
   await page.locator('[data-tab="rules"]').click();
   assert.equal(await page.locator('[data-weekly-rule]:checked').count(),3);
   await page.locator('[data-tab="report"]').click();
+  await page.locator('#qtClass summary').click();
+  const setting=key=>page.locator('#qtClassFields input[name="'+key+'"]');
+  await setting('recurring').fill('8');
+  await page.locator('#qtClassSave').click();
+  assert.match(await page.locator('#qtClassStatus').innerText(),/threshold exceeds/);
+  await setting('recurring').fill('3');
+  await setting('gain').fill('6');
+  await page.locator('#qtClassSave').click();
+  await page.locator('#qtClassScope').selectOption('cashAppointmentRate');
+  assert.equal(await setting('gain').getAttribute('placeholder'),'6');
+  await setting('gain').fill('8');
+  await setting('recentWeeks').fill('4');
+  await page.locator('#qtClassSave').click();
+  assert.deepEqual(await page.evaluate(()=>state.rules.map(r=>urgencyCoachingLookbackWeeks(r))),[4,3,3]);
+  await page.locator('#qtClass summary').click();
   await page.locator('#qtWeek').fill(week);
   await page.locator('#qtWeek').dispatchEvent('change');
   await page.locator('#importProblemRepsInput').setInputFiles({name:'Concern History.csv',mimeType:'text/csv',buffer:Buffer.from(history)});
@@ -187,12 +202,21 @@ async function verifyArchivedHistory(page) {
     const output=WeeklyRuleMail.report(snap.assessment.byRuleReview,team.coach);
     const doc=new DOMParser().parseFromString(output.html,'text/html');
     return {html:output.html,classic:snap.assessment.opportunityEmails.find(e=>e.audience==='coach').html,anchors:doc.querySelectorAll('[id="Topic1"]').length,
-      labels:[...doc.querySelectorAll('h2')].map(el=>el.textContent),flags:snap.ruleDetails.length};
+      labels:[...doc.querySelectorAll('h2')].map(el=>el.textContent),flags:snap.ruleDetails.length,
+      classified:snap.ruleDetails.filter(r=>r.classification?.title&&r.classification.tags.length<=2).length,
+      gain:snap.settings.classification.rules.cashAppointmentRate.gain};
   });
   assert.equal(sample.flags,10);
+  for(const html of [sample.html,sample.classic]){
+    assert.ok(html.includes('Recurring Concern'));
+    assert.ok(html.includes('Coaching Gap'));
+    assert.ok(html.includes('Awaiting Data'));
+  }
   assert.match(sample.classic,/Vitals[\s\S]+Not coached \(1\)[\s\S]+Coached · follow-up \([23]\)[\s\S]+All qualifying results/);
   assert.match(sample.classic,/Reps Needing Coaching[\s\S]+Has Been Coached/);
   assert.equal(sample.anchors,1);
+  assert.equal(sample.classified,10);
+  assert.equal(sample.gain,8);
   assert.ok(sample.labels.includes('Vitals'));
   assert.ok(!sample.labels.includes('Coached · follow-up'));
   assert.match(sample.html,/Not coached \(1\)[\s\S]+Coached · follow-up \(/);
@@ -229,6 +253,7 @@ async function verifyArchivedHistory(page) {
   assert.deepEqual(counts,{live:1,archived:1,saved:2,sameWeek:1,last:week,wrongTopic:0,legacy:19,all:29,revisions:1});
   await page.reload();
   await page.waitForFunction(()=>!!document.querySelector('#weeklyReviewRoot').__weeklyReview);
+  assert.deepEqual(await page.evaluate(()=>state.rules.map(r=>WeeklyClassification.resolve(state.classificationSettings,r.id).gain).sort()),[6,6,8]);
   await page.locator('[data-tab="history"]').click();
   await page.waitForFunction(()=>document.querySelector('#historyProvenance').textContent.includes('2026-12-12'));
   assert.equal(await page.evaluate(()=>reportHistoryRows().length),29);
@@ -252,6 +277,8 @@ async function verifyArchivedHistory(page) {
     assert.match(plain,/Taylor Brooks Coaching Opportunity Review/);
     assert.match(plain,/Top 3 Success Stories[\s\S]*Ava Lane[\s\S]*Kai Monroe[\s\S]*Imani Ross/);
     await verify(page,html);
+    assert.ok(html.includes('Recurring Concern'));
+    assert.ok(plain.includes('Awaiting Data'));
     await verifyArchivedHistory(page);
     assert.deepEqual(errors,[]);
     if(process.env.QUALTRICS_SAMPLE_EML_PATH)await fs.writeFile(process.env.QUALTRICS_SAMPLE_EML_PATH,raw);

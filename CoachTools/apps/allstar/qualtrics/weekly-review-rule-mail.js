@@ -44,6 +44,9 @@
     const change=rule.changes.reduce((a,b)=>a+b,0)/rule.changes.length;
     return (change>0?'+':'')+(Math.round(change*10)/10)+(rule.unit==='%'?' pp':'')+' avg. after coaching';
   }
+  function indicators(row){
+    return (row.tags||[]).map(tag=>'<span style="display:inline-block;margin:2px 3px;padding:2px 5px;background:#edf2f7;color:#334155;font-size:12px;border-radius:5px">'+esc(tag)+'</span>').join('');
+  }
   function section(rule,index,mail){
     const [fg,bg]=palette(rule.rows[0]?.tone||'good');
     const heading=rule.classic?esc(rule.name):mail ? (rule.secondary?'':anchor('Topic'+index))+link('Rule'+index,rule.name):disclosure(rule);
@@ -57,7 +60,7 @@
         '<td'+shade+' width="25%" style="border-bottom:1px solid #dae3eb;padding:10px 5px"><b>'+esc(row.trend)+'</b>'+
         '<div style="font-size:13px;color:#53697d">'+esc(row.coaching)+'</div></td>'+
         '<td'+shade+' style="border-bottom:1px solid #dae3eb;padding:10px 5px"><div style="padding-left:10px;border-left:3px solid '+tone+'"><b style="color:'+tone+'">'+esc(row.title)+
-        '</b><div style="font-size:14px">'+esc(row.detail)+'</div></div></td></tr>';
+        '</b> '+indicators(row)+'<div style="font-size:14px">'+esc(row.detail)+'</div></div></td></tr>';
     };
     const body=rule.combined ? [
       ['Vitals','Not coached','#fff6e7','#874708'],
@@ -135,7 +138,7 @@
           esc(point.value)+(point.events.length?'<br><b style="color:#2858a7" title="'+esc(point.events.join(' · '))+'">●</b>':'')+'</td>';
       }).join('')+'</tr>').join('');
     const notes=rows.filter(h=>h.title).map(h=>'<div style="margin-top:9px;padding:4px 9px;border-left:3px solid '+palette(h.tone)[0]+'"><b>'+
-      esc(h.name)+' · '+esc(h.title)+'</b><br>'+esc([h.span,h.trend,h.coaching].join(' · '))+'. '+esc(h.detail)+
+      esc(h.name)+' · '+esc(h.title)+'</b> '+indicators(h)+'<br>'+esc([h.span,h.trend,h.coaching].join(' · '))+'. '+esc(h.detail)+
       (h.days.some(day=>day.events.length)?'<br><small>'+esc(h.days.flatMap(day=>day.events).join(' · '))+'</small>':'')+'</div>').join('');
     return '<div style="'+font+';font-size:14px;margin:15px 0">'+anchor(person.key)+'<div style="margin:9px 0"><b style="font-size:18px">'+esc(person.name)+
       '</b> &nbsp; '+(popup?'':link('WeeklyTop','Back to summary'))+'</div>'+

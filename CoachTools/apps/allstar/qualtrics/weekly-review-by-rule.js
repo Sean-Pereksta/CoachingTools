@@ -1,6 +1,7 @@
 /* Weekly by rule reads the existing resolved weekly evidence, never a separate archive. */
 (function(root) {
   'use strict';
+  const classifier=root.WeeklyClassification || (typeof require==='function' && require('./weekly-review-classification.js'));
   const shift=(date,n)=>new Date(Date.parse(date)+86400000*n).toISOString().slice(0,10);
   const shortDate=d=>d ? new Date(d+'T12:00Z').toLocaleDateString('en-US',{month:'short',day:'numeric',timeZone:'UTC'}) : '';
   const num=n=>typeof n==='number' && Number.isFinite(n);
@@ -10,17 +11,17 @@
   const compatible=(a,b)=>!a.ruleVersion || !b.ruleVersion || a.ruleVersion===b.ruleVersion;
   const sameScale=(a,b)=>a.unit===b.unit && lower(a.direction)===lower(b.direction) &&
     (!a.valueHeader || !b.valueHeader || a.valueHeader===b.valueHeader);
-  const verified=r=>r.historyAvailable===true && r.canVerify===true && r.detailsAvailable!==false;
+  const verified=r=>r.coachingVerifiable!==false && r.historyAvailable===true && r.canVerify===true && r.detailsAvailable!==false;
   const key=(...items)=>JSON.stringify(items);
 
   // Keep evidence for aliases independent even when the underlying behavior is shared.
   function series(history,current,until){
-    const points=[],events=[],unknown=[];
+    const points=[],events=[],unknown=[],excluded=new Set();
     for(const {week,observation:o,events:entries} of history){
       const row=o?.ruleEvidence?.find(r=>r.ruleId===current.ruleId);
       if(row && !o.legacy && typeof row.pulled==='boolean' && compatible(row,current) && sameScale(row,current)){
-        points.push({...row,week,coach:o.coach,checkDays:o.checkDays});
-      }
+        points.push({...row,week,coach:o.coach,team:o.team,checkDays:o.checkDays});
+      }else if(row&&!o.legacy)excluded.add(week);
       for(const e of entries){
         if(!['coaching','followup'].includes(e.type) || !e.date || e.date>until)continue;
         const hits=e.ruleMatches?.filter(m=>m.ruleId===current.ruleId && compatible(m,current));
@@ -32,7 +33,7 @@
         events.push({date:e.date,type:e.type,checklist:e.recordKind==='checklist',nextCheck:e.nextCheck});
       }
     }
-    return {points,events:events.sort((a,b)=>a.date.localeCompare(b.date)),unknown};
+    return {points,excluded,events:events.sort((a,b)=>a.date.localeCompare(b.date)),unknown};
   }
 
   // A missing week breaks consecutiveness. Repeated flags never move a deadline.
@@ -75,17 +76,18 @@
       people:team.people.map(person=>({...person,history:person.history.map(update)}))
     }))};
   }
-  function assess({points,events,unknown},current,group,person,dates,cutoff,prior,settings){
+  function assess({points,events,unknown,excluded},current,group,person,dates,cutoff,prior,settings,context){
     const week=dates.at(-1), firstWeek=dates[0];
     const flags=runs(points), lastRun=flags.at(-1)||[];
     const active=current.pulled ? lastRun : [];
     const recentStart=current.lookbackStart || shift(week,-(current.lookbackDays??21));
     const support=events.filter(e=>e.type==='coaching');
-    const latest=support.at(-1);
+    const conversations=support.filter(e=>!e.checklist);
+    const latest=conversations.at(-1);
     const uncertain=(r,from,to)=>!verified(r)||unknown.some(d=>d>=from && d<=to);
     const byDate=new Map(points.map(p=>[p.week,p]));
     const dueDates=new Set();
-    let lastCheck='', pending='', firstDue='', realSessions=[], matched=[], responseUnknown=false;
+    let pending='', firstDue='', matched=[], responseUnknown=uncertain(current,recentStart,cutoff);
     for(const run of flags){
       const start=run[0], end=run.at(-1);
       if(end.week<firstWeek && shift(end.week,7)<firstWeek)continue;
@@ -93,7 +95,7 @@
       // A matching conversation preceding the first flag still establishes recent support.
       const since=start.lookbackStart || shift(startDate,-(start.lookbackDays??21));
       const through=end.week===week ? cutoff : end.week;
-      const valid=support.filter(e=>e.date>=since && e.date<=through);
+      const valid=conversations.filter(e=>e.date>=since && e.date<=through);
       const deadline=run[1];
       if(deadline){
         dueDates.add(deadline.week);
@@ -126,11 +128,9 @@
       if(end.week===week){
         firstDue=deadline?.week || '';
         matched=valid;
-        realSessions=sessions;
         responseUnknown=uncertain(current,since,cutoff);
         const last=contacts.at(-1);
         if(last){
-          lastCheck=last.date;
           if(last.type==='coaching' || last.nextCheck)pending=followDue(last,days);
         }
       }
@@ -138,7 +138,7 @@
 
     // Each measured rep contributes at most once per rule. Skip the session week,
     // which may mix calls from both sides. Do not substitute a different KPI.
-    const session=support.filter(e=>!e.checklist && e.date>=shift(firstWeek,-6)).at(-1);
+    const session=conversations.filter(e=>e.date>=shift(firstWeek,-6)).at(-1);
     const baseline=session && points.filter(p=>p.week>=firstWeek && p.week<session.date && num(p.result)).at(-1);
     const sign=lower(current.direction)?-1:1;
     const hasPair=!!(baseline && num(current.result) && shift(week,-6)>session.date);
@@ -150,8 +150,6 @@
       if(metGoal && !current.pulled)group.cleared++;
     }
     const recovered=!current.pulled && lastRun.length>0 && shift(lastRun.at(-1).week,7)===week;
-    const base=hasPair ? baseline : active.length>=2 ? active[0] : byDate.get(shift(week,-7));
-    const change=num(base?.result)&&num(current.result)?sign*(current.result-base.result):null;
     const seriesDays=dates.map(date=>{
       const p=byDate.get(date);
       const entries=events.filter(e=>e.date<=date && e.date>shift(date,-7));
@@ -160,57 +158,51 @@
     });
     const record={id:group.id,name:group.name,goal:group.goal,days:seriesDays,prior:prior?.priorConcernCount||0};
     person.history.push(record);
-    if(!current.pulled && !recovered)return;
+    if(!current.pulled && (!lastRun.length || (!recovered && !latest)))return;
+    // A conversation can still explain a later recovery after the recent window.
+    // Keep the Vitals coverage decision tied to this rule's current lookback.
+    const recent=latest?.date>=recentStart?latest:null;
+    const horizon=shift(week,-7*Math.max(context.config.chronicWindow,context.config.success+1,context.config.postWeeks+1));
+    const inEpisode=latest && (matched.length || recent || latest.date>=horizon &&
+      points.some(p=>p.pulled&&p.week<latest.date&&p.week>=horizon));
+    const sessions=inEpisode?conversations.filter(e=>e.date>=horizon || (matched.length&&e.date>=matched[0].date) || e.date>=recentStart):[];
+    const sessionDates=[...new Set(sessions.map(e=>e.date))];
+    const priorWeeks=(prior?.priorConcernWeeks||[]).filter(d=>!excluded.has(d)&&!byDate.has(d));
+    if(!pending && recent && !events.some(e=>!e.checklist&&e.date>recent.date))
+      pending=followDue(recent,points.at(-1).checkDays??settings.teams?.[person.team]?.checkDays??settings.checkDays??7);
+    const decision=classifier.classify({points,priorWeeks,dates:sessionDates,sign,cutoff,firstDue,pending,unknown:responseUnknown,...context});
+    if(!current.pulled && !recovered && !decision.milestone)return;
+    const last=sessions.at(-1);
+    const before=last?decision.baseline:byDate.get(shift(week,-7))?.result;
     const displayNow=num(current.result) ? display(current.result,current.unit) : current.pulled?'Flagged':'Cleared';
-    const trend=(num(base?.result)&&num(current.result)?display(base.result,base.unit)+' → ':'')+displayNow;
-    const last=matched.at(-1) || (latest?.date>=recentStart ? latest : null);
-    const older=flags.slice(0,-1).filter(run=>run.length>=2 && run.at(-1).week<firstWeek).at(-1);
+    const trend=(num(before)&&num(current.result)?display(before,current.unit)+' → ':'')+displayNow;
     const count=prior?.priorConcernCount || 0;
-    const repeat=older ? 'Previous '+older.length+'-week run ended '+shortDate(older.at(-1).week)+'.' :
-      count && active.length===1 ? count+' earlier flagged '+(count===1?'week.':'weeks.') : '';
-    const row={...(root.QScore?root.QScore.bucketInfo(current,matched.filter(e=>!e.checklist).at(-1)||last):{}),repName:person.name,repId:person.id,key:person.key,streak:active.length,trend,
-      prior:count,delta,sessionCount:realSessions.length,recovered,
-      span:recovered?lastRun.length+'-week run ended':active.length>1?active.length+' weeks in a row':repeat?'Flag returned':points.length===1?'First report':'First week',
-      coaching:last ? (last.checklist?'Checklist ':realSessions.length>1?realSessions.length+' sessions · Last ':'Coached ')+shortDate(last.date) :
-        responseUnknown?'Check source':recovered?'No recent match':'No matching coaching'};
-    function action(priority,tone,title,detail){
-      Object.assign(row,{priority,tone,title,detail});
+    const row={...(root.QScore?root.QScore.bucketInfo(current,recent):{}),repName:person.name,repId:person.id,key:person.key,streak:active.length,trend,
+      prior:count,delta,sessionCount:sessionDates.length,recovered:!current.pulled,
+      span:decision.title==='Sustained Success'?context.config.success+' clear weeks':recovered?lastRun.length+'-week run ended':
+        decision.milestone?'At goal':
+        active.length>1?active.length+' weeks in a row':count?count+' prior flagged '+(count===1?'week':'weeks'):points.length===1?'First report':'First week',
+      coaching:last ? (sessionDates.length>1?sessionDates.length+' sessions · Last ':recent?'Coached ':'Last coached ')+shortDate(last.date) :
+        responseUnknown?'Check source':support.at(-1)?.checklist?'Checklist only':'No matching coaching',
+      ...decision};
+    if(current.pulled&&!responseUnknown){
+      if(row.followUpDate)row.deadline=(row.followUpDate<shift(week,-6)?'Follow-up overdue since ':
+        row.followUpDate<=week?followTitle+' · ':'Follow-up due ')+shortDate(row.followUpDate);
+      else if(firstDue&&!last){
+        row.deadline=coachingTitle(firstDue===week,shortDate(firstDue));
+        row.detail+=' '+row.deadline+'.';
+      }
+    }
+    if(active.length===1){
+      const older=flags.slice(0,-1).filter(run=>run.length>=2&&run.at(-1).week<firstWeek).at(-1);
+      if(older)row.detail+=' Previous '+older.length+'-week run ended '+shortDate(older.at(-1).week)+'.';
     }
     const extra=current.conditionResults?.find(c=>c.matched===true);
-    const other=extra ? extra.header+' is '+display(extra.result,extra.unit)+' vs. '+display(extra.goal,extra.unit)+'.' :
-      metGoal?'The main measure met goal. Another condition still flags.':'Check the next eligible result against the full rule.';
-    if(recovered){
-      if(metGoal)action(8,'good','Recognize the improvement','All conditions passed. Check for another clear week.');
-      else action(7,'watch','Flag cleared','The full rule cleared. Keep monitoring the main measure.');
-    }else if(!last && responseUnknown){
-      action(4,'info','Verify the record',current.checkIssue || 'Confirm the coaching source before assigning a gap.');
-    }else if(!last && firstDue){
-      action(change<0?0:1,'urgent',coachingTitle(firstDue===week,shortDate(firstDue)),
-        change<0?'Results worsened. Practice this behavior on two calls.':'This concern repeated without a matching session.');
-    }else if(!last){
-      action(4,'info',repeat?'Returning concern':'New concern',repeat || 'Cover this now. The first week carries no coaching gap.');
-    }else if(last.checklist && !realSessions.length){
-      action(5,'info','Checklist match','Confirm the next step. An incident alone cannot measure coaching impact.');
-    }else if(realSessions.length>=3 && delta<0){
-      action(1,'review','Review potential corrective','Results declined after repeated coaching. Review the plan and documentation.');
-    }else if(pending && pending<=cutoff && !responseUnknown){
-      const overdue=pending<shift(week,-6);
-      action(2,'urgent',overdue?'Follow-up overdue':followTitle,
-        (delta>0?'Improving, still flagged.':delta<0?'Results worsened.':'Check a new call.')+
-        (extra || metGoal ? ' '+other : '')+(overdue?' Follow-up due '+shortDate(pending)+'.':''));
-    }else if(last.date<recentStart && !lastCheck && firstDue && !responseUnknown){
-      action(2,'urgent','Follow up this week','The last match predates this run. Check the continued concern.');
-    }else if(delta<0){
-      action(3,'review','Revisit the approach','The measure fell after coaching. Observe another call and adjust the plan.');
-    }else if(delta>0 || change>0){
-      action(6,'watch','Improving, still flagged',other);
-    }else if(extra || metGoal){
-      action(5,'watch','Still flagged',other);
-    }else{
-      action(5,'watch',hasPair?'Check progress':'Monitor the next result',
-        pending && pending>cutoff?'Check again '+shortDate(pending)+'.':lastCheck?'Review progress since '+shortDate(lastCheck)+'.':'Verify whether the recent session helped.');
-    }
-    Object.assign(record,{title:row.title,detail:row.detail,span:row.span,trend,coaching:row.coaching,tone:row.tone});
+    if(current.pulled && (extra||metGoal))row.detail+=' '+(extra?extra.header+' is '+display(extra.result,extra.unit)+' vs. '+display(extra.goal,extra.unit)+'.':
+      'The main measure met goal. Another condition still flags.');
+    const classification={followUpDate:row.followUpDate,title:row.title,tags:row.tags,detail:row.detail,tone:row.tone,trend,coaching:row.coaching};
+    if(prior)prior.classification=classification;
+    Object.assign(record,classification,{span:row.span});
     group.rows.push(row);
   }
 
@@ -220,7 +212,7 @@
     const select=ids ? new Set(ids) : null;
     const teams=new Map(), owners=new Map(model.queue.map(p=>[p.repId,p]));
     const prior=new Map(model.ruleDetails.map(r=>[key(r.repId,r.ruleId),r]));
-    const seen=new Set();
+    const seen=new Set(), peerContext=classifier.peers(model,owners,select,settings.classification);
     for(const obs of model.observations){
       const owner=owners.get(obs.repId);
       if(!owner || !obs.measured || obs.gap || obs.week!==week)continue;
@@ -246,7 +238,7 @@
         history ||= model.history(obs.repId,obs.behaviorId);
         const data=series(history,ev,cutoff);
         if(data.points.length>1)team.hasHistory=true;
-        assess(data,ev,group,person,dates,cutoff,prior.get(pair),settings);
+        assess(data,ev,group,person,dates,cutoff,prior.get(pair),settings,peerContext(person,ev));
       }
     }
     const reviews=[];

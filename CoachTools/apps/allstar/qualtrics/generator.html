@@ -18,6 +18,7 @@
 <script src="weekly-review-archive.js"></script>
 <script src="weekly-review-adapter.js"></script>
 <script src="weekly-review-emails.js"></script>
+<script src="weekly-review-classification.js"></script>
 <script src="weekly-review-by-rule.js"></script>
 <script src="weekly-review-leadership.js"></script>
 <script src="weekly-review-rule-mail.js"></script>
@@ -690,6 +691,16 @@ label{color:#526174;font-size:10.5px}input,select,textarea{border-color:#d6dee8;
     <div id="qtSkipped" aria-live="polite"></div>
       <div id="qtScope" class="row"><label>Week ending<input type="date" id="qtWeek"></label><label>Team<select id="qtTeam"><option value="">All teams</option></select></label></div>
       <div class="row"><label>Recent coaching (weeks)<input id="qtLookback" type="number" min="1" max="52" step="1" aria-describedby="qtDateRange"></label><span id="qtDateRange" class="sub"></span></div>
+      <details id="qtClass">
+        <summary>Classification Settings</summary>
+        <p class="sub">Each rep gets one headline and up to two supporting tags per rule. Trends use complete weeks after coaching. Rates use percentage points and counts use their original units. Review recommendations are advisory.</p>
+        <label>Apply settings to<select id="qtClassScope"></select></label>
+        <p class="sub" id="qtClassHint"></p>
+        <div id="qtClassFields"></div>
+        <div class="row"><button id="qtClassSave" class="btn primary" type="button">Save settings</button>
+          <button id="qtClassReset" class="btn" type="button">Reset fields</button>
+          <span role="status" id="qtClassStatus"></span></div>
+      </details>
       <div id="qtRunMessage" role="status" aria-live="polite"></div>
       <div class="row qt-actions"><button class="btn primary" id="generateWeeklyReport" disabled>Generate Weekly Report</button>
         <div class="row" id="qtDownloads" hidden>
@@ -3008,7 +3019,7 @@ function renderCoachingDiagnostics(allRules=false){
   const reportDate=parseDate(els.reportDate?.value)||new Date();
   const rules=state.rules.filter(r=>r.coaching?.mode==='descriptionContains');
   const lookback=currentCoachLookbackWeeks(), {start:from,end}=coachingDateRange(reportDate,lookback);
-  const ruleRows=rules.map(rule=>{ const phrases=phraseListFromRule(rule), described=state.coachingRows.filter(r=>r.desc), matched=described.filter(r=>coachingMatchInfo(r,rule).matches), known=matched.filter(r=>r.repKey&&state.indexes.coachingByRep.has(r.repKey)), recent=known.filter(r=>r.date>=from&&r.date<=end), final=recent.filter(r=>coachMatch({repKey:r.repKey},rule,reportDate,lookback).isCoached); let reason=!phrases.length?'Rule has no Description phrases at runtime.':!matched.length?'Description exists but phrase did not match.':!known.length?'Row never entered coachingByRep.':!recent.length?'Coaching existed but fell outside lookback.':!final.length?'coachMatch found no final signal.':'Complete'; return `<tr><td>${esc(rule.title)}</td><td>${esc(rule.id)}</td><td>${esc(rule.coaching.mode)}</td><td>${esc(phrases.join(' | '))}</td><td>${described.length}</td><td>${matched.length}</td><td>${known.length}</td><td>${recent.length}</td><td>${final.length}</td><td>${esc(reason)}</td></tr>`; }).join('');
+  const ruleRows=rules.map(rule=>{ const lookback=urgencyCoachingLookbackWeeks(rule), {start:from,end}=coachingDateRange(reportDate,lookback), phrases=phraseListFromRule(rule), described=state.coachingRows.filter(r=>r.desc), matched=described.filter(r=>coachingMatchInfo(r,rule).matches), known=matched.filter(r=>r.repKey&&state.indexes.coachingByRep.has(r.repKey)), recent=known.filter(r=>r.date>=from&&r.date<=end), final=recent.filter(r=>coachMatch({repKey:r.repKey},rule,reportDate,lookback).isCoached); let reason=!phrases.length?'Rule has no Description phrases at runtime.':!matched.length?'Description exists but phrase did not match.':!known.length?'Row never entered coachingByRep.':!recent.length?'Coaching existed but fell outside lookback.':!final.length?'coachMatch found no final signal.':'Complete'; return `<tr><td>${esc(rule.title)}</td><td>${esc(rule.id)}</td><td>${esc(rule.coaching.mode)}</td><td>${esc(phrases.join(' | '))}</td><td>${described.length}</td><td>${matched.length}</td><td>${known.length}</td><td>${recent.length}</td><td>${final.length}</td><td>${esc(reason)}</td></tr>`; }).join('');
   panel.classList.remove('hidden'); panel.innerHTML=`<div class="row"><h3>Documented Coaching Diagnostic</h3><span class="spacer"></span><button class="btn small" id="closeCoachingDiagnostics">Close</button></div>${blocker?`<div class="pill bad">BLOCKER: ${esc(blocker)}</div>`:'<div class="pill good">Pipeline has usable indexed rows</div>'}<p><strong>Source:</strong> ${esc(d.source||'none')} • Allstar raw ${(d.bridge?.rawRows||0).toLocaleString()} → bridge ${(d.bridge?.bridgeRows||d.received||0).toLocaleString()} → received ${(d.received||0).toLocaleString()} → parsed ${(d.parsed||0).toLocaleString()} → valid date ${(d.validDate||0).toLocaleString()} → state.coachingRows ${(d.survived||0).toLocaleString()} → coachingByRep ${indexed.toLocaleString()}</p><h4>Column health (name-based)</h4><table><thead><tr><th>Required field</th><th>Found?</th><th>Actual header</th><th>Sample</th></tr></thead><tbody>${columns}</tbody></table><h4>Row parsing funnel and date selection</h4><p>Received ${d.received||0} • Associate Name ${d.withName||0} • Coaching Date present ${d.withCoachingDate||0} • parser succeeded ${d.validDate||0} • survived ${d.survived||0} • assigned repKey ${state.coachingRows.filter(r=>r.repKey).length} • indexed ${indexed}</p><table><thead><tr><th>Rep</th><th>Source Coaching Date</th><th>Created On</th><th>Bridge Date</th><th>Selected</th><th>Parsed?</th><th>Description (searched field)</th><th>repKey?</th></tr></thead><tbody>${traces}</tbody></table><h4>Saved rule persistence and match funnel${allRules?' — all rules':''}</h4><table><thead><tr><th>Rule</th><th>ID</th><th>Runtime mode</th><th>Description phrases</th><th>With Description</th><th>Raw matches</th><th>Known rep</th><th>Recent</th><th>Final used</th><th>First blocking reason</th></tr></thead><tbody>${ruleRows||'<tr><td colspan="10">No saved descriptionContains rules.</td></tr>'}</tbody></table><p class="sub">Description matching is strictly scoped to the Description column. Coaching Type, Coaching Type-Multi, Corrective, and other workbook fields cannot satisfy these rules.</p>`; $('closeCoachingDiagnostics').onclick=()=>panel.classList.add('hidden');
 }
 function renderUploadReadiness(){
@@ -3503,7 +3514,7 @@ function renderRuleNamePreview(){
   }
   const sources=previewSourceRowsForRule(rule);
   if(!sources.length){ els.ruleNamePreview.className='previewBox empty'; els.ruleNamePreview.innerHTML='Load a sample file for this rule to preview while building, or add report files in Step 3 to preview against the actual report files.'; return; }
-  const lookback=currentCoachLookbackWeeks();
+  const lookback=urgencyCoachingLookbackWeeks(rule);
   if(isHeaderCountRule(rule)){
     const built=buildHeaderCountRecords(rule, sources);
     const found=new Map();
@@ -4330,7 +4341,7 @@ function urgencyPct(value,digits){ return isFinite(value)?(Number(value)*100).to
 function urgencyScoreLabel(score){ score=Number(score)||0; return score>=80?'Critical':score>=65?'High':score>=40?'Moderate':'Low'; }
 function urgencyNeedLabel(score){ score=Number(score)||0; return score>=70?'High Priority':score>=45?'Moderate Priority':'Monitor'; }
 function urgencyCoachingLookbackWeeks(rule,globalLookback){
-  return normalizeCoachLookbackWeeks(globalLookback??currentCoachLookbackWeeks());
+  return normalizeCoachLookbackWeeks(state.classificationSettings?.rules?.[rule?.id]?.recentWeeks??globalLookback??currentCoachLookbackWeeks());
 }
 function urgencyCoachingPeriod(rule,reportDate,globalLookback){
   const lookbackWeeks=urgencyCoachingLookbackWeeks(rule,globalLookback);
@@ -5865,9 +5876,10 @@ function simpleQualtricsAnnotatedNames(source,coachedKeys,showCoachingDate){
   return [...people.values()].sort(function(a,b){ return String(a.name).localeCompare(String(b.name)); }).map(function(person){
     const order={critical:4,elevated:3,standard:2,improving:1,plain:0};
     const context=person.rows.map(function(row){ return row.correctiveContext; }).filter(Boolean).sort(function(a,b){ return (order[b.state]||0)-(order[a.state]||0); })[0]||{state:'standard',tags:[]};
-    const tags=[...new Set(person.rows.flatMap(function(row){ return row.correctiveContext?.tags||[]; }))].slice(0,2);
+    const assessment=person.rows.find(row=>row.classification)?.classification;
+    const tags=assessment?.tags||[...new Set(person.rows.flatMap(function(row){ return row.correctiveContext?.tags||[]; }))].slice(0,2);
     const concern=person.rows.map(function(row){ return row.concernHistory; }).filter(Boolean).sort(function(a,b){ return Number(b.appearanceCount||0)-Number(a.appearanceCount||0); })[0]||{appearanceCount:1,appearanceLabel:'1X',status:'New',statusKey:'new'};
-    return {name:person.name,state:context.state||'standard',evidence:simpleQualtricsPersonNameDetailText(person.rows),why:simpleQualtricsPersonWhyIdentifiedText(person.rows),coachingDate:showCoachingDate?simpleQualtricsLatestTopicCoachingDate(person.rows):'',badges:tags,appearanceLabel:concern.appearanceLabel||`${Number(concern.appearanceCount||1)}X`,concernStatus:concern.status||'New',concernStatusKey:concern.statusKey||'new'};
+    return {name:person.name,state:context.state||'standard',evidence:simpleQualtricsPersonNameDetailText(person.rows),why:[simpleQualtricsPersonWhyIdentifiedText(person.rows),assessment?.trend,assessment?.detail].filter(Boolean).join(' · '),coachingDate:showCoachingDate?simpleQualtricsLatestTopicCoachingDate(person.rows):'',badges:tags,appearanceLabel:concern.appearanceLabel||`${Number(concern.appearanceCount||1)}X`,concernStatus:assessment?.title||concern.status||'New',concernStatusKey:assessment?({urgent:'undercoached',review:'review-option',good:'new',info:'monitor',watch:'monitor'}[assessment.tone]||'monitor'):concern.statusKey||'new'};
   });
 }
 function simpleQualtricsNamesHtml(names){
@@ -6483,7 +6495,7 @@ async function calculateOpportunityReport(weekly=null){
   const allFlagged=hireEligible.filter(r=>weeklyStatsActivityPasses(r.repKey,reportDate));
   await runReportSteps(urgencyPreparePeriodKpiContextSteps(allFlagged,reportDate,globalLookback),reportInputsCurrent);
   for(let i=0;i<allFlagged.length;i++){
-    const rec=allFlagged[i]; const rule=rulesById.get(rec.ruleId); const lookback=globalLookback;
+    const rec=allFlagged[i]; const rule=rulesById.get(rec.ruleId); const lookback=urgencyCoachingLookbackWeeks(rule,globalLookback);
     rec.coached = coachMatch(rec, rule, reportDate, lookback);
     rec.concernHistory = concernHistoryForRecord(rec,rule,reportDate);
     rec.checklist = rec.precomputedChecklist || checklistMatch(rec, rule, reportDate, 10);

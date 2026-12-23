@@ -199,6 +199,18 @@ run(`
   model=await incidentReview("reviewIncident('2026-12-06',{}, {'Coached Date':'','Created On':'2026-12-04',Description:'Caller name'})");
   assert.equal(current().recentMatchedDate,'');
   assert.match(current().recentReason,/missing its event date/);
+  run("state.rules[0].correctiveContext={enabled:true,phrase:'save the sale',scope:'incident',lookbackWeeks:52}");
+  const corrective=async fields=>{
+    const input=await run("reviewIncident('2026-11-18',"+JSON.stringify(fields)+")");
+    return input.observations.find(r=>r.repName==='Morgan Reed').ruleEvidence[0];
+  };
+  const action={'Corrective Type':'WW','Corrective Status':'Active'};
+  assert.equal((await corrective(action)).correctiveActive,true);
+  assert.equal((await corrective({...action,'Expiration Date':'2026-11-30'})).correctiveActive,false);
+  assert.equal((await corrective({'Corrective Type':'Verbal'})).correctiveActive,false);
+  assert.equal((await corrective({'Corrective Status':'Active'})).correctiveDates.length,0);
+  assert.equal((await corrective({...action,'Incident Category':'Attendance'})).correctiveDates.length,0);
+  run('state.rules[0].correctiveContext.enabled=false');
   console.log('Weekly Review passed 246-rep coverage, dated checklist and coaching alternatives, phrase evidence, source gaps, valid zero and identity joins.');
   run(read('weekly-review-flow.js'));
   run(`

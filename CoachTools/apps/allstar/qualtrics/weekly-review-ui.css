@@ -303,3 +303,10 @@ body.qt-flow {
 .qpAdvanced{margin-top:14px;border-top:1px solid #d7e3f1;padding-top:6px}
 .qpAdvanced>summary{font-size:14px}
 .qpAdvanced:not([open])>:not(summary),#qpSources:not([open])>:not(summary){display:none!important}
+#qtClass{margin:12px 0;padding:12px 16px;border:1px solid #d5e1ed;border-radius:10px;background:#f8fbff}
+#qtClass summary{cursor:pointer;font-weight:750;color:#184562}
+#qtClassFields{display:grid;gap:10px 16px;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));margin-bottom:14px}
+#qtClassFields label{display:flex;flex-direction:column;justify-content:space-between;font-size:12px}
+#qtClassFields input,#qtClassScope{width:100%;max-width:440px}
+#qtClassStatus{font-size:13px;font-weight:650;color:#184562}
+#qtClassStatus[data-error=true]{color:#9f1239}

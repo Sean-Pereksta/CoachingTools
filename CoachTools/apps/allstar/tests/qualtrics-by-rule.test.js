@@ -27,17 +27,19 @@ test('First qualified week is new. Only a second consecutive flag creates a gap.
   const now=score(0,0);
   const first=team([now]);
   assert.equal(first.rules[0].due,0);
-  assert.match(first.rules[0].rows[0].title,/New concern/);
+  assert.match(first.rules[0].rows[0].title,/New Concern/);
   assert.match(mail.summary(first),/First report/);
   const two=team([score(-1,48),now]).rules[0];
   assert.deepEqual([two.due,two.onTime,two.longest],[1,0,2]);
-  assert.equal(two.rows[0].title,'Coaching due this week');
+  assert.equal(two.rows[0].title,'Rapid Decline');
+  assert.ok(two.rows[0].tags.includes('Coaching Gap'));
+  assert.equal(two.rows[0].deadline,'Coaching due this week');
   assert.equal(team([score(-1,48),{...now,denominator:0}]),undefined);
   const gap=team([score(-2,48),score(-1,49,true,{minSample:30}),now]).rules[0];
   assert.equal(gap.due,0);
   const unknown=team([score(-1,48),score(0,0,true,{historyAvailable:false})],[coaching(-2,{ruleMatches:[{topicVerified:false,ruleId:'wiper'}]})]);
   assert.equal(unknown.rules[0].due,0);
-  assert.match(unknown.rules[0].rows[0].title,/Verify/);
+  assert.match(unknown.rules[0].rows[0].title,/Coaching Unverified/);
 });
 test('Coach, executive and rep history use the report week and preserve genuinely overdue dates',()=>{
   const data=[score(-2,49),score(-1,47),score(0,45)];
@@ -51,15 +53,18 @@ test('Coach, executive and rep history use the report week and preserve genuinel
   }
   for(const offset of [-6,-3,0]){
     const r=team(data,[coaching(-13,{nextCheck:day(offset)})]).rules[0];
-    assert.equal(r.rows[0].title,'Follow-up due this week');
+    assert.equal(r.rows[0].title,'Follow-Up Needed');
+    assert.match(r.rows[0].deadline,/Follow-up due this week/);
+    assert.equal(r.rows[0].followUpDate,day(offset));
     assert.equal(r.followDue,1);
   }
   const future=team(data,[coaching(-13,{nextCheck:day(1)})]).rules[0];
   assert.equal(future.followDue,0);
   assert.doesNotMatch(future.rows[0].title,/due this week|overdue/i);
   const earlier=team(data,[coaching(-14,{nextCheck:day(-7)})]).rules[0];
-  assert.equal(earlier.rows[0].title,'Follow-up overdue');
-  assert.match(earlier.rows[0].detail,/Follow-up due Dec 5/);
+  assert.equal(earlier.rows[0].title,'Follow-Up Overdue');
+  assert.equal(earlier.rows[0].followUpDate,day(-7));
+  assert.match(earlier.rows[0].deadline,/Follow-up overdue since Dec 5/);
 });
 test('Opening older summaries updates both views without rewriting the saved record',()=>{
   const t=team([score(-1,48),score(0,45)]);
@@ -103,15 +108,22 @@ test('One on-time session, overdue check and worsening across three sessions are
   const data=Array.from({length:7},(_,i)=>score(i-6,49-i*4));
   const first=team(data,[coaching(-40)]).rules[0];
   assert.deepEqual([first.due,first.onTime,first.followDue,first.followOnTime],[1,1,1,0]);
-  assert.equal(first.rows[0].title,'Follow-up overdue');
+  assert.equal(first.rows[0].title,'Declining After Coaching');
+  assert.ok(first.rows[0].tags.includes('Follow-Up Overdue'));
   const action=team(data,[coaching(-40),coaching(-34),coaching(-12)]).rules[0];
-  assert.equal(action.rows[0].title,'Review potential corrective');
+  assert.equal(action.rows[0].title,'Follow-Up Needed');
+  assert.ok(action.rows[0].tags.includes('Awaiting Data'),'Only one full week since the most recent coaching');
+  const measured=team(data,[coaching(-40),coaching(-34),coaching(-16)]).rules[0];
+  assert.equal(measured.rows[0].title,'Repeated Coaching — No Progress');
+  assert.ok(measured.rows[0].tags.includes('Corrective Review Recommended'));
   assert.equal(action.changes.length,1);
   assert.equal(action.followOnTime,1);
   assert.equal(action.improved,0);
   const incident=team(data,[coaching(-10,{recordKind:'checklist'})]).rules[0];
   assert.equal(incident.changes.length,0);
-  assert.equal(incident.rows[0].title,'Checklist match');
+  assert.equal(incident.rows[0].coaching,'Checklist only');
+  assert.equal(incident.rows[0].sessionCount,0);
+  assert.equal(incident.rows[0].title,'Persistent Concern');
 });
 test('History is scoped, escaped, limited to ten weeks and carries an older streak as context only',()=>{
   const output=team([score(-16,40),score(-15,45),score(-14,55),{...score(0,40),repName:'<img onerror=x>'}]);

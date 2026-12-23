@@ -155,7 +155,10 @@
     }
     async function refresh() {
       const id = activity(), ctx = context(), conf = settings(), sc = scope();
-      if(hooks.manual && state.run)conf.trackedRuleIds=state.run.ids;
+      if(hooks.manual && state.run){
+        conf.trackedRuleIds=state.run.ids;
+        conf.classification=state.run.inputs.classification;
+      }
       const [weeks,epoch] = await Promise.all([archive.listWeeks(),archive.getEpoch()]);
       if (!isCurrent(id)) return;
       state.weeks = weeks; state.epoch = epoch;
@@ -228,7 +231,7 @@
       if(hooks.manual && hooks.opportunityEmails){
         hooks.stage('Preparing coaching opportunity emails…',85);
         model.byRuleReview=global.WeeklyRuleReview.build(model,{ids:state.run.ids,settings:conf});
-        model.opportunityEmails=await hooks.opportunityEmails(state.run,model);
+        model.opportunityEmails=await hooks.opportunityEmails(state.run,model,roster);
         if(!isCurrent(id)||!hooks.current())return;
       }
       if(hooks.manual && !model.queue.length && !model.coaches.length)throw Error('No representatives in this scope. Review team, coach and minimum size.');
@@ -374,7 +377,7 @@
           (e.source ? '<small>' + h(describe(e.source)) + '</small>' : '') + '</li>').join('');
         const evidence = evidenceList(r.matchedEvidence), prior = evidenceList(r.priorMatchedEvidence);
         const due = [r.firstFlagDate && 'First flagged ' + r.firstFlagDate,r.dueDate && 'Due ' + r.dueDate].filter(Boolean).join(' · ');
-        return '<tr><td>' + person + '<small>' + h([r.coach,r.team].filter(Boolean).join(' · ')) + '</small>'+concernNote(r)+'</td><td><strong>' +
+        return '<tr><td>' + person + (r.classification ? '<small><b>'+h(r.classification.title)+'</b> '+h(r.classification.tags.join(' · '))+'</small><small>'+h(r.classification.detail)+'</small>' : '') + '<small>' + h([r.coach,r.team].filter(Boolean).join(' · ')) + '</small>'+concernNote(r)+'</td><td><strong>' +
           h(r.behavior || r.ruleName) + '</strong><small>' + h(r.displayValue || resultText(r)) + '</small>' + ruleList(uniq([...arr(r.criteria),...arr(r.sourceEvidence)])) +
           (r.ruleVersion ? '<small>Rule version · ' + h(r.ruleVersion) + '</small>' : '') + '</td><td>' +
           (r.recentStatus ? 'Recent · ' + h([r.recentStatus,r.recentMatchedDate].filter(Boolean).join(' · ')) : '') +
