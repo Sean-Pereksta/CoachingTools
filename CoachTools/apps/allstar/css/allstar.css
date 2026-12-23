@@ -518,6 +518,23 @@ button.green:hover,button.dark:hover,button.red:hover,button.gray:hover{transfor
 .runModeTabs{display:flex;gap:6px;padding:5px;border:1px solid #cbd5e1;border-radius:12px;background:#f1f5f9;width:max-content;max-width:100%}
 .runModeTab{border:0;border-radius:9px;background:transparent;color:#334155;padding:9px 18px;font-weight:900}
 .runModeTab.active{background:#111827;color:#fff;box-shadow:0 3px 10px rgba(15,23,42,.18)}
+.reportSwitch{margin:0 0 14px;color:#17243b}
+.reportSwitch [role=tablist]{display:flex;gap:6px;overflow-x:auto;padding:4px 3px;border-bottom:1px solid #cbd5e1}
+.reportSwitch [role=tab]{background:#f1f5f9;color:#334155;border:1px solid #dbe3ec;display:flex;align-items:center;gap:10px;flex:none;white-space:nowrap;min-height:42px;padding:8px 14px;border-radius:9px 9px 3px 3px}
+.reportSwitch [role=tab][aria-selected=true]{background:#16243a;color:#fff;border-color:#16243a}
+.reportSwitch [role=tab]:focus-visible{outline:3px solid #2563eb}
+.reportSwitch [role=tab] small{background:#ffedd5;color:#9a3412;border-radius:20px;padding:3px 8px;font-weight:700}
+.coachScoreNotice{margin:10px 0 0;border:1px solid #fed7aa;background:#fffbeb;border-radius:10px;color:#78350f}
+.coachScoreNotice summary{padding:10px 14px;font-weight:750;cursor:pointer}
+.coachScoreNotice>div{padding:0 14px 10px;max-height:210px;overflow:auto}
+.coachScoreList{list-style:none;padding:0;margin:4px 0 10px}
+.coachScoreList li{padding:7px 0;overflow-wrap:anywhere}
+.coachScoreList li+li{border-top:1px solid #0001}
+#coachScoreDialog{width:min(460px,90vw);max-height:80vh;border:0;border-radius:16px;padding:22px;color:#17243b;box-shadow:0 18px 70px #0f172a40}
+#coachScoreDialog::backdrop{background:#0f172a66}
+#coachScoreDialog h2{margin:0 0 12px;font-size:20px}
+#coachScoreDialog .coachScoreList{max-height:48vh;overflow:auto}
+#coachScoreDialog form{text-align:right}
 .multiRunPanel{border:2px solid #111827;border-radius:12px;background:#f8fafc;padding:12px;display:grid;gap:10px}
 .multiRunGrid{display:grid;grid-template-columns:repeat(3,minmax(220px,1fr));gap:8px;max-height:360px;overflow:auto;border:1px solid #cbd5e1;border-radius:10px;background:#fff;padding:9px}
 .multiRunOrg{display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px;align-items:start;border:1px solid #d1d5db;border-radius:9px;padding:9px;background:#fff}

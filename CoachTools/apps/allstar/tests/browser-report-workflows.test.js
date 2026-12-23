@@ -26,7 +26,9 @@ async function run(browser,file){
       const c={...emptyCriterion(),id:'attendance',name:'Attendance coaching',source,calcType:'checklistCount',audience:'rep',checkColumn:'Description',
         checkDateColumn:'Coaching Date',checkText:'Attendance',scoreType:'points',points:2,
         rowPullConditions:[{id:'desc',column:'Description',connector:'base',operator:'contains',phrasesText:'"Attendance"'}]};
-      state.models.push(normalizeModelForStorage({id:'browser-report',name:'Date and evidence fixture',criteria:[c,{...c,id:'second',name:'Second rule'}]}));
+      const missing={...c,id:'coach',name:'Attendance follow-up',audience:'team',zeroCanWin:false,checkText:'Not in source',
+        rowPullConditions:[{...c.rowPullConditions[0],phrasesText:'"Not in source"'}]};
+      state.models.push(normalizeModelForStorage({id:'browser-report',name:'Date and evidence fixture',criteria:[c,{...c,id:'second',name:'Second rule'},missing]}));
       openEditModel('browser-report');
     });
     await page.locator('#useRuleLibrary').check();
@@ -52,6 +54,9 @@ async function run(browser,file){
     await page.locator('#runStartDate').fill('2026-01-01');await page.locator('#runEndDate').fill('2026-01-31');
     await page.locator('#executeRunBtn').click();
     await page.waitForFunction(()=>state.lastRenderedReport?.model.id==='browser-report'&&!document.getElementById('runModal').classList.contains('open'));
+    await page.waitForSelector('#coachScoreDialog[open]');
+    assert.match(await page.locator('#coachScoreDialog').innerText(),/Alpha has no score in Attendance follow-up/);
+    await page.locator('#coachScoreDialog button').click();
     await page.locator('#reportResultScope').selectOption('1');
     assert.equal(await page.locator('#reportResultTable tr').count(),51);
     await page.locator('#reportPageNext').focus();await page.keyboard.press('Enter');
@@ -68,20 +73,45 @@ async function run(browser,file){
     assert.deepEqual(await page.evaluate(()=>[...state.selectedTeams]),['Alpha']);
     const files=[];
     page.on('download',download=>files.push(download.suggestedFilename()));
-    const lastDownload=page.waitForEvent('download',{predicate:d=>/^west-region/.test(d.suggestedFilename())});
+    const westFile=d=>/^west-region/.test(d.suggestedFilename());
     await page.evaluate(()=>{
       state.orgs=[{id:'east',name:'East region',coachNames:['Alpha']},{id:'west',name:'West region',coachNames:['Alpha']}];
       state.multiRunOrgIds=new Set(['east','west']);applyRunMode('multi');renderRunWorkflow();
     });
     await page.locator('#executeRunBtn').click();
+    await page.waitForSelector('#resultTab1');
+    assert.deepEqual(files,[]);
+    assert.equal(await page.locator('#coachScoreDialog').count(),0);
+    assert.equal(await page.locator('.coachScoreNotice li').count(),2);
+    await page.locator('#resultTab1').click();
+    assert.equal(await page.evaluate(()=>state.lastRenderedReport.runOpts.organizationId),'west');
+    assert.match(await page.locator('.reportMeta').innerText(),/West region/);
+    const selectedDownload=page.waitForEvent('download',{predicate:westFile});
+    await page.evaluate(()=>exportPDF().then(result=>result.fileName));
+    await selectedDownload;
+    assert.equal(files.length,1);
+    files.length=0;
+    await page.locator('#resultTab1').focus();
+    await page.keyboard.press('ArrowLeft');
+    assert.equal(await page.evaluate(()=>state.lastRenderedReport.runOpts.organizationId),'east');
+    await page.evaluate(()=>openModal('runModal'));
+    const lastDownload=page.waitForEvent('download',{predicate:westFile});
+    await page.locator('#executeRunExportBtn').click();
     await page.waitForFunction(()=>document.getElementById('reportStage').textContent.includes('2 organization PDFs exported'));
     await lastDownload;
     assert.equal(files.length,2);assert.match(files[0],/^east-region.*\.pdf$/);assert.match(files[1],/^west-region.*\.pdf$/);
     assert.equal(await page.evaluate(()=>state.lastRenderedReport.runOpts.organizationId),'east');
     const orgSnapshots=await page.evaluate(async()=>(await listSavedReportSummaries()).filter(r=>r.organizationName).map(r=>r.organizationName).sort());
-    assert.deepEqual(orgSnapshots,['East region','West region']);
+    assert.deepEqual(orgSnapshots,['East region','East region','West region','West region']);
+    await page.evaluate(()=>{applyRunMode('single');openModal('runModal');});
+    const singleDownload=page.waitForEvent('download');
+    await page.locator('#executeRunExportBtn').click();
+    await singleDownload;
+    await page.waitForSelector('#coachScoreDialog[open]');
+    await page.keyboard.press('Escape');
+    assert.equal(files.length,3);
     assert.deepEqual(errors,[]);
-    console.log('PASS offline '+file+': keyboard rule test, physical Description, narrow library, windowed result, saved settings, two organization PDFs and snapshots');
+    console.log('PASS offline '+file+': keyboard rule test, physical Description, narrow library, windowed result, saved settings, coach warnings, keyboard tabs, active PDF, run-only and automatic PDF exports');
   }finally{await ctx.close();}
 }
 (async()=>{

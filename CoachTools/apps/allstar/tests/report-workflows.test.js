@@ -44,7 +44,73 @@ async function repeatedRepresentatives(){
   }finally{h.close();}
 }
 
+async function reportActions(){
+  const h=createHarness();
+  try{
+    h.run(`
+      state.data.retail.headers.sv2=['Representative','Team','Offers','Quality'];
+      state.data.retail.sv2=[['Ann One','Alpha',0,0],['Ben Two','Beta',24,1]].map(([name,team,Offers,Quality])=>({
+        Representative:name,Team:team,Offers,Quality,_rep:name,_repKey:fullNameIdentityKey(name),_team:team,_sourceKey:'retail_sv2'
+      }));
+      state.sourceMeta.retail_sv2={sourceVersion:1};
+      markDataIndexDirty('report tabs',{sources:['retail_sv2']});rebuildDataIndexSync('report tabs');
+      const base={...emptyCriterion(),source:'retail_sv2',aggregate:'sum',audience:'both',zeroCanWin:false};
+      const model=normalizeModelForStorage({id:'coach-flags',name:'Coach review',criteria:[
+        {...base,id:'offers',name:'Cash offers',column:'Offers',scoreType:'rank'},
+        {...base,id:'qa',name:'Quality',column:'Quality',scoreType:'points',points:1},
+        {...base,id:'allowed',name:'Valid zero',column:'Offers',scoreType:'points',points:1,zeroCanWin:true},
+        {...base,id:'rep',name:'Rep only',column:'Offers',audience:'rep',scoreType:'points'},
+        {...base,id:'display',name:'Display only',column:'Offers',scoreType:'display'}
+      ]});
+      state.models.push(model);
+      state.orgs=[{id:'east',name:'East & Co',coachNames:['Alpha']},{id:'west',name:'West',coachNames:['Beta']}];
+      populateRunModels();els.runModelSelect.value=model.id;
+      const settings={...captureRunExecutionSettings(),modelId:model.id,startDate:'',endDate:'',selectedTeams:['Alpha'],view:'both',multiOrgIds:['east','west']};
+      const notices=[],downloads=[];
+      alert=message=>notices.push(message);
+      let failWest=false;
+      exportPDF=async({report})=>{
+        const org=report.runOpts.organizationId;
+        if(failWest&&org==='west')throw Error('Failed download');
+        downloads.push(org||'single');return {fileName:'test.pdf'};
+      };
+    `);
+    await h.run("buildRun({settings})");
+    assert.deepEqual(plain(h.run('notices')),['Alpha has no score in Cash offers, Quality.']);
+    await h.run("buildRun({settings:{...settings,selectedTeams:['Beta']},exportAfterRun:true})");
+    assert.deepEqual(plain(h.run('downloads')),['single']);
+    assert.equal(h.run('notices.length'),1);
+    assert.equal(h.run("el('resultTab1').getAttribute('aria-selected')"),'true');
+    h.run("el('resultTab0').click()");
+    assert.equal(h.run('state.lastRenderedReport.teamPack.rows[0].entry.name'),'Alpha');
+    h.run("state.runMode='multi';settings.runMode='multi';el('reportFocusedMode').checked=true;");
+    await h.run("buildRun({settings})");
+    assert.equal(h.run('downloads.length'),1,'Run never invokes the PDF writer');
+    assert.equal(h.run('notices.length'),1,'multi mode uses a list');
+    assert.match(h.run("els.workArea.querySelector('.coachScoreNotice').textContent"),/East & Co.*Alpha has no score in Cash offers, Quality/);
+    assert.equal(h.run("els.workArea.querySelectorAll('.coachScoreNotice li').length"),1);
+    h.run("el('resultTab1').click()");
+    assert.equal(h.run('state.lastRenderedReport.teamPack.rows[0].entry.name'),'Beta');
+    assert.equal(h.run("state.lastRenderedReport.teamPack.rows[0].values.offers"),24);
+    h.run("const coachOnly={...state.lastRenderedReport,repPack:{rows:[]},teamRepPack:{rows:[]}}");
+    assert.equal(h.run('validatePdfOptions(defaultPdfOptions(),coachOnly)'),'');
+    assert.deepEqual(plain(h.run('buildPdfContentPlan(coachOnly,defaultPdfOptions()).map(item=>item.type)')),['winner-coach']);
+    assert.equal(h.run("el('reportResultScope').options.length"),3);
+    h.run("failWest=true");
+    await h.run("buildRun({settings,exportAfterRun:true})");
+    assert.equal(h.run("els.workArea.querySelectorAll('[role=tab]').length"),2);
+    assert.deepEqual(plain(h.run('downloads')),['single','east']);
+    const saved=(await h.run('listSavedReportSummaries()')).length;
+    await h.run("failWest=false;el('multiReportStatus').querySelector('button').onclick()");
+    assert.deepEqual(plain(h.run('downloads')),['single','east','west']);
+    assert.equal((await h.run('listSavedReportSummaries()')).length,saved,'retry export does not rescore or duplicate snapshots');
+    assert.deepEqual(h.errors,[]);
+    console.log('PASS coach-only warnings, zero policy, single and multi tabs, optional PDFs and failed download recovery');
+  }finally{h.close();}
+}
+
 async function main(){
+  await reportActions();
   await repeatedRepresentatives();
   const h=createHarness();
   try{

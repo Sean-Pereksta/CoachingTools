@@ -20,10 +20,109 @@ function cancelReportRun(){
     reportStage('Canceling report…');
   }
 }
+function setReportButtonsBusy(busy){
+  for(const button of [els.executeRunBtn,el('executeRunExportBtn')])if(button)button.disabled=busy;
+}
+
+// Use the scoring engine's decisions, including each criterion's zero policy.
+function missingCoachScores(teamPack){
+  const missing=[];
+  for(const row of teamPack.rows){
+    const categories=teamPack.criteria.filter(c=>row.missingScores?.[c.id]&&
+      (c.scoreType==='rank'||c.scoreType==='points')&&c.calcType!=='displayColumn')
+      .map(c=>c.name||c.id);
+    if(categories.length)missing.push({coach:row.entry.name||row.entry.team,categories});
+  }
+  return missing.sort((a,b)=>a.coach.localeCompare(b.coach));
+}
+function coachScoreList(missing){
+  return '<ul class="coachScoreList">'+missing.map(({coach,categories})=>
+    '<li><strong>'+esc(coach)+'</strong> has no score in '+esc(categories.join(', '))+'.</li>').join('')+'</ul>';
+}
+function showMissingCoachScores(missing){
+  if(!missing.length)return;
+  const dialog=document.createElement('dialog');
+  if(!dialog.showModal){
+    alert(missing.map(m=>m.coach+' has no score in '+m.categories.join(', ')+'.').join('\n'));
+    return;
+  }
+  dialog.id='coachScoreDialog';
+  dialog.setAttribute('aria-labelledby','coachScoreTitle');
+  dialog.innerHTML='<h2 id="coachScoreTitle">Missing coach scores</h2>'+coachScoreList(missing)+
+    '<form method="dialog"><button class="dark" autofocus>View report</button></form>';
+  dialog.onclose=()=>dialog.remove();
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
+// Retain scored rows, not the source-row caches or a DOM tree per organization.
+// A saved snapshot or a data reset replaces lastRenderedReport and ends the session.
+const reportSessions=new WeakMap();
+function reportTab(report,settings){
+  const {model,runOpts}=report;
+  const org=runOpts.organizationName;
+  const names=ids=>(ids||[]).map(id=>state.orgs.find(o=>o.id===id)?.name).filter(Boolean).join(', ');
+  const include=names(settings.includeOrgIds),exclude=names(settings.excludeOrgIds);
+  const badges=org?['Organization: '+org]:include||exclude?
+    ['Include Orgs: '+(include||'None'),'Exclude Orgs: '+(exclude||'None')]:[];
+  const scope=include||(runOpts.selectedTeamNames.length===1?runOpts.selectedTeamNames[0]:runOpts.selectedTeamNames.length+' teams');
+  return {report,label:org||model.name+' · '+scope,missing:missingCoachScores(report.teamPack),badges,
+    diagnostics:expressionSummaryPanel('Model run expression diagnostics')};
+}
+function showReportTab(group,index,focus=false){
+  const {items,multi}=group,tab=items[index],r=tab.report;
+  if(group.version!==reportInputVersion()){
+    alert('Report inputs changed. Run the reports again to view current scores.');
+    return;
+  }
+  const expanded=!focus||els.workArea.querySelector('.coachScoreNotice')?.open!==false;
+  renderResults(r.model,r.teamPack,r.repPack,r.view,r.start,r.end,r.qaDateMode,r.runOpts,r.teamRepPack);
+  reportSessions.set(state.lastRenderedReport,group);
+  const host=els.workArea;
+  host.querySelector('.reportMeta')?.insertAdjacentHTML('beforeend',tab.badges.map(label=>'<span class="badge">'+esc(label)+'</span>').join(''));
+  if(tab.diagnostics)host.insertAdjacentHTML('beforeend',tab.diagnostics);
+  if(typeof injectCompletedReportActions==='function')injectCompletedReportActions();
+  if(!multi&&items.length===1)return;
+
+  const nav=document.createElement('div');
+  nav.className='reportSwitch noPrint';
+  const count=item=>item.missing.reduce((n,m)=>n+m.categories.length,0);
+  const buttons=items.map((item,i)=>{
+    const n=count(item),label=multi?item.label:(i+1)+'. '+item.label;
+    return '<button type="button" role="tab" id="resultTab'+i+'" aria-controls="activeReportPanel" aria-selected="'+
+      (i===index)+'" tabindex="'+(i===index?0:-1)+'">'+esc(label)+(n?'<small>'+n+' missing</small>':'')+'</button>';
+  });
+  nav.innerHTML='<div role="tablist" aria-label="Completed reports">'+buttons.join('')+'</div>';
+  const flagged=multi?items.filter(item=>item.missing.length):tab.missing.length?[tab]:[];
+  if(flagged.length){
+    const total=flagged.reduce((n,item)=>n+count(item),0);
+    nav.insertAdjacentHTML('beforeend','<details class="coachScoreNotice"'+(expanded?' open':'')+
+      '><summary>Missing coach scores ('+total+')</summary><div>'+flagged.map(item=>
+        (multi?'<strong>'+esc(item.label)+'</strong>':'')+coachScoreList(item.missing)).join('')+'</div></details>');
+  }
+  const panel=document.createElement('div');
+  panel.id='activeReportPanel';panel.setAttribute('role','tabpanel');
+  panel.setAttribute('aria-labelledby','resultTab'+index);
+  panel.append(...host.childNodes);
+  host.append(nav,panel);
+  const tabs=nav.querySelectorAll('[role=tab]');
+  tabs.forEach((button,i)=>{
+    button.onclick=()=>{if(index!==i)showReportTab(group,i,true);};
+    button.onkeydown=event=>{
+      const next={ArrowRight:(i+1)%items.length,ArrowLeft:(i+items.length-1)%items.length,Home:0,End:items.length-1}[event.key];
+      if(next===undefined)return;
+      event.preventDefault();showReportTab(group,next,true);
+    };
+  });
+  if(focus)tabs[index].focus();
+  else host.scrollTop=0;
+  tabs[index].scrollIntoView?.({block:'nearest',inline:'nearest'});
+}
 async function buildRun(runRequest={}){
   if(state.activeImportJob||state.centralSyncStageActive){reportStage('Data is being updated. Run the report when the import finishes.');return null;}
   if(runRequest instanceof Event) runRequest={};
-  if(!runRequest.org && state.runMode==='multi') return buildMultiRun(runRequest.settings);
+  if(activeReportJob||activeMultiReport&&!runRequest.multi)return null;
+  if(!runRequest.org && state.runMode==='multi')return buildMultiRun(runRequest.settings,!!runRequest.exportAfterRun);
   const revision=state.versions?.data||0;
   const settings=runRequest.settings||captureRunExecutionSettings(), model=findModel(settings.modelId||els.runModelSelect?.value); if(!model) return null;
   const start=parseDateOnly(settings.startDate), end=parseDateOnly(settings.endDate); if(start&&end&&start>end){ const err=new Error('Start Date must be on or before End Date.'); if(runRequest.rethrow) throw err; alert(err.message); return null; }
@@ -48,8 +147,7 @@ async function buildRun(runRequest={}){
       throw new Error('The model, scope, or source data changed. Run the report again.');
   };
   const opts={_inlineProgress:true,pdfOptions:mergePdfOptions(runRequest.pdfOptions||state.pdfOptions||loadPdfOptions()),_dataRevision:revision,_reportInputVersion:job.inputVersion,_assertCurrent:assertCurrent,start,end,qaDateMode,qaTeamScoreMode,teamSpecificRepRanking:!!settings.teamSpecificRepRanking,selectedTeamNames:teams.slice(),organizationId:runRequest.org?.id||'',organizationName:runRequest.org?.name||'',_sourceRowsCache:new Map(),_entryRowsCache:new Map(),_qaSheetTeamRowsCache:new Map(),_criterionFilteredRowsCache:new Map(),runId:'run_'+Date.now().toString(36)};
-  const oldRunText=els.executeRunBtn?.textContent||'';
-  if(els.executeRunBtn&&!runRequest.multi){ els.executeRunBtn.disabled=true; els.executeRunBtn.textContent='Running...'; }
+  if(!runRequest.multi)setReportButtonsBusy(true);
   try{
     const label=runRequest.org?.name?`${runRequest.org.name}: `:'', totalStart=performance.now(), perfStart=runPerfSnapshot(); console.groupCollapsed(`[All Star Run] ${runRequest.org?.name||'Single report'}`); console.time('[All Star Run] Total time from click to visible report');
     reportStage(`${label}Preparing data…`); await yieldToBrowser(); assertCurrent();
@@ -64,38 +162,51 @@ async function buildRun(runRequest={}){
     reportStage(`${label}Displaying results…`); await yieldToBrowser(); assertCurrent();
     stageStart=performance.now();opts.monthlyCoverage=typeof monthlyReportCoverage==='function'?monthlyReportCoverage(model):'';
     if(qaTeamScoreMode==='sheetTeam')opts.qaSourceLabel=activeDirectQASourceLabel();
-    const report={model,teamPack:teamRows,repPack:repRows,teamRepPack:teamRepRows,view,start,end,qaDateMode,runOpts:opts,monthlyCoverage:opts.monthlyCoverage};
-    if(!runRequest.background){renderResults(model,teamRows,repRows,view,start,end,qaDateMode,opts,teamRepRows);report.monthlyCoverage=state.lastRenderedReport.monthlyCoverage;
+    const runOpts={...opts};
+    for(const key of ['_sourceRowsCache','_entryRowsCache','_qaSheetTeamRowsCache','_criterionFilteredRowsCache','_criterionPlan','_assertCurrent'])delete runOpts[key];
+    const report={model,teamPack:teamRows,repPack:repRows,teamRepPack:teamRepRows,view,start,end,qaDateMode,runOpts,monthlyCoverage:opts.monthlyCoverage};
+    if(!runRequest.background){
+      const previous=reportSessions.get(state.lastRenderedReport);
+      const group=previous&&!previous.multi&&previous.version===job.inputVersion?previous:{items:[],version:job.inputVersion};
+      const tab=reportTab(report,settings);
+      group.items.push(tab);
+      showReportTab(group,group.items.length-1);
       AllStarAnalysis.record('Report rendering','active result',performance.now()-stageStart,{view});
-    } console.timeEnd('[All Star Run] Total time from click to visible report'); console.info('[All Star Run] Perf counters',runPerfDelta(perfStart),'visibleMs',Math.round(performance.now()-totalStart)); console.groupEnd();
-    if(!runRequest.background&&runRequest.org&&els.workArea) els.workArea.querySelector('.reportMeta')?.insertAdjacentHTML('beforeend',`<span class="badge">Organization: ${esc(runRequest.org.name)}</span>`);
-    else if(!runRequest.background){ const inc=(settings.includeOrgIds||[]).map(idv=>(state.orgs||[]).find(o=>o.id===idv)?.name).filter(Boolean), exc=(settings.excludeOrgIds||[]).map(idv=>(state.orgs||[]).find(o=>o.id===idv)?.name).filter(Boolean); if((inc.length||exc.length)&&els.workArea) els.workArea.querySelector('.reportMeta')?.insertAdjacentHTML('beforeend',`<span class="badge">Include Orgs: ${esc(inc.join(', ')||'None')}</span><span class="badge">Exclude Orgs: ${esc(exc.join(', ')||'None')}</span>`); }
-    if(!runRequest.background&&els.workArea) els.workArea.insertAdjacentHTML('beforeend',expressionSummaryPanel('Model run expression diagnostics')); reportStage(`${label}Report ready.`);
-    if(!runRequest.keepModalOpen) closeModal('runModal'); return report;
+      let status='Report ready.';
+      if(runRequest.exportAfterRun){
+        const exported=await exportPDF({report,options:opts.pdfOptions,background:true,assertCurrent});
+        status=exported?'Report ready · PDF exported':'Report ready · PDF not exported';
+      }
+      reportStage(status);
+      if(!runRequest.keepModalOpen)closeModal('runModal');
+      if(!job.cancelled&&!runRequest.multi&&job.inputVersion===reportInputVersion())showMissingCoachScores(tab.missing);
+    }
+    console.timeEnd('[All Star Run] Total time from click to visible report'); console.info('[All Star Run] Perf counters',runPerfDelta(perfStart),'visibleMs',Math.round(performance.now()-totalStart)); console.groupEnd();
+    return report;
   }catch(err){
     reportStage(err.message||String(err)); if(job.cancelled&&!runRequest.rethrow) return null; console.error(err); if(runRequest.rethrow) throw err; alert(`The report could not finish running.${err?.message?' '+err.message:''}`); return null;
   }finally{
     if(activeReportJob===job){activeReportJob=null;if(cancel&&!activeMultiReport)cancel.hidden=true;}
-    if(els.executeRunBtn&&!runRequest.multi){ els.executeRunBtn.disabled=false; els.executeRunBtn.textContent=oldRunText||'Run report'; }
+    if(!runRequest.multi)setReportButtonsBusy(!!state.lastRunPreflight?.counts.blocking);
   }
 }
-async function buildMultiRun(capturedSettings,retryId){
-  if(state.multiRunActive)return;
+async function buildMultiRun(capturedSettings,exportAfterRun=false,retryId,previous){
+  if(state.multiRunActive||activeReportJob)return;
   const settings=capturedSettings||captureRunExecutionSettings(),orgIds=retryId?[retryId]:settings.multiOrgIds||[];
   const orgs=orgIds.map(key=>(state.orgs||[]).find(o=>o.id===key)).filter(Boolean);
   if(!orgs.length)return alert('Choose at least one organization to run.');
-  const pdfOptions=mergePdfOptions(state.pdfOptions||loadPdfOptions());
-  if(!pdfHasAnyContent(pdfOptions))return alert('Choose at least one PDF winner or breakdown option.');
-  if(!jsPDFCtor())return alert('The PDF library could not load. Reopen CoachTools and try again.');
-  const host=el('multiReportStatus'),cancel=el('reportCancel'),batch={cancelled:false},version=reportInputVersion();
+  const host=el('multiReportStatus'),cancel=el('reportCancel'),batch={cancelled:false};
+  const group=previous||{items:[],version:reportInputVersion(),multi:true};
+  const pdfOptions=exportAfterRun?mergePdfOptions(state.pdfOptions||loadPdfOptions()):undefined;
   if(!retryId&&host)host.replaceChildren();
   const current=()=>{
     if(batch.cancelled)throw Error('Canceled.');
-    if(version!==reportInputVersion()||els.runModelSelect?.value!==settings.modelId)throw Error('Inputs changed. Run again on current data.');
+    if(group.version!==reportInputVersion()||els.runModelSelect?.value!==settings.modelId)throw Error('Inputs changed. Run again on current data.');
   };
   activeMultiReport=batch;state.multiRunActive=true;
-  if(cancel)cancel.hidden=false;els.executeRunBtn.disabled=true;
-  let completed=0,failed=0;
+  if(cancel)cancel.hidden=false;
+  setReportButtonsBusy(true);
+  let completed=0;
   try{
     for(const org of orgs){
       let row=host&&[...host.children].find(node=>node.dataset.org===org.id);
@@ -103,19 +214,41 @@ async function buildMultiRun(capturedSettings,retryId){
       if(row)row.textContent=org.name+' · Preparing data…';
       try{
         current();await yieldToBrowser();current();
-        const report=await buildRun({org,settings,pdfOptions,multi:true,background:completed>0,keepModalOpen:true,rethrow:true});
-        if(!report)throw Error('No report was produced.');
-        current();if(row)row.textContent=org.name+' · Preparing PDF…';
-        await exportPDF({report,options:pdfOptions,fileNameBase:org.name,background:true,assertCurrent:current,silent:true});
-        completed++;if(row)row.textContent=org.name+' · PDF exported';
+        // A failed download must leave the completed report available for review.
+        let tab=group.items.find(item=>item.report.runOpts.organizationId===org.id);
+        if(!tab){
+          const report=await buildRun({org,settings,pdfOptions,multi:true,background:true,keepModalOpen:true,rethrow:true});
+          if(!report)throw Error('No report was produced.');
+          current();
+          tab=reportTab(report,settings);
+          group.items.push(tab);
+        }
+        if(exportAfterRun){
+          if(row)row.textContent=org.name+' · Preparing PDF…';
+          await exportPDF({report:tab.report,options:pdfOptions,fileNameBase:org.name,background:true,assertCurrent:current,silent:true});
+        }
+        completed++;
+        if(row)row.textContent=org.name+(exportAfterRun?' · PDF exported':' · Report ready');
       }catch(error){
-        failed++;
-        if(row){row.textContent=org.name+' · '+(error.message||error)+' ';const retry=document.createElement('button');retry.type='button';retry.textContent='Retry';retry.onclick=()=>buildMultiRun(captureRunExecutionSettings(),org.id);row.appendChild(retry);}
+        if(row)row.textContent=org.name+' · '+(error.message||error)+' ';
+        if(batch.cancelled||group.version!==reportInputVersion()||els.runModelSelect?.value!==settings.modelId)break;
+        if(row){
+          const retry=document.createElement('button');retry.type='button';retry.textContent='Retry';
+          retry.onclick=()=>buildMultiRun(settings,exportAfterRun,org.id,group);
+          row.appendChild(retry);
+        }
       }
     }
-    reportStage(`${completed} organization PDFs exported · ${failed} incomplete`);
-    if(!failed)closeModal('runModal');
-  }finally{activeMultiReport=null;state.multiRunActive=false;els.executeRunBtn.disabled=false;if(cancel)cancel.hidden=true;}
+    if(batch.cancelled)return reportStage('Report run canceled.');
+    if(group.version!==reportInputVersion()||els.runModelSelect?.value!==settings.modelId)return reportStage('Inputs changed. Run again on current data.');
+    if(group.items.length)showReportTab(group,0);
+    const failed=orgs.length-completed;
+    reportStage(completed+(exportAfterRun?' organization PDFs exported':' reports ready')+' · '+failed+' incomplete');
+    if(!failed&&!host?.querySelector('button'))closeModal('runModal');
+  }finally{
+    activeMultiReport=null;state.multiRunActive=false;setReportButtonsBusy(!!state.lastRunPreflight?.counts.blocking);
+    if(cancel)cancel.hidden=true;
+  }
 }
 function missingRankForCriterion(c){ return Math.max(1,Number(c.missingRank)||999); }
 function missingPointsForCriterion(c){ return Number(c.missingPoints)||0; }
@@ -1621,14 +1754,14 @@ function populatePdfOptionsModal(){ const o=mergePdfOptions(state.pdfOptions||lo
 function readPdfOptionsFromModal(){ return mergePdfOptions({title:els.pdfTitleInput.value.trim(),subtitle:els.pdfSubtitleInput.value.trim(),colorScheme:els.pdfColorScheme.value,customColors:{primary:els.pdfCustomPrimary.value,secondary:els.pdfCustomSecondary.value,headerText:els.pdfCustomHeaderText.value,lightFill:els.pdfCustomLightFill.value},winners:{winningCoach:els.pdfWinCoach.checked,winningRepPerTeam:els.pdfWinRepTeam.checked,winningRepOverall:els.pdfWinRepOverall.checked},breakdowns:{top50ForSelectedWinners:els.pdfTop50.checked,eachTeam:els.pdfEachTeam.checked,coaches:els.pdfCoaches.checked,allReps:els.pdfAllReps.checked},pageSize:els.pdfPageSize.value,orientation:els.pdfOrientation.value}); }
 function updatePdfOptionsSummary(){ if(!els.pdfOptionsSummary) return; const o=readPdfOptionsFromModal(), r=state.lastRenderedReport, data=r?buildWinnerReportData(r):null; const teams=data?.teamWinners?.length||0, reps=data?.repRows?.length||0, coaches=data?.teamRows?.length||0, bullets=[]; if(o.winners.winningCoach) bullets.push('Winning coach'); if(o.winners.winningRepOverall) bullets.push('Overall winning representative'); if(o.winners.winningRepPerTeam) bullets.push(`Winning representative from ${teams} team${teams===1?'':'s'}`); if(o.breakdowns.top50ForSelectedWinners) bullets.push('Top 50 supporting rankings for selected winner sections'); if(o.breakdowns.coaches) bullets.push(`Complete coach/team rankings (${coaches} rows)`); if(o.breakdowns.allReps) bullets.push(`Complete representative rankings (${reps} rows)`); if(o.breakdowns.eachTeam) bullets.push(`Team-by-team breakdowns (${teams} teams)`); bullets.push(`${(o.orientation||'landscape')[0].toUpperCase()+String(o.orientation||'landscape').slice(1)} ${String(o.pageSize||'letter').toUpperCase()} format`); const criteria=(r?.model?.criteria||[]).length, roughRows=(o.breakdowns.coaches?coaches:0)+(o.breakdowns.allReps?reps:0)+(o.breakdowns.eachTeam?reps:0)+(o.breakdowns.top50ForSelectedWinners?Math.min(50,coaches)+Math.min(50,reps)+Math.min(50*teams,reps):0), pages=Math.max(1,Math.ceil((2+teams*.18+roughRows*.055+criteria*.35))); bullets.push(`Estimated compact length: about ${pages}–${Math.max(pages+1,Math.ceil(pages*1.2))} pages`); els.pdfOptionsSummary.innerHTML='<strong>Selected PDF Content</strong><br>• '+(bullets.length?bullets.join('<br>• '):'No PDF content selected'); }
 function openPdfOptionsModal(){ if(!state.pdfOptions) loadPdfOptions(); populatePdfOptionsModal(); openModal('pdfOptionsModal'); }
-function validatePdfOptions(options,report){ if(!pdfHasAnyContent(options)) return 'Select at least one winner or breakdown option.'; if(!report) return 'Run a report before exporting the PDF.'; if(!Array.isArray(report?.teamPack?.rows)||!Array.isArray(report?.repPack?.rows)) return 'The current report does not contain valid team and representative ranking data.'; if(!report.teamPack.rows.length) return 'The current report does not contain valid team rows.'; if(!report.repPack.rows.length) return 'The current report does not contain valid representative rows.'; return ''; }
+function validatePdfOptions(options,report){ if(!pdfHasAnyContent(options)) return 'Select at least one winner or breakdown option.'; if(!report) return 'Run a report before exporting the PDF.'; if(!Array.isArray(report?.teamPack?.rows)||!Array.isArray(report?.repPack?.rows)) return 'The current report does not contain valid team and representative ranking data.'; if(!report.teamPack.rows.length) return 'The current report does not contain valid team rows.'; if(!report.repPack.rows.length&&!options.winners?.winningCoach&&!options.breakdowns?.coaches) return 'No representative rows. Select a coach section to export this report.'; return ''; }
 function pdfRank(row){ return Number.isFinite(row?.overallRank)?String(row.overallRank):'-'; }
 function pdfEligible(row){ return row?.eligible?'Eligible':'Ineligible'; }
 function pdfHasMeaningfulValue(v){ if(v===0||v==='0') return true; const t=String(v??'').trim(); return !!t&&!['-','—','n/a','na','none','no score','null','undefined'].includes(t.toLowerCase()); }
 function pdfCritColumns(report,kind){ return (report?.model?.criteria||[]).filter(c=>criterionAppliesToKind(c,kind)).flatMap(c=>c.calcType==='displayColumn'?[{key:'d_'+c.id,label:c.name,get:r=>pdfText(valueDisplay(r,c),'—')}]:[{key:'v_'+c.id,label:c.name+' Value',get:r=>pdfText(valueDisplay(r,c),'No score')},{key:'s_'+c.id,label:c.name+' Score',get:r=>pdfText(scoreDisplay(r,c),'No score')}]); }
 function buildPdfExportData(report,options){ const data=buildWinnerReportData(report); const repsByTeam=new Map(); data.teamRepRows.forEach(r=>{ const k=coachNameKey(r.entry?.team); if(!repsByTeam.has(k)) repsByTeam.set(k,[]); repsByTeam.get(k).push(r); }); data.repsByTeam=repsByTeam; return data; }
 function buildPdfContentPlan(report,options){ const data=buildPdfExportData(report,options), plan=[]; if(options.winners.winningCoach&&data.winningTeam) plan.push({type:'winner-coach',title:'Winning Coach',row:data.winningTeam}); if(options.winners.winningRepOverall&&data.overallWinner) plan.push({type:'winner-overall-rep',title:'Winning Representative Overall',row:data.overallWinner}); if(options.winners.winningRepPerTeam&&data.teamWinners.length) plan.push({type:'winner-team-reps',title:'Winning Representative by Team',items:data.teamWinners}); if(options.breakdowns.top50ForSelectedWinners){ if(options.winners.winningCoach&&!options.breakdowns.coaches) plan.push({type:'coach-top50',title:'Top 50 Coaches / Teams',rows:data.teamRows.filter(r=>r.eligible&&!rowZeroBottom(r,'team')).slice(0,50)}); if(options.winners.winningRepOverall&&!options.breakdowns.allReps) plan.push({type:'rep-top50',title:'Top 50 Representatives Overall',rows:data.repRows.filter(r=>r.eligible&&!rowZeroBottom(r,'rep')).slice(0,50)}); if(options.winners.winningRepPerTeam&&!options.breakdowns.eachTeam) data.teamWinners.forEach(t=>plan.push({type:'team-top50',title:`${t.team} — Top Representatives`,team:t,rows:(data.repsByTeam.get(coachNameKey(t.team))||[]).filter(r=>r.eligible&&!rowZeroBottom(r,'rep')).slice(0,50)})); }
- if(options.breakdowns.coaches) plan.push({type:'coach-ranking',title:'Complete Coach Rankings',rows:data.teamRows}); if(options.breakdowns.allReps) plan.push({type:'rep-ranking',title:'All Representatives',rows:data.repRows}); if(options.breakdowns.eachTeam) data.teamWinners.forEach(t=>plan.push({type:'team-breakdown',title:t.team,team:t,rows:data.repsByTeam.get(coachNameKey(t.team))||[]})); return plan; }
+ if(options.breakdowns.coaches) plan.push({type:'coach-ranking',title:'Complete Coach Rankings',rows:data.teamRows}); if(options.breakdowns.allReps) plan.push({type:'rep-ranking',title:'All Representatives',rows:data.repRows}); if(options.breakdowns.eachTeam) data.teamWinners.forEach(t=>plan.push({type:'team-breakdown',title:t.team,team:t,rows:data.repsByTeam.get(coachNameKey(t.team))||[]})); return data.repRows.length?plan:plan.filter(section=>section.type.includes('coach')); }
 function createPdfDocument(options){ const JsPDF=jsPDFCtor(); return new JsPDF({unit:'in',format:options.pageSize||'letter',orientation:options.orientation||'landscape',compress:true}); }
 function createPdfLayout(doc){ const pageWidth=doc.internal.pageSize.getWidth(), pageHeight=doc.internal.pageSize.getHeight(); return {pageWidth,pageHeight,marginLeft:.38,marginRight:.38,marginTop:.42,marginBottom:.42,headerHeight:.62,footerHeight:.30,contentTop:1.12,contentBottom:pageHeight-.48}; }
 function pdfCreateRenderContext(doc,report,options,theme){ const layout=createPdfLayout(doc); return {doc,report,options,theme,layout,cursorY:layout.contentTop,currentTitle:'',exportedAt:new Date(),warnings:[]}; }
@@ -1669,7 +1802,8 @@ async function exportPDF(request={}){
     await yieldToBrowser(); const doc=createPdfDocument(options), theme=getPdfTheme(options), ctx=pdfCreateRenderContext(doc,report,options,theme); pdfProgress(`${label}rendering selected PDF sections...`,25);
     for(let i=0;i<plan.length;i++){ request.assertCurrent?.();pdfProgress(`${label}building section ${i+1} of ${plan.length}: ${plan[i].title}`,25+Math.floor(60*i/Math.max(1,plan.length))); await renderPdfSection(ctx,plan[i]); await yieldToBrowser(); }
     pdfProgress(`${label}adding headers and page numbers...`,88); pdfAddFinalFooters(doc,ctx); pdfProgress(`${label}saving PDF...`,94);
-    const prefix=request.fileNameBase?`${pdfFilePart(request.fileNameBase)}-${pdfFilePart(options.title||report.model?.name)}`:pdfFilePart(options.title||report.model?.name), fileName=`${prefix}-${ymd(new Date())}.pdf`;
+    const orgName=request.fileNameBase||report.runOpts?.organizationName;
+    const prefix=orgName?`${pdfFilePart(orgName)}-${pdfFilePart(options.title||report.model?.name)}`:pdfFilePart(options.title||report.model?.name), fileName=`${prefix}-${ymd(new Date())}.pdf`;
     request.assertCurrent?.();doc.save(fileName); pdfProgress(`${label}PDF exported`,100); return {fileName,doc};
   }catch(err){ console.error('PDF export failed',err); if(request.silent) throw err; alert(`PDF export failed: ${err?.message||err}`); return null; }
   finally{ if(!request.background&&!request.keepProgress) hideProgress(); }
