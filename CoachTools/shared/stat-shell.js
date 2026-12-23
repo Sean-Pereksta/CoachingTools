@@ -1,7 +1,7 @@
 /* Local scorecard reader. Only display preferences are written to storage. */
 (() => {
   'use strict';
-  const { metrics, modes, key, parseWorkbook, join, defaultViews, ranks } = window.StatShell;
+  const { metrics, modes, key, parseWorkbook, buildRoster, splitRoster, automaticMode, defaultViews, ranks } = window.StatShell;
   const $ = id => document.getElementById(id);
   function node(tag, text, cls) {
     const elm = document.createElement(tag);
@@ -35,9 +35,11 @@
   let mode = 'Retail', theme = themes[0], imports = {}, data, person, level, group, page;
   let sort = {}, current, busy = false;
   const excluded = new Set();
+  let roster, cutoff = 20, overrides = new Map(), pending;
   let rowsPerPage = 40;
   try {
     const saved = JSON.parse(localStorage.getItem(storageKey) || '{}');
+    if (Number.isFinite(saved.cutoff) && saved.cutoff >= 0 && saved.cutoff <= 100) cutoff = saved.cutoff;
     $('showPairs').checked = saved.showPairs === true;
     if (Number.isInteger(saved.rowsPerPage) && saved.rowsPerPage > 0 && saved.rowsPerPage <= 40) rowsPerPage = saved.rowsPerPage;
     theme = themes.find(t => t.name === saved.theme) || theme;
@@ -64,7 +66,7 @@
   }
   function save(message) {
     try {
-      localStorage.setItem(storageKey, JSON.stringify({ mode, theme: theme.name, settings,
+      localStorage.setItem(storageKey, JSON.stringify({ mode, cutoff, theme: theme.name, settings,
         showPairs: $('showPairs').checked, rowsPerPage }));
       if (message) notify(message);
     } catch (_) { notify('Storage is unavailable. Changes apply for this session only.'); }
@@ -95,7 +97,7 @@
     mode = b.dataset.mode;
     paint();
     save();
-    if (data) resetColumns();
+    if (data) regroup();
   });
   paint();
 
@@ -133,7 +135,72 @@
       $('preferences').append(tr);
     }
   }
-  $('configure').onclick = () => { edit(settings); show('options'); };
+  function regroup() {
+    data = splitRoster(roster, mode, cutoff, overrides);
+    const row = person && data[person.type].find(r => r === person.row ||
+      (person.type === 'managers' && key(r.name) === key(person.row.name)));
+    choose(row ? { type: person.type, row } : null, level);
+  }
+
+  function settingsTab(teams) {
+    $('statsHelp').hidden = $('statsPanel').hidden = $('reset').hidden = teams;
+    $('teamSettings').hidden = !teams;
+    $('statsTab').setAttribute('aria-pressed', !teams);
+    $('teamsTab').setAttribute('aria-pressed', teams);
+  }
+  function coachChoices() {
+    const list = $('coachList'), query = key($('coachSearch').value);
+    list.replaceChildren();
+    const coaches = roster?.coaches.slice().sort((a, b) => a.name.localeCompare(b.name)) || [];
+    const threshold = $('cutoff').valueAsNumber;
+    let retail = 0;
+    for (const c of coaches) {
+      const auto = automaticMode(c, threshold);
+      const side = pending.get(c.id) || auto;
+      if (side === 'Retail') retail++;
+      if (!key(c.name).includes(query)) continue;
+      const item = node('div', null, 'coachChoice');
+      const label = node('strong', c.name);
+      const share = c.share == null ? 'No usable total' : number.format(c.share) + '% consumer';
+      label.append(node('small', [c.manager, share, pending.has(c.id) ? 'Manual' : 'Automatic'].join(' · ')));
+      const toggle = button(side, () => {
+        const next = side === 'Retail' ? 'Referral' : 'Retail';
+        if (next === auto) pending.delete(c.id);
+        else pending.set(c.id, next);
+        const index = [...list.children].indexOf(item);
+        coachChoices();
+        list.children[index].querySelector('button').focus({ preventScroll: true });
+      });
+      toggle.setAttribute('role', 'switch');
+      toggle.setAttribute('aria-label', c.name + ' · ' + c.manager + ' · Retail');
+      toggle.setAttribute('aria-checked', side === 'Retail');
+      item.append(label, toggle);
+      list.append(item);
+    }
+    $('groupCount').textContent = coaches.length
+      ? retail + ' Retail · ' + (coaches.length - retail) + ' Referral · ' + pending.size + ' manual'
+      : 'Load both scorecards to see coaches.';
+    if (coaches.length && !list.children.length) list.append(node('p', 'No coaches match this search.'));
+  }
+  $('statsTab').onclick = () => settingsTab(false);
+  $('teamsTab').onclick = () => settingsTab(true);
+  $('cutoff').oninvalid = () => settingsTab(true);
+  $('coachSearch').oninput = $('cutoff').oninput = coachChoices;
+  $('coachSearch').onkeydown = e => { if (e.key === 'Enter') e.preventDefault(); };
+  $('resetTeams').onclick = () => {
+    pending.clear();
+    $('coachSearch').value = '';
+    coachChoices();
+  };
+  $('configure').onclick = () => {
+    edit(settings);
+    pending = new Map(overrides);
+    $('cutoff').value = cutoff;
+    $('coachSearch').value = '';
+    settingsTab(false);
+    coachChoices();
+    show('options');
+  };
   $('reset').onclick = () => edit(defaultViews());
   $('settings').onsubmit = event => {
     event.preventDefault();
@@ -153,9 +220,15 @@
       }
     }
     Object.assign(settings, draft);
-    save('Views and goals saved on this device.');
+    const changed = cutoff !== $('cutoff').valueAsNumber || pending.size !== overrides.size || [...pending].some(([id, side]) => overrides.get(id) !== side);
+    cutoff = $('cutoff').valueAsNumber;
+    overrides = pending;
+    save('Views, goals and cutoff saved on this device.');
     $('options').close();
-    if (data) resetColumns();
+    if (data) {
+      if (changed) regroup();
+      else resetColumns();
+    }
   };
 
   function intake() {
@@ -188,7 +261,10 @@
       }
       Object.assign(imports, batch);
       $('message').textContent = '';
-      if (imports.kpi && imports.wipers) data = join(imports.kpi, imports.wipers);
+      if (imports.kpi && imports.wipers) {
+        roster = buildRoster(imports.kpi, imports.wipers);
+        data = splitRoster(roster, mode, cutoff, overrides);
+      }
       intake();
       if (data) { choose(null); pick(); }
     } catch (error) {
@@ -215,6 +291,9 @@
   });
   $('restart').onclick = () => {
     excluded.clear();
+    overrides.clear();
+    roster = pending = null;
+    $('coachList').replaceChildren();
     imports = {};
     data = current = person = null;
     for (const id of ['grid', 'personList', 'infoGrid', 'infoText', 'infoTitle', 'identity', 'period', 'team', 'message', 'exportNote']) $(id).replaceChildren();
@@ -254,7 +333,7 @@
   $('everyone').onclick = () => choose(null);
   $('who').onclick = pick;
 
-  function choose(selection) {
+  function choose(selection, previousLevel) {
     excluded.clear();
     person = selection;
     $('people').close();
@@ -262,6 +341,7 @@
     $('level').replaceChildren();
     const types = !person ? ['reps', 'coaches', 'managers'] : person.type === 'managers' ? ['reps', 'coaches'] : ['reps'];
     for (const type of types) $('level').add(new Option(identities[type] + 's', type));
+    if (types.includes(previousLevel)) $('level').value = previousLevel;
     $('level').disabled = types.length === 1;
     $('identity').textContent = person ? person.row.name : 'All teams';
     $('roleTitle').textContent = person ? identities[person.type] + '  /  Team scorecard' : 'Organization  /  Team scorecard';
@@ -568,8 +648,8 @@
   }
   $('review').onclick = () => {
     const missing = metrics.filter(m => !data.headers.includes(m.header)).map(m => m.header);
-    const text = data.matched + ' of ' + data.reps.length + ' reps linked across both exports by coach and rep name. ' +
-      'Repeated names within one team stay separate. Manager Wipers rates use total accepted divided by total offered across linked KPI coaches. ' +
+    const text = roster.matched + ' of ' + roster.reps.length + ' reps linked across both exports by coach and rep name. ' +
+      'Repeated names within one team stay separate. Manager Wipers rates use total accepted divided by total offered across linked KPI coaches in the selected group. ' +
       (missing.length ? 'Missing columns · ' + missing.join(', ') : '');
     const wipers = metrics.filter(m => m.source === 'wipers');
     const issues = data.issues.slice().sort((a, b) => b.source.localeCompare(a.source) || a.row - b.row);

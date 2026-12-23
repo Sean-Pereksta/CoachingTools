@@ -44,7 +44,7 @@
       <div class="intro">
         <div class="eyebrow">Team scorecards</div>
         <h2 id="intro">Bring both exports together</h2>
-        <p>Use the same reporting period for both files. Then choose your name to see your team’s stats and ranks.</p>
+        <p>Use the same reporting period for both files. KPI sets each team’s Retail or Referral group. Adjust the cutoff and move coaches in Stats &amp; goals.</p>
       </div>
       <div id="drop">
         <div class="upload-icon">
@@ -124,8 +124,23 @@
   <dialog id="options" aria-labelledby="optionsTitle">
     <form id="settings">
       <div class="heading"><h2 id="optionsTitle">Stats &amp; goals</h2><button type="button" data-close aria-label="Close">×</button></div>
-      <p>Check the stats you want in each view. For a goal of 85%, enter 85. Leave a goal blank to rank without color.</p>
-      <div class="scroll">
+      <div class="switch" role="group" aria-label="Settings section">
+        <button type="button" id="statsTab" aria-pressed="true">Stats &amp; goals</button>
+        <button type="button" id="teamsTab" aria-pressed="false">Coach groups</button>
+      </div>
+      <section id="teamSettings" class="scroll" hidden>
+        <label>Retail minimum consumer share (%) <input type="number" id="cutoff" min="0" max="100" step="any" required value="20"></label>
+        <p>Consumer opportunities ÷ (consumer + commercial + insurance). Teams at or above the cutoff go to Retail. Zero or missing totals go to Referral.</p>
+        <p>Manual moves last for these files. Reset returns everyone to the current cutoff.</p>
+        <div class="groupTools">
+          <input type="search" id="coachSearch" aria-label="Search coaches" placeholder="Search coaches">
+          <button type="button" id="resetTeams">Reset coach groups</button>
+        </div>
+        <p id="groupCount" aria-live="polite"></p>
+        <div id="coachList"></div>
+      </section>
+      <p id="statsHelp">Check the stats you want in each view. For a goal of 85%, enter 85. Leave a goal blank to rank without color.</p>
+      <div class="scroll" id="statsPanel">
         <table class="settings-table">
           <thead><tr><th>Export header</th><th>Retail</th><th>Retail goal</th><th>Referral</th><th>Referral goal</th></tr></thead>
           <tbody id="preferences"></tbody>
