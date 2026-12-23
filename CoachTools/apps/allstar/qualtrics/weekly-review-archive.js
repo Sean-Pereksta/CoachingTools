@@ -179,6 +179,59 @@
     return record.sources.find(item => item.reportId === record.selected).value;
   }
 
+  // A small, rebuildable index for Classic. Snapshots remain the authority for
+  // scores and revisions. Never turn a low score, an email or a missing row into a flag.
+  function historyIndex(report, snapshot) {
+    const rows = new Map();
+    function add(person, rule) {
+      const repKey = String(person.repId || person.repKey || ''), ruleId = String(rule.ruleId || '');
+      if (!repKey || !ruleId) return;
+      const id = keyOf(repKey, ruleId);
+      rows.set(id, { repKey, ruleId, reportDate:report.week, runId:report.week,
+        repName:person.repName, coach:person.coach, team:person.team, category:person.category,
+        ruleTitle:rule.ruleName || rule.ruleTitle || person.behavior || ruleId,
+        currentValue:rule.result, numerator:rule.numerator, denominator:rule.denominator,
+        goal:rule.goal, ruleVersion:rule.ruleVersion, createdAt:report.savedAt,
+        concernStatus:'Weekly Archive', archived:true });
+    }
+    for (const row of snapshot.observations || []) {
+      for (const rule of row.ruleEvidence || []) if (rule.pulled === true) add(row,rule);
+      if (!row.ruleEvidence?.length && (row.priorFlag || row.pulled === true || row.savedRuleMatched === true)) add(row,row);
+    }
+    // Older reports may only carry the rule breakdown in the saved assessment.
+    for (const row of snapshot.ruleDetails || snapshot.assessment?.ruleDetails || [])
+      if (row.pulled !== false && row.measured !== false && !rows.has(keyOf(String(row.repId),String(row.ruleId)))) add(row,row);
+    return {id:'history:'+report.id, digest:report.digest, rows:[...rows.values()]};
+  }
+
+  async function saveToHistory(week, scope, revision) {
+    return transaction(['reports','revisions','state'], 'readwrite', async tx => {
+      const report = await read(tx,'reports',reportKey(week,scope));
+      if (!report || (revision != null && report.revision !== revision))
+        throw Error('Open the current revision to save this week to History.');
+      const version = await read(tx,'revisions',keyOf(report.id,report.digest));
+      if (!version) throw Error('The saved report could not be read.');
+      const entry = historyIndex(report,version.snapshot);
+      await write(tx,'state',entry);
+      return {week, flags:entry.rows.length};
+    });
+  }
+
+  // Backfill pre-update weeks one at a time. Only current reports can contribute,
+  // even after a full restore or an overlapping coach/team import.
+  async function reportHistory() {
+    const reports = await listWeeks();
+    const entries = await transaction(['state'],'readonly',tx =>
+      Promise.all(reports.map(r=>read(tx,'state','history:'+r.id))));
+    for (const [i,report] of reports.entries()) {
+      if (entries[i]?.digest === report.digest) continue;
+      await saveToHistory(report.week,report.scope,report.revision);
+      entries[i] = await transaction(['state'],'readonly',tx=>read(tx,'state','history:'+report.id));
+      if (entries[i]?.digest !== report.digest) throw Error('History changed. Please run the report again.');
+    }
+    return {latest:reports[0]?.week || '', rows:entries.flatMap(entry=>entry.rows)};
+  }
+
   async function applySnapshot(tx, item, activate, preferIncoming) {
     const { snapshot, digest, savedAt } = item;
     const { week, scope } = snapshot;
@@ -206,6 +259,7 @@
       observationCount: snapshot.observations.length, savedAt: version.savedAt,
       coachCount:snapshot.coaches?.length, onTimeRate:snapshot.totals?.rate, overdue:snapshot.totals?.overdueReps,
       flagged:Array.isArray(snapshot.ruleDetails)?new Set(snapshot.ruleDetails.map(row=>row.repId)).size:undefined };
+    await write(tx, 'state', historyIndex(summary,snapshot));
     await write(tx, 'reports', summary);
     return { ...summary, status: report ? 'revised' : 'added' };
   }
@@ -433,6 +487,7 @@
     if (!['keep-local', 'use-incoming'].includes(policy)) throw Error('Select how to handle conflicting evidence.');
     return transaction(stores, 'readwrite', async tx => {
       if (replace) {
+        for (const report of await all(tx,'reports')) await remove(tx,'state','history:'+report.id);
         // Keep the epoch monotonic so a late cache write from another tab cannot resurrect old state.
         await Promise.all(stores.filter(name => name !== 'state').map(name => request(tx.objectStore(name).clear())));
       }
@@ -585,7 +640,7 @@
     return wb;
   }
 
-  const api = { saveWeek, listWeeks, getWeekSummary: listWeeks, listRevisions, getWeek, listObservations,
+  const api = { saveWeek, saveToHistory, reportHistory, listWeeks, getWeekSummary: listWeeks, listRevisions, getWeek, listObservations,
     listEvents, recordEvent, history, exportBackup, previewMerge, mergeBackup, restoreBackup, importLegacy,
     getEpoch, getReviewCache, setReviewCache, workbookRows, buildWorkbook };
   root.WeeklyReviewArchive = api;

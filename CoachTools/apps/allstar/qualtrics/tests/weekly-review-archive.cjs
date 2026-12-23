@@ -139,3 +139,43 @@ test('name-only concerns stay separate when employee identities conflict, even a
   assert.equal(onlyNames.ruleDetails[0].priorConcernCount,0);
   assert.equal(onlyNames.coaches[0].status,'First report');
 });
+
+test('Save to History indexes only active rule flags and preserves the original and backups', async ()=>{
+  const initial=await Archive.exportBackup();
+  try {
+    const week='2026-12-23',scope={team:'Retail Team'},repId='stable:404';
+    const row={week,repId,repName:'Riley Jones',coach:'Taylor',behaviorId:'wipers',
+      ruleEvidence:[{ruleId:'offer',pulled:true,result:0,numerator:0,denominator:17},
+        {ruleId:'accept',pulled:false},{ruleId:'unknown',pulled:null}]};
+    const report={week,scope,observations:[row],ruleDetails:[{repId,repName:row.repName,ruleId:'offer'}]};
+    await Archive.saveWeek(report);
+    const backup=await Archive.exportBackup();
+    const rows=async()=> (await Archive.reportHistory()).rows.filter(r=>r.repKey===repId);
+    // Simulate the original store layout with a saved week but no Classic index.
+    const db=await new Promise((resolve,reject)=>{
+      const req=indexedDB.open('qualtrics-weekly-review');
+      req.onsuccess=()=>resolve(req.result);
+      req.onerror=()=>reject(req.error);
+    });
+    const summary=(await Archive.listWeeks()).find(r=>r.week===week&&r.scope.team===scope.team);
+    await new Promise((resolve,reject)=>{
+      const tx=db.transaction('state','readwrite');
+      tx.objectStore('state').delete('history:'+summary.id);
+      tx.oncomplete=resolve;
+      tx.onabort=()=>reject(tx.error);
+    });
+    db.close();
+    assert.equal((await rows()).length,1);
+    for(let i=0;i<2;i++)assert.equal((await Archive.saveToHistory(week,scope,1)).flags,1);
+    assert.equal((await rows()).length,1);
+    assert.equal((await rows())[0].currentValue,0);
+    assert.equal((await rows())[0].denominator,17);
+    assert.equal((await Archive.listRevisions(week,scope)).length,1);
+    await Archive.saveWeek({...report,observations:[],ruleDetails:[]});
+    await assert.rejects(Archive.saveToHistory(week,scope,1),/current revision/);
+    assert.deepEqual(await rows(),[]);
+    assert.equal((await Archive.getWeek(week,scope,1)).observations.length,1);
+    await Archive.restoreBackup(backup);
+    assert.equal((await rows()).length,1);
+  } finally {await Archive.restoreBackup(initial);}
+});

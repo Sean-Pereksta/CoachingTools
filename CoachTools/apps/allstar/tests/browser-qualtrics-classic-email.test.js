@@ -111,6 +111,21 @@ async function exportCoachEmail(page) {
   await page.locator('[data-tab="rules"]').click();
   assert.equal(await page.locator('[data-weekly-rule]:checked').count(),3);
   await page.locator('[data-tab="report"]').click();
+  await page.locator('#qtClass summary').click();
+  const setting=key=>page.locator('#qtClassFields input[name="'+key+'"]');
+  await setting('recurring').fill('8');
+  await page.locator('#qtClassSave').click();
+  assert.match(await page.locator('#qtClassStatus').innerText(),/threshold exceeds/);
+  await setting('recurring').fill('3');
+  await setting('gain').fill('6');
+  await page.locator('#qtClassSave').click();
+  await page.locator('#qtClassScope').selectOption('cashAppointmentRate');
+  assert.equal(await setting('gain').getAttribute('placeholder'),'6');
+  await setting('gain').fill('8');
+  await setting('recentWeeks').fill('4');
+  await page.locator('#qtClassSave').click();
+  assert.deepEqual(await page.evaluate(()=>state.rules.map(r=>urgencyCoachingLookbackWeeks(r))),[4,3,3]);
+  await page.locator('#qtClass summary').click();
   await page.locator('#qtWeek').fill(week);
   await page.locator('#qtWeek').dispatchEvent('change');
   await page.locator('#importProblemRepsInput').setInputFiles({name:'Concern History.csv',mimeType:'text/csv',buffer:Buffer.from(history)});
@@ -167,6 +182,85 @@ async function verify(page,html) {
   assert.doesNotMatch(html,/Sam Porter|Jo Bell/);
 }
 
+async function verifyArchivedHistory(page) {
+  // Use the same CSV inputs, with the existing per-coach priority option turned on.
+  await page.evaluate(()=>{
+    for(const rule of state.rules)rule.plan={enabled:false,prioritize:true,priority:3,limit:1};
+    WeeklyReviewAdapter.invalidate();
+    WeeklyFlow.update();
+  });
+  await page.locator('#generateWeeklyReport').click();
+  const root=page.locator('#weeklyReviewRoot');
+  await root.locator('.wr-coach-standings tbody').waitFor();
+  await page.locator('#qtSave').click();
+  await root.locator('[data-act="archive-save"]').click();
+  await root.locator('[data-act="arch-open"]').waitFor();
+  const sample=await page.evaluate(async()=>{
+    const [summary]=await WeeklyReviewArchive.listWeeks();
+    const snap=await WeeklyReviewArchive.getWeek(summary.week,summary.scope);
+    const team=snap.assessment.byRuleReview.teams[0];
+    const output=WeeklyRuleMail.report(snap.assessment.byRuleReview,team.coach);
+    const doc=new DOMParser().parseFromString(output.html,'text/html');
+    return {html:output.html,classic:snap.assessment.opportunityEmails.find(e=>e.audience==='coach').html,anchors:doc.querySelectorAll('[id="Topic1"]').length,
+      labels:[...doc.querySelectorAll('h2')].map(el=>el.textContent),flags:snap.ruleDetails.length,
+      classified:snap.ruleDetails.filter(r=>r.classification?.title&&r.classification.tags.length<=2).length,
+      gain:snap.settings.classification.rules.cashAppointmentRate.gain};
+  });
+  assert.equal(sample.flags,10);
+  for(const html of [sample.html,sample.classic]){
+    assert.ok(html.includes('Recurring Concern'));
+    assert.ok(html.includes('Coaching Gap'));
+    assert.ok(html.includes('Awaiting Data'));
+  }
+  assert.match(sample.classic,/Vitals[\s\S]+Not coached \(1\)[\s\S]+Coached · follow-up \([23]\)[\s\S]+All qualifying results/);
+  assert.match(sample.classic,/Reps Needing Coaching[\s\S]+Has Been Coached/);
+  assert.equal(sample.anchors,1);
+  assert.equal(sample.classified,10);
+  assert.equal(sample.gain,8);
+  assert.ok(sample.labels.includes('Vitals'));
+  assert.ok(!sample.labels.includes('Coached · follow-up'));
+  assert.match(sample.html,/Not coached \(1\)[\s\S]+Coached · follow-up \(/);
+  assert.match(sample.html,/bgcolor="#fff6e7"/);
+  assert.match(sample.html,/bgcolor="#eaf8f2"/);
+  await page.locator('[data-tab="history"]').click();
+  const archive=page.locator('#weeklyArchiveRoot');
+  await archive.locator('[data-act="arch-open"]').first().click();
+  const save=archive.getByRole('button',{name:'Save to History',exact:true});
+  for(let i=0;i<2;i++){
+    await save.click();
+    await page.waitForFunction(()=>document.querySelector('#weeklyArchiveRoot [data-slot="notice"]').textContent.includes('10 rule flags') &&
+      !document.querySelector('#weeklyArchiveRoot [data-act="arch-history"]').disabled);
+  }
+  const counts=await page.evaluate(async()=>{
+    const rule=state.rules.find(r=>r.id==='wiperRate');
+    const rep={repKey:'kai monroe',repName:'Kai Monroe'};
+    const live=coachMatch(rep,rule,parseDate('2026-12-12'),3).recentCount;
+    state.coachingRows=state.coachingRows.filter(r=>r.repKey!==rep.repKey);
+    rebuildDerivedMaps();
+    const later=parseDate('2026-12-16');
+    els.reportDate.value='2026-12-16';
+    const report=await calculateOpportunityReport({...WeeklyFlow.selection(),current:()=>true});
+    if(!report)throw Error('Classic report did not run.');
+    const kai=report.flagged.find(r=>r.repKey===rep.repKey);
+    return {live,archived:kai.coached.recentCount,
+      saved:concernHistoryReportCount(rep,rule,later),
+      sameWeek:concernHistoryReportCount(rep,rule,parseDate('2026-12-12')),
+      last:historyStats(rep.repKey,rule.id,later).last,
+      wrongTopic:coachMatch(rep,state.rules.find(r=>r.id==='callQuality'),later,3).recentCount,
+      legacy:state.history.length,all:reportHistoryRows().length,
+      revisions:(await WeeklyReviewArchive.listWeeks())[0].revisionCount};
+  });
+  assert.deepEqual(counts,{live:1,archived:1,saved:2,sameWeek:1,last:week,wrongTopic:0,legacy:19,all:29,revisions:1});
+  await page.reload();
+  await page.waitForFunction(()=>!!document.querySelector('#weeklyReviewRoot').__weeklyReview);
+  assert.deepEqual(await page.evaluate(()=>state.rules.map(r=>WeeklyClassification.resolve(state.classificationSettings,r.id).gain).sort()),[6,6,8]);
+  await page.locator('[data-tab="history"]').click();
+  await page.waitForFunction(()=>document.querySelector('#historyProvenance').textContent.includes('2026-12-12'));
+  assert.equal(await page.evaluate(()=>reportHistoryRows().length),29);
+  await page.locator('#historyBrowseMode').selectOption('details');
+  await page.waitForFunction(()=>document.querySelector('#historyBrowseTable').textContent.includes('2026-12-12'));
+}
+
 (async()=>{
   const browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_PATH || undefined});
   const page=await browser.newPage({acceptDownloads:true});
@@ -183,6 +277,9 @@ async function verify(page,html) {
     assert.match(plain,/Taylor Brooks Coaching Opportunity Review/);
     assert.match(plain,/Top 3 Success Stories[\s\S]*Ava Lane[\s\S]*Kai Monroe[\s\S]*Imani Ross/);
     await verify(page,html);
+    assert.ok(html.includes('Recurring Concern'));
+    assert.ok(plain.includes('Awaiting Data'));
+    await verifyArchivedHistory(page);
     assert.deepEqual(errors,[]);
     if(process.env.QUALTRICS_SAMPLE_EML_PATH)await fs.writeFile(process.env.QUALTRICS_SAMPLE_EML_PATH,raw);
     console.log('Classic coach email passed the ten-rep CSV, three linked KPI, color key and best-three checks.');

@@ -136,7 +136,7 @@ globalThis.WeeklyFlow = (() => {
   function signature(x){
     return JSON.stringify([x.week,x.team,x.audience,state.evaluationRevision,state.keySlotEpoch,state.keySlotInfo,
       x.files.map(f=>[f.id,f.ruleId,f.fileName,f.rows.length,f.matchSignature]),QualtricsWorkflow.fingerprint(x.rules),x.skipped,
-      state.hireDateSettings,state.hireDateByRep.size,state.coachAliasOverrides,state.organizations,
+      state.classificationSettings,state.hireDateSettings,state.hireDateByRep.size,state.coachAliasOverrides,state.organizations,
       els.globalCoachLookback.value,currentWeeklyStatsFilter(),state.reportSettings,state.historyRevision]);
   }
   function current(){
@@ -181,7 +181,8 @@ globalThis.WeeklyFlow = (() => {
     const weeks=currentCoachLookbackWeeks(), date=parseDate(x.week);
     if(document.activeElement!==$('qtLookback'))$('qtLookback').value=String(weeks);
     $('qtDateRange').textContent=date ? ymd(coachingDateRange(date,weeks).start)+' through '+x.week+
-      ' · Includes matches before the flag and configured checklist incidents.' : '';
+      ' · Includes matches before the flag and configured checklist incidents.'+
+      (rules.some(r=>urgencyCoachingLookbackWeeks(r,weeks)!==weeks)?' Some rules use their own recent coaching window.':'') : '';
     if(active && (!x.ok || signature(x)!==active.signature))invalidate('Report out of date. Regenerate before saving or exporting.');
     if(proof&&proof.key!==signature(x)){proof=null;$('qtEvidence').replaceChildren();}
     const ready=slots().filter(([id])=>hasSlot(id)).length;
@@ -264,7 +265,7 @@ globalThis.WeeklyFlow = (() => {
     }
     return files;
   }
-  async function opportunityEmails(run,model){
+  async function opportunityEmails(run,model,roster){
     const ids=new Set(run.ids), files=reportSheets(ids);
     const valid=()=>active===run && current();
     const report=await calculateOpportunityReport({files,ids,team:run.team,audience:run.audience,current:valid});
@@ -272,6 +273,15 @@ globalThis.WeeklyFlow = (() => {
     if(!report)throw Error('Check the selected rules and source settings before generating emails.');
     const editions=[];
     if(!report.flagged.length)return editions;
+    // Resolve the same representative and rule in the Classic renderer. Never
+    // use a display name to cross between employees with different IDs.
+    const identity=(rep,rule)=>JSON.stringify([rep,rule]);
+    const labels=new Map(model.ruleDetails.map(r=>[identity(r.repId,r.ruleId),r.classification]));
+    const links=WeeklyReviewAdapter.identityLinks(roster);
+    for(const row of report.flagged){
+      const id=links.has(row.repKey)?links.get(row.repKey):row.repKey;
+      if(id)row.classification=labels.get(identity(id,row.ruleId));
+    }
     function render(coach,rows){
       const executive=coach==null, name=executive?'Executive':coach;
       const title=name+' Coaching Opportunity Review';
@@ -312,7 +322,7 @@ globalThis.WeeklyFlow = (() => {
     const x=read();
     if(!x.ok){update();return;}
     const {audience,team,week,rules,usedFiles:files}=x;
-    const inputs={rules:structuredClone(rules),skipped:x.skipped,audience,week,team,
+    const inputs={rules:structuredClone(rules),classification:structuredClone(state.classificationSettings),skipped:x.skipped,audience,week,team,
       keyFiles:slots().filter(([id])=>state.masterRows[id]?.length).map(([id])=>({slot:id,file:state.masterFileNames[id],sheets:state.keySlotInfo?.[id]?.sheets||[],rows:state.masterRows[id].length})),
       reports:files.map(f=>({file:f.workbookName||f.fileName,sheet:f.sheetName,rows:f.rows.length})),
       lookback:currentCoachLookbackWeeks(),stats:currentWeeklyStatsFilter(),hireDate:{...state.hireDateSettings}};
@@ -352,7 +362,7 @@ globalThis.WeeklyFlow = (() => {
       out.innerHTML='<h3>Selected rules · '+count+' unique reps</h3><p>Reps coached '+WeeklyReviewEmails.repText(recent)+
         ' · Recent coaching by flag '+WeeklyReviewEmails.flagText(recent)+(recent.unknown?' · '+recent.unknown+' to verify':'')+'</p>'+
         (recent.scorable?'<progress value="'+recent.matched+'" max="'+recent.scorable+'"></progress>':'')+
-        '<p>'+esc((recent.start?recent.start+' through '+model.cutoff+' · ':'')+'Before team minimums · Current files only')+'</p>';
+        '<p>'+esc((recent.start?recent.start+' through '+model.cutoff+' · ':'')+'Before team minimums · Current files and saved coaching')+'</p>';
       let index=0;
       const more=document.createElement('button');more.className='btn small';more.textContent='Show more';out.append(more);
       more.onclick=()=>{
@@ -423,7 +433,69 @@ globalThis.WeeklyFlow = (() => {
     }
     update();
   }
+  function classifications(){
+    const storeKey='qualtrics.classification.v1', api=WeeklyClassification;
+    const panel=$('qtClass'),scope=$('qtClassScope'),grid=$('qtClassFields'),status=$('qtClassStatus');
+    const message=(s,error=false)=>{status.textContent=s;status.dataset.error=String(error);};
+    state.classificationSettings={defaults:{},rules:{}};
+    try{
+      const saved=JSON.parse(localStorage.getItem(storeKey));
+      if(saved?.rules&&saved?.defaults)state.classificationSettings=api.validate(saved);
+    }catch{message('Saved settings are unavailable. Using defaults for this run.',true);}
+    function draw(reset=false){
+      const id=scope.value, cfg=state.classificationSettings;
+      const inherited={...api.defaults,...cfg.defaults,recentWeeks:currentCoachLookbackWeeks()};
+      const values=id?(reset?{}:cfg.rules[id]||{}):(reset?api.defaults:inherited);
+      $('qtClassHint').textContent=id?'Blank fields inherit the defaults shown. Reset fields clears overrides when you save.':
+        'Change the shared recent coaching window above. Rule overrides stay in effect when defaults change.';
+      grid.replaceChildren();
+      for(const [key,name,,min,max,step=1] of api.fields){
+        if(!id&&key==='recentWeeks')continue;
+        const label=document.createElement('label'),input=document.createElement('input');
+        label.textContent=name;
+        Object.assign(input,{type:'number',min,max,step,required:!id,placeholder:String(inherited[key]),value:values[key]??''});
+        input.name=key;
+        label.append(input);grid.append(label);
+      }
+    }
+    function list(){
+      const selected=scope.value;
+      scope.replaceChildren(new Option('All rules · defaults',''));
+      for(const rule of state.rules){
+        const custom=state.classificationSettings.rules[rule.id]?' · custom':'';
+        scope.add(new Option((rule.title||rule.id)+custom,rule.id));
+      }
+      if(state.rules.some(r=>r.id===selected))scope.value=selected;
+      draw();
+    }
+    panel.ontoggle=()=>{if(panel.open)list();};
+    scope.onchange=()=>{message('');draw();};
+    $('qtClassReset').onclick=()=>{draw(true);message('Select Save settings to apply the reset.');};
+    $('qtClassSave').onclick=()=>{
+      const next=structuredClone(state.classificationSettings), values={},id=scope.value;
+      for(const input of grid.querySelectorAll('input')){
+        if(!input.reportValidity())return;
+        if(input.value!=='')values[input.name]=input.valueAsNumber;
+      }
+      if(!id)next.defaults=values;
+      else if(Object.keys(values).length)next.rules[id]=values;
+      else delete next.rules[id];
+      try{api.validate(next);}catch(err){message(err.message,true);return;}
+      try{localStorage.setItem(storeKey,JSON.stringify(next));}
+      catch{message('Could not save in this browser. Previous settings are unchanged.',true);return;}
+      state.classificationSettings=next;
+      list();message('Saved in this browser. Generate the report to apply.');
+      invalidateIndividualRunCache('classification settings changed');
+      WeeklyReviewAdapter.invalidate();
+      invalidate('Classification settings saved. Regenerate the report.');
+    };
+    $('qtLookback').addEventListener('change',()=>{
+      const field=grid.querySelector('input[name="recentWeeks"]');
+      if(field)field.placeholder=String(normalizeCoachLookbackWeeks($('qtLookback').value));
+    });
+  }
   function mount(){
+    classifications();
     const paths={
       keyfiles:'M5 3h10l4 4v14H5z M14 3v6h5 M8 13h8 M8 17h6',
       reportfiles:'M2 6h8l2 3h10v11H2z M12 17v-5m-3 2 3-3 3 3',

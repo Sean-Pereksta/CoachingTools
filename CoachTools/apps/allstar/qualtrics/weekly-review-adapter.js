@@ -453,7 +453,8 @@
   async function coachingEvents(selected,end,people,identify,checkpoint) {
     let scanned=0;
     const events=new Map(), checked=new Map(), coachingSource={};
-    const start=selected[0]?.period.start;
+    const starts=[...new Set(selected.map(s=>s.period.start.getTime()))];
+    const start=Math.min(...starts);
     for (const kind of ['coaching','checklist']) {
       const applicable=selected.filter(({policy})=>kind==='coaching'?policy.checkCoaching:policy.checklist.length);
       if (!applicable.length) continue;
@@ -469,8 +470,12 @@
         if (recent) totals.inWindow++;
         if (!people.has(repId)) continue;
         if (recent) {
-          if (!checked.has(repId)) checked.set(repId,{coaching:0,checklist:0});
-          checked.get(repId)[kind]++;
+          if (!checked.has(repId)) checked.set(repId,new Map());
+          const windows=checked.get(repId);
+          for(const from of starts)if(row.date>=from){
+            if(!windows.has(from))windows.set(from,{coaching:0,checklist:0});
+            windows.get(from)[kind]++;
+          }
         }
         const matches=new Map();
         // Each rule gets its own decision. Two behaviors can intentionally use
@@ -497,6 +502,26 @@
       }
     }
     return {events:[...events.values()],checked,coachingSource};
+  }
+  // A typed, dated corrective must match this rule's configured topic. Only
+  // explicit, unexpired status evidence from the current upload establishes activity.
+  function correctiveEvidence(rows,config,end){
+    if(!config?.enabled||!text(config.phrase))return {};
+    const start=addDays(end,-7*Math.max(1,Number(config.lookbackWeeks)||52)),dates=new Set();
+    let active=false;
+    for(const row of rows||[]){
+      if(!row.date||row.date<start||row.date>end)continue;
+      const kind=rowVal(row.raw||{},['Corrective Type','Corrective','Corrective Action','Discipline Type','Action Type']);
+      if(!/\b(?:verbal|written|final|corrective action|VW|WW|FWW)\b/i.test(kind))continue;
+      if(!textMatch(checklistTextForScope(row,config.scope),config.phrase,config.match))continue;
+      const status=text(rowVal(row.raw||{},['Corrective Status','Action Status','Status']));
+      const through=ymd(parseDate(rowVal(row.raw||{},['Corrective End Date','Expiration Date','Expires'])));
+      const from=ymd(parseDate(rowVal(row.raw||{},['Effective Date','Corrective Start Date'])));
+      if(from&&from>ymd(end))continue;
+      dates.add(ymd(row.date));
+      if((/^active$/i.test(status)||!status&&from&&through)&&(!through||through>=ymd(end)))active=true;
+    }
+    return {correctiveStart:ymd(start),correctiveDates:[...dates].sort(),correctiveActive:active};
   }
   function trendMetric(rule) {
     // Respect an explicit choice, including "none". Legacy rules can attach
@@ -530,7 +555,7 @@
     obs.ruleEvidence[0].sourceEvidence.push(evidence);
   }
   function legacyNames() {
-    return (activeConcernHistoryNameSummary().names || []).map(item=>({
+    return (legacyConcernHistoryNameSummary().names || []).map(item=>({
       repId:repKey(item.name),repName:item.name,count:item.count,label:'Earlier appearances · dates and behaviors unknown'
     }));
   }
@@ -556,6 +581,7 @@
       if(revision!==startRevision)throw Error('Sources changed. Generate the report again.');
     }
     if (!end) throw Error('Choose a valid reporting week.');
+    await refreshReportHistory();
     end.setHours(23,59,59,999);
     const observations=[],exclusions=[],readiness=[],people=new Map(),selected=[];
     const rosterIndex=state.individualRosterRows?.length ? QualtricsIndividualMessages.buildRosterIndex(state.individualRosterRows) : null;
@@ -648,7 +674,9 @@
       }
     }
     const unresolvedNames=new Set(), checklistNames=new Set();
-    const usesChecklist=selected.some(item=>item.policy.checklist.length);
+    const contexts=new Map(selected.map(({rule})=>[rule.id,correctiveContextConfigForRule(rule)]));
+    const needCorrectives=[...contexts.values()].some(c=>c.enabled&&text(c.phrase));
+    const usesChecklist=needCorrectives||selected.some(item=>item.policy.checklist.length);
     const identify=coachingIdentity(people,canonical,unresolvedNames,end,state.coachingRows);
     const identifyChecklist=usesChecklist ? coachingIdentity(people,canonical,checklistNames,end,state.checklistRows) : null;
     const shared=new Set([...unresolvedNames,...checklistNames]);
@@ -658,6 +686,13 @@
     const undatedIncidents=usesChecklist ? undated('checklist',identifyChecklist) : new Set();
     const {events,checked,coachingSource}=await coachingEvents(selected,end,people,
       (row,kind)=>kind==='checklist'?identifyChecklist(row):identify(row),checkpoint);
+    const correctives=new Map();
+    if(needCorrectives)for(const row of state.checklistRows){
+      const id=identifyChecklist(coachingRecord(row));
+      if(!id||!people.has(id))continue;
+      if(!correctives.has(id))correctives.set(id,[]);
+      correctives.get(id).push(row);
+    }
     const byRule=new Map(selected.map(input=>[input.rule.id,input]));
     for (const obs of observations) {
       const {rule,d,policy,selection,period,rows}=byRule.get(obs.ruleId);
@@ -677,7 +712,7 @@
       obs.historyAvailable=!(ambiguous || missingDate || missingSource);
       if (!obs.measured) {obs.savedRuleMatched=null; obs.below=false;}
       const pulled=obs.measured ? (obs.savedRuleMatched ?? obs.below) : null;
-      const counts=checked.get(obs.repId);
+      const counts=checked.get(obs.repId)?.get(period.start.getTime());
       const recentRecords=(policy.checkCoaching ? counts?.coaching || 0 : 0)+(policy.checklist.length ? counts?.checklist || 0 : 0);
       const checkIssue=ambiguous?'Shared name needs an employee ID.':missingDate?'A record is missing its event date.':
         missingSource?'A required source is unavailable.':!policy.canVerify?'No matching terms configured.':
@@ -685,13 +720,15 @@
       // Preserve each rule's own measure before the model groups shared behaviors.
       // A measured pass is needed for recovery. Never treat a missing week as zero.
       obs.ruleEvidence=[{...(rule.plan?{order:obs.order||QScore.ordering(rule)}:{}),ruleId:obs.ruleId,ruleName:rule.title || obs.behavior,ruleVersion:obs.ruleVersion,pulled,recentRecords,checkIssue,
+        hireDate:ymd((hireDateForRep(obs.repId)||(canonical(key)===obs.repId&&hireDateForRep(key)))?.date),
+        ...(!checklistNames.has(key)?correctiveEvidence(correctives.get(obs.repId),contexts.get(rule.id),end):{}),
         valueHeader:d.measureLabel,measured:obs.measured,result:obs.measured && finite(obs.result) ? obs.result : null,
         conditionResults:obs.measured ? secondaryMeasures(d.secondary,items) : [],
         goal:obs.goal,direction:obs.direction,unit:obs.unit,displayValue:obs.displayValue,
         numerator:obs.measured ? obs.numerator ?? null : null,denominator:obs.denominator ?? null,
         sampleLabel:obs.sampleLabel,minSample:obs.minSample,
         requirements:policy.requirements,criteria:selection,sourceEvidence:[...(obs.evidence||[]),...(obs.gap?[obs.gap]:[])],
-        canVerify:policy.canVerify,historyAvailable:obs.historyAvailable,source:obs.source,
+        canVerify:policy.canVerify,coachingVerifiable:policy.checkCoaching,historyAvailable:obs.historyAvailable,source:obs.source,
         lookbackStart:ymd(period.start),lookbackDays:period.lookbackWeeks*7}];
     }
     const latestMatch=new Map();
@@ -715,5 +752,9 @@
     return {observations,events,roster,readiness,exclusions,coachingSource,ruleGuidance,priorConcerns:state.history,
       legacyAppearances:state.concernHistoryLoad?.names?.length ? legacyNames() : []};
   }
-  root.WeeklyReviewAdapter={rules,reportFilesByRule,evaluate,context,legacyHistory,invalidate,setReportingWeek};
+  async function historyChanged(){
+    await refreshReportHistory(true);
+    await state.renderHistoryBrowser?.();
+  }
+  root.WeeklyReviewAdapter={historyChanged,rules,reportFilesByRule,evaluate,context,legacyHistory,invalidate,setReportingWeek,identityLinks};
 })(window);

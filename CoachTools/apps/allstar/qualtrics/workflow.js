@@ -845,7 +845,7 @@ globalThis.QPlan=(()=>{
       qpCheck:advanced||p.messages.length?row(button(advanced?'Test scoring and messages':'Test extra messages',test,'blue')):'',
       qpPriority:(!advanced?check(p,'prioritize','Customize weekly priority and Vitals',true):'')+
         (advanced||p.prioritize?row(field(p,'priority','Rule priority',{'5':'5 · Critical','4':'4 · High','3':'3 · Standard','2':'2 · Development','1':'1 · Supplemental'}),field(p,'limit','Vitals per coach',null,'number'),field(p,'rank','Rank by',ranking))+
-        '<p class="qpHint">Higher priorities appear first. Leave the limit blank for all. Extra matches stay in Non-Vitals. Recently coached reps appear in follow-up.</p>':''),
+        '<p class="qpHint">Higher priorities appear first. Leave the limit blank for all. Extra matches stay in Non-Vitals. Recently coached reps appear under the same rule in Vitals, in Coached · follow-up.</p>':''),
       qpConcern:extras('concern','Concern'),qpStrength:extras('strength','Strength')
     };
     function input(ev){

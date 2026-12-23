@@ -570,6 +570,7 @@
     const ruleRows=ruleGroups(model,coachName).flatMap(group=>group.rows.map(r=>({'Saved rule':group.ruleName,'Rule ID':r.ruleId,'Rule version':r.ruleVersion,
       'Reporting week':r.week,Cutoff:model.cutoff,Coach:r.coach,Team:r.team,Representative:r.repName,'Rep ID':r.repId,Behavior:r.behavior,'Behavior ID':r.behaviorId,
       'Reported value':r.displayValue,Result:r.result,Unit:r.unit,Numerator:r.numerator,'Eligible sample':r.denominator,
+      Classification:r.classification?.title,'Supporting tags':r.classification?.tags?.join(' | '),'Coaching guidance':r.classification?.detail,'Follow-up date':r.classification?.followUpDate,'Score trend':r.classification?.trend,
       'Rule instructions':group.guidance?.text,'Prior concern weeks':r.priorConcernCount,'Prior week endings':(r.priorConcernWeeks||[]).join(', '),
       'Pulled when':(r.criteria||[]).join('\n'),'Source of pull':r.source,'Pull evidence':(r.sourceEvidence||[]).join('\n'),
       'Matching coaching must document':(r.requirements||[]).join('\n'),'Recent status':r.recentStatus,'Recent coaching date':r.recentMatchedDate,'Coaching status':r.status,'Matched date':r.matchedDate,

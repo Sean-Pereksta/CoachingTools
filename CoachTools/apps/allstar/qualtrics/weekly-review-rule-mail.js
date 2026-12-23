@@ -44,20 +44,32 @@
     const change=rule.changes.reduce((a,b)=>a+b,0)/rule.changes.length;
     return (change>0?'+':'')+(Math.round(change*10)/10)+(rule.unit==='%'?' pp':'')+' avg. after coaching';
   }
+  function indicators(row){
+    return (row.tags||[]).map(tag=>'<span style="display:inline-block;margin:2px 3px;padding:2px 5px;background:#edf2f7;color:#334155;font-size:12px;border-radius:5px">'+esc(tag)+'</span>').join('');
+  }
   function section(rule,index,mail){
     const [fg,bg]=palette(rule.rows[0]?.tone||'good');
     const heading=rule.classic?esc(rule.name):mail ? (rule.secondary?'':anchor('Topic'+index))+link('Rule'+index,rule.name):disclosure(rule);
     const caption=short(clean(rule.guidance || rule.description || rule.goal),95);
     const metric=average(rule);
-    const body=rule.rows.map(row=>{
+    const renderRow=(row,tint)=>{
+      const shade=tint?' bgcolor="'+tint+'"':'';
       const tone=palette(row.tone)[0];
-      return '<tr><td width="24%" style="border-bottom:1px solid #dae3eb;padding:10px 6px;color:#164d70">'+
+      return '<tr'+shade+'><td'+shade+' width="24%" style="border-bottom:1px solid #dae3eb;padding:10px 6px;color:#164d70">'+
         (rule.classic?esc(row.repName):link(row.key,row.repName))+'<div style="font-size:13px;color:#53697d">'+esc(row.span)+'</div></td>'+
-        '<td width="25%" style="border-bottom:1px solid #dae3eb;padding:10px 5px"><b>'+esc(row.trend)+'</b>'+
+        '<td'+shade+' width="25%" style="border-bottom:1px solid #dae3eb;padding:10px 5px"><b>'+esc(row.trend)+'</b>'+
         '<div style="font-size:13px;color:#53697d">'+esc(row.coaching)+'</div></td>'+
-        '<td style="border-bottom:1px solid #dae3eb;padding:10px 5px"><div style="padding-left:10px;border-left:3px solid '+tone+'"><b style="color:'+tone+'">'+esc(row.title)+
-        '</b><div style="font-size:14px">'+esc(row.detail)+'</div></div></td></tr>';
-    }).join('');
+        '<td'+shade+' style="border-bottom:1px solid #dae3eb;padding:10px 5px"><div style="padding-left:10px;border-left:3px solid '+tone+'"><b style="color:'+tone+'">'+esc(row.title)+
+        '</b> '+indicators(row)+'<div style="font-size:14px">'+esc(row.detail)+'</div></div></td></tr>';
+    };
+    const body=rule.combined ? [
+      ['Vitals','Not coached','#fff6e7','#874708'],
+      ['Coached · follow-up','Coached · follow-up','#eaf8f2','#096349']
+    ].map(([bucket,label,tint,color])=>{
+      const rows=rule.rows.filter(row=>row.bucket===bucket);
+      return rows.length?'<tr><td colspan="3" bgcolor="'+tint+'" style="padding:8px 6px;font-size:14px;font-weight:bold;color:'+color+'">'+
+        label+' ('+rows.length+')</td></tr>'+rows.map(row=>renderRow(row,tint)).join(''):'';
+    }).join('') : rule.rows.map(row=>renderRow(row)).join('');
     return '<table '+table+' style="margin-top:15px;table-layout:fixed"><tr bgcolor="'+bg+'"><td style="padding:9px 12px;color:'+fg+';font-size:17px;font-weight:bold">'+heading+
       (mail && caption?'<div style="color:#354e64;font-size:14px;font-weight:normal">'+esc(caption)+'</div>':'')+
       '</td><td width="32%" align="right" style="padding:10px;color:'+fg+';font-size:14px"><b>'+esc(rule.flagged)+' of '+esc(rule.measured)+' flagged</b>'+
@@ -66,12 +78,16 @@
   }
   function ranked(team,mail=false,classic=false){
     const show=team.rules.filter(r=>r.rows.length);
-    const sections=['Vitals','Coached · follow-up','Progress','Non-Vitals'].map((bucket,k)=>{
+    // Combine at render time so saved reports keep their buckets and per-coach caps.
+    const area=row=>row.bucket==='Coached · follow-up'?'Vitals':row.bucket;
+    const anchored=new Set();
+    const sections=['Vitals','Progress','Non-Vitals'].map((bucket,k)=>{
       const body=show.map((g,i)=>{
-        const rows=g.rows.filter(r=>r.bucket===bucket).map(r=>({...r,detail:[r.detail,r.summary].filter(Boolean).join(' · ')}));
+        const rows=g.rows.filter(r=>area(r)===bucket).map(r=>({...r,detail:[r.detail,r.summary].filter(Boolean).join(' · ')}));
         if(!rows.length)return '';
-        const first=show[i].rows.find(r=>r.bucket==='Vitals')?.bucket||['Coached · follow-up','Progress','Non-Vitals'].find(b=>g.rows.some(r=>r.bucket===b));
-        return section({...g,rows,secondary:first!==bucket,classic},i+1,mail);
+        const secondary=anchored.has(i);
+        anchored.add(i);
+        return section({...g,rows,secondary,classic,combined:bucket==='Vitals'},i+1,mail);
       }).join('');
       return !body?'':'<h2 style="font-size:19px;margin:22px 0 5px;color:'+(k===0?'#9a3412':'#174763')+'">'+esc(bucket)+'</h2>'+body;
     }).join('');
@@ -122,7 +138,7 @@
           esc(point.value)+(point.events.length?'<br><b style="color:#2858a7" title="'+esc(point.events.join(' · '))+'">●</b>':'')+'</td>';
       }).join('')+'</tr>').join('');
     const notes=rows.filter(h=>h.title).map(h=>'<div style="margin-top:9px;padding:4px 9px;border-left:3px solid '+palette(h.tone)[0]+'"><b>'+
-      esc(h.name)+' · '+esc(h.title)+'</b><br>'+esc([h.span,h.trend,h.coaching].join(' · '))+'. '+esc(h.detail)+
+      esc(h.name)+' · '+esc(h.title)+'</b> '+indicators(h)+'<br>'+esc([h.span,h.trend,h.coaching].join(' · '))+'. '+esc(h.detail)+
       (h.days.some(day=>day.events.length)?'<br><small>'+esc(h.days.flatMap(day=>day.events).join(' · '))+'</small>':'')+'</div>').join('');
     return '<div style="'+font+';font-size:14px;margin:15px 0">'+anchor(person.key)+'<div style="margin:9px 0"><b style="font-size:18px">'+esc(person.name)+
       '</b> &nbsp; '+(popup?'':link('WeeklyTop','Back to summary'))+'</div>'+
