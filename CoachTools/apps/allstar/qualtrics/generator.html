@@ -2405,9 +2405,12 @@ function reportIdentity(workbookName,sheetName,multi,excel,availableRules=state.
     // Prefer a rule's named tabs. Only fall back to the workbook when no
     // tab already names that rule, and ignore incompatible cover sheets.
     const combined=[...rules],incompatible=[];
+    // Older report entries only retained individual tab names.
+    const sheetNames=source.sheetNames||(state.dashboardFiles||[])
+      .filter(f=>f.multi&&f.workbookName===workbookName).map(f=>f.sheetName);
     for(const r of QualtricsWorkflow.matchingRules(workbookName,availableRules)){
       if(r.plan?.enabled||rules.includes(r))continue;
-      if(source.sheetNames?.some(name=>QualtricsWorkflow.nameIncludes(name,r.baseName)))continue;
+      if(sheetNames.some(name=>QualtricsWorkflow.nameIncludes(name,r.baseName)))continue;
       const problem=source.headers&&QualtricsWorkflow.reportHeaderIssue(r,source.headers);
       if(problem)incompatible.push(r.title+' — '+problem);
       else combined.push(r);
