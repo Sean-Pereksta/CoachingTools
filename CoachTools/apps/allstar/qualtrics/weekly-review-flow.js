@@ -338,7 +338,7 @@ globalThis.WeeklyFlow = (() => {
       if(!current())throw Error('Inputs changed. Please regenerate.');
       $('weeklyReviewRoot').hidden=$('qtDownloads').hidden=false;
       $('generateWeeklyReport').textContent='Regenerate Report';
-      live.setEmailFormat($('qtEmailFormat').value);
+      live.setEmailFormat('byRule');
     }catch(err){invalidate(err.message||String(err));}
     finally{running=false;setProgress(null);update();}
   }

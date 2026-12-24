@@ -50,7 +50,7 @@ function sources() {
   const weekly=['Agent Name,Team,Coach,Date Column,Consumer Appointments,Consumer Opportunities,Wiper Rate'];
   const qa=['Agent Name,Team,Coach,Interaction Start Time,Score %'];
   const coaching=['Associate Name,Job Coach,Coached Date,Description'];
-  const history=['Representative,RuleID,Rule,ReportDate,Coach,Team'];
+  const history=['Representative,RuleID,Rule,ReportDate,Coach,Team,CurrentValue'];
   const people=rules.flatMap((rule,group)=>rule.people.map(([name,score,prior,current,day,count])=>({name,group,score,prior,current,day,count})));
   people.push({name:'Sam Porter',count:0},{name:'Jo Bell',count:0});
   for(const {name,group,prior,current,day,count} of people) {
@@ -65,7 +65,7 @@ function sources() {
     if(day)coaching.push([name,coach,date(day),'Reviewed two calls and practiced how to '+[
       'make a direct scheduling ask.','make a wiper offer.','confirm next steps.'
     ][group]].join(','));
-    for(let n=1;n<=count;n++)history.push([name,rules[group].metric,rules[group].title,date(-7*n),coach,'Retail'].join(','));
+    for(let n=1;n<=count;n++)history.push([name,rules[group].metric,rules[group].title,date(-7*n),coach,'Retail',name==='Nora Ellis'&&n===1?'17.5':''].join(','));
   }
   coaching.push('Ava Lane,'+coach+','+date(-21)+',Practiced a clear scheduling ask after giving the price.');
   coaching.push('Imani Ross,'+coach+','+date(-20)+',Discussed how to confirm next steps before ending a call.');
@@ -82,6 +82,18 @@ function sources() {
     })
   ]));
   return {keys,reports,history:history.join('\r\n')};
+}
+
+async function downloadWeekly(page,week){
+  const weeklyDownload=page.waitForEvent('download');
+  await page.locator('#generateReportBtn').click();
+  const weeklyZip=await JSZip.loadAsync(await fs.readFile(await (await weeklyDownload).path()));
+  const weekly=weeklyZip.file(/Taylor.*Weekly_by_rule.*eml$/i)[0];
+  assert.ok(weekly,'Weekly by rule is the default download');
+  const rawWeekly=await weekly.async('string');
+  assert.ok(rawWeekly.includes('Subject: '+coach+' - Weekly by rule - '+week));
+  const htmlPart=rawWeekly.match(/Content-Type: text\/html;[^\r\n]+\r\nContent-Transfer-Encoding: base64\r\n\r\n([A-Za-z0-9+/=\r\n]+?)\r\n\r\n--/);
+  return Buffer.from(htmlPart[1],'base64').toString('utf8');
 }
 
 async function exportCoachEmail(page) {
@@ -147,6 +159,11 @@ async function exportCoachEmail(page) {
   const standings=page.locator('#weeklyReviewRoot .wr-coach-standings tbody');
   await standings.waitFor();
   assert.match(await standings.innerText(),/70% \(7\/10\)/);
+  const picker=page.locator('#qtEmailFormat');
+  assert.equal(await picker.inputValue(),'byRule');
+  const weeklyHtml=await downloadWeekly(page,week);
+  assert.match(weeklyHtml,/>17\.5%<\/td>/);
+  await picker.selectOption('classic');
   const pending=page.waitForEvent('download');
   await page.locator('#generateReportBtn').click();
   const download=await pending;
@@ -204,6 +221,7 @@ async function verifyArchivedHistory(page) {
   await page.locator('#generateWeeklyReport').click();
   const root=page.locator('#weeklyReviewRoot');
   await root.locator('.wr-coach-standings tbody').waitFor();
+  assert.equal(await page.locator('#qtEmailFormat').inputValue(),'byRule','New runs default to weekly even after a Classic export');
   await page.locator('#qtSave').click();
   await root.locator('[data-act="archive-save"]').click();
   await root.locator('[data-act="arch-open"]').waitFor();
@@ -246,6 +264,12 @@ async function verifyArchivedHistory(page) {
     await page.waitForFunction(()=>document.querySelector('#weeklyArchiveRoot [data-slot="notice"]').textContent.includes('10 rule flags') &&
       !document.querySelector('#weeklyArchiveRoot [data-act="arch-history"]').disabled);
   }
+  await archive.locator('[data-act="arch-review"]').click();
+  await archive.locator('[data-act="email"]').click();
+  assert.equal(await archive.locator('[data-field="email-format"]').inputValue(),'byRule');
+  await archive.locator('[data-act="rule-history"]').filter({hasText:'Nora Ellis'}).first().click();
+  assert.ok((await archive.locator('dialog').innerText()).includes('17.5%'));
+  await page.keyboard.press('Escape');
   const counts=await page.evaluate(async()=>{
     const rule=state.rules.find(r=>r.id==='wiperRate');
     const rep={repKey:'kai monroe',repName:'Kai Monroe'};
@@ -266,6 +290,18 @@ async function verifyArchivedHistory(page) {
       revisions:(await WeeklyReviewArchive.listWeeks())[0].revisionCount};
   });
   assert.deepEqual(counts,{live:1,archived:1,saved:2,sameWeek:1,last:week,wrongTopic:0,legacy:19,all:29,revisions:1});
+  // The next run ends on a Wednesday, after the Saturday archive. The
+  // Dec 12 result belongs under Dec 16 and needs its original date visible.
+  await page.clock.setFixedTime(new Date('2026-12-23T17:00:00Z'));
+  await page.locator('[data-tab="report"]').click();
+  await page.locator('#qtWeek').fill('2026-12-23');
+  await page.locator('#qtWeek').dispatchEvent('change');
+  await page.locator('#generateWeeklyReport').click();
+  await root.locator('.wr-coach-standings tbody').waitFor();
+  assert.equal(await page.locator('#qtEmailFormat').inputValue(),'byRule');
+  const html=await downloadWeekly(page,'2026-12-23');
+  assert.match(html,/>45%<br><small[^>]*>Dec 12<\/small>/);
+  assert.match(html,/>17\.5%<br><small[^>]*>Dec 5<\/small>/);
   await page.reload();
   await page.waitForFunction(()=>!!document.querySelector('#weeklyReviewRoot').__weeklyReview);
   assert.deepEqual(await page.evaluate(()=>state.rules.map(r=>WeeklyClassification.resolve(state.classificationSettings,r.id).gain).sort()),[6,6,8]);

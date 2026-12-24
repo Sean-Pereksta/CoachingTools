@@ -551,12 +551,8 @@
       recent, weeklyNeed, lastSavedWeek, improvement:summarizeImprovement(pairs),
       categories:sortedGroups(categories,'category'), topics:sortedGroups(topics,'behavior')};
   }
-  // Concern History and weekly archives can describe the very same report.
-  // Link them for display only. Older pulls do not prove a score or a deadline.
-  function attachConcernHistory(queue,details,groups,roster,options,week,cutoff) {
-    if (!queue.length) return;
-    const dated = options.priorConcerns || [], names = options.legacyAppearances || [];
-    const stableByName = new Map(), history = new Map(), weeks = new Map(), identities = new Map();
+  function historyIdentity() {
+    const stableByName = new Map(), identities = new Map();
     const normal = s => value(s).toLowerCase().replace(/\([^)]*\)/g,' ').replace(/[^a-z0-9]+/g,' ').trim();
     function identity(id,label) {
       if (id.startsWith('unmatched:')) return {};
@@ -576,6 +572,70 @@
       if (id || !name) return id;
       return stableByName.has(name) ? stableByName.get(name) : name;
     }
+    return identify;
+  }
+
+  // The ten boxes are a display of recorded results. They may contain measurements
+  // from earlier rule revisions, but those never become new flags or coaching credit.
+  function scoreHistory({week,cutoff=week,observations=[],roster=[],scoreRows=[],settings={},resolved=false}) {
+    const identify=historyIdentity(), scores=new Map(), slots=new Map();
+    const first=offset(week,-69);
+    for(const person of roster)identify(person,true);
+    for(const row of observations)if(row && row.week<=week)identify(row,true);
+    for(const row of scoreRows)if((row.reportDate||row.week)<week)identify(row,true);
+    function put(person,rule,date,rank){
+      if(!rule.ruleId || date<first || date>=week || date>cutoff)return;
+      const slot=get(slots,date,()=>weekOf(date,week));
+      if(!slot||slot>=week)return;
+      const id=identify(person);
+      if(!id)return;
+      const k=key(id,value(rule.ruleId),slot), old=scores.get(k);
+      // Prefer the selected archive observation over compact history. Among
+      // reports for the same slot, use the latest date, never an average.
+      if(old&&(old.rank>rank||old.rank===rank&&old.date>date))return;
+      const result=number(rule.result);
+      if(old&&old.rank===rank&&old.date===date){
+        if(old.result!==result || old.unit!==rule.unit)old.ambiguous=true;
+        return;
+      }
+      scores.set(k,{date,rank,result,unit:rule.unit,direction:rule.direction,valueHeader:rule.valueHeader,linkedKpi:rule.linkedKpi,
+        ruleVersion:rule.ruleVersion,pulled:rule.pulled});
+    }
+    for(const raw of observations){
+      if(!raw||raw.legacy||raw.week<first||raw.week>=week)continue;
+      const obs=resolved?raw:normalize(raw,settings);
+      if(!obs||!obs.measured||obs.gap)continue;
+      for(const r of (resolved?obs.ruleEvidence||[]:savedRuleEvidence(obs))){
+        if(eligibleEvidence(obs,r)&&r.result!=null)put(obs,r,obs.week,3);
+      }
+    }
+    for(const r of scoreRows){
+      const raw=r.currentValue??r.result, date=day(r.reportDate||r.week);
+      const sample=number(r.denominator??r.Denominator);
+      if(!date||r.measured===false||r.gap||sample!=null&&sample<Math.max(1,number(r.minSample)||1))continue;
+      const pct=typeof raw==='string'&&raw.trim().endsWith('%');
+      const result=number(pct?raw.trim().slice(0,-1):raw);
+      if(result==null)continue;
+      // A linked KPI can differ from the rule's own score. Match its header
+      // explicitly rather than silently substituting the other measure.
+      put(r,{ruleId:r.ruleId,result,unit:pct?'%':r.unit,ruleVersion:r.ruleVersion,
+        valueHeader:r.valueHeader||r.assignedStatistic,linkedKpi:!!r.assignedStatistic,direction:r.direction,
+        pulled:typeof r.pulled==='boolean'?r.pulled:true},date,r.archived?2:1);
+    }
+    return (person,id,slot)=>{
+      const rep=identify(person);
+      if(!rep)return;
+      const score=scores.get(key(rep,id,slot));
+      if(score&&!score.ambiguous)return score;
+    };
+  }
+
+  // Concern History and weekly archives can describe the very same report.
+  // Link them for display only. Older pulls do not prove a score or a deadline.
+  function attachConcernHistory(queue,details,groups,roster,options,week,cutoff) {
+    if (!queue.length) return;
+    const dated = options.priorConcerns || [], names = options.legacyAppearances || [];
+    const history = new Map(), weeks = new Map(), identify = historyIdentity();
     const priorWeek = date => get(weeks,date,() => {
       const at = day(date);
       if (!at || at >= week || at > cutoff) return '';
@@ -883,7 +943,10 @@
     }
     return {week,cutoff,scope,behindDays:threshold,queue:currentRows,behaviors:Array.from(behaviorCatalog.values()).sort((a,b) => compare(a.behavior,b.behavior)),
       coachingSource:options.coachingSource,ruleGuidance:options.ruleGuidance,
-      needs,coaches,totals,improvementPairs,observations:scopedObservations,ruleDetails,ruleCatalog,filter,history};
+      needs,coaches,totals,improvementPairs,observations:scopedObservations,ruleDetails,ruleCatalog,filter,history,
+      scoreHistory:()=>scoreHistory({week,cutoff,roster:roster.values(),resolved:true,
+        observations:Array.from(groups.values()).flatMap(g=>Array.from(g.weeks.values())),
+        scoreRows:options.scoreRows || options.priorConcerns})};
   }
-  return {build,eligiblePull,summarizeImprovement,summarizeRecent};
+  return {build,eligiblePull,summarizeImprovement,summarizeRecent,scoreHistory};
 });

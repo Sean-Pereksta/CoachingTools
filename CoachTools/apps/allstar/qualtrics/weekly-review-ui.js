@@ -72,7 +72,7 @@
       model:null, weeks:[], availableTeams:[], availableCoaches:[], focus:new Map(), recipients:new Map(),
       exported:[], legacy:[], exclusions:[], readiness:[], roster:[], currentRows:null, history:null,
       selectedRep:'', selectedBehavior:'', queueScroll:0, activity:0, generation:0, cache:new Map(),
-      currentArchive:null, currentRevision:null, merge:null, reviewMode:'coach', emailCoach:'', emailFormat:'classic', lastNotice:''
+      currentArchive:null, currentRevision:null, merge:null, reviewMode:'coach', emailCoach:'', emailFormat:'byRule', lastNotice:''
     };
     const scope = () => ({team:state.team, coach:state.coach,...state.extraScope});
     const teamSettings = team => ({dueDays:7, checkDays:7, repeatThreshold:2, behindDays:14,
@@ -168,7 +168,7 @@
       if(hooks.manual && (!state.run || !useSources || !hooks.current())) throw Error('Inputs changed. Generate the weekly report again.');
       state.replacing = useSources && weekExists && state.liveOverride === state.week;
       const baseKey = JSON.stringify([state.week,sc,conf,useSources ? [ctx.revision,state.generation] : 'archived',day()]);
-      const persistKey = 'review-v9:' + baseKey;
+      const persistKey = 'review-v10:' + baseKey;
       const headlineKey = 'recent-queue:' + JSON.stringify([state.week,sc]);
       state.useSources = useSources;
       let saved = state.cache.get(baseKey);
@@ -226,7 +226,7 @@
       }
       const modelScope=hooks.manual ? hooks.modelScope(sc,all,roster,live) : sc;
       const model = engine.build({week:state.week,cutoff,scope:modelScope,settings:asSaved?.settings || conf,observations:all,events,roster,
-        priorConcerns:input.priorConcerns,legacyAppearances:input.legacyAppearances || asSaved?.legacyAppearances,
+        priorConcerns:input.priorConcerns,scoreRows:input.scoreRows,legacyAppearances:input.legacyAppearances || asSaved?.legacyAppearances,
         coachingSource:input.coachingSource || asSaved?.assessment?.coachingSource,ruleGuidance:input.ruleGuidance || asSaved?.assessment?.ruleGuidance});
       if(hooks.manual && hooks.opportunityEmails){
         hooks.stage('Preparing coaching opportunity emails…',85);
@@ -629,7 +629,7 @@
       return byRule() ? state.model.byRuleReview.teams.map(team => team.coach) : emails.emailCoachNames(state.model);
     }
     function setEmailFormat(format) {
-      state.emailFormat = format === 'byRule' ? 'byRule' : 'classic';
+      state.emailFormat = format === 'classic' ? 'classic' : 'byRule';
       if (!state.model) return;
       if (state.view === 'email' && state.tab === 'Weekly Review') renderEmail();
       hooks.emailFormatChanged?.(state.emailFormat,emailCoaches().length > 0);
@@ -696,8 +696,8 @@
         }).join('') + '</div></details>' : '';
       shell('<div class="wr-heading"><h2>Review and generate</h2>' + button('queue','Return to queue','wr-link') +
         '</div><p>' + h(scopeLabel(scope()) + ' · Week ending ' + state.week) + '</p><div class="wr-controls">' +
-        (model.byRuleReview ? label('Email format','<select data-field="email-format">' + option('classic','Classic',state.emailFormat) +
-          option('byRule','Weekly by rule',state.emailFormat) + '</select>') : '') +
+        (model.byRuleReview ? label('Email format','<select data-field="email-format">' + option('byRule','Weekly by rule',state.emailFormat) +
+          option('classic','Classic',state.emailFormat) + '</select>') : '') +
         label('Email edition','<select data-field="edition">' + option('coach','Coach team email',state.reviewMode) + option('executive',byRule()?'Executive review by rule':model.opportunityEmails?'Executive coaching opportunity review':'Executive coach standings',state.reviewMode) + '</select>') +
         (isCoach ? label('Coach','<select data-field="email-coach">' + coaches.map(name => option(name,name,state.emailCoach)).join('') + '</select>') : '') +
         label('Recipient (optional)','<input type="email" multiple data-field="recipient" value="' + h(r?.to || '') + '">') + '</div>' + focus +
@@ -851,28 +851,32 @@
     }
     async function archivedAssessment(s) {
       const original = s.assessment?.queue ? s.assessment : null;
-      if (original?.byRuleReview) return {...original,byRuleReview:global.WeeklyRuleReview.forDisplay(original.byRuleReview)};
       const cutoff = s.cutoff || s.week;
       const config = s.settings || {}, rows = arr(s.observations);
+      const [observations,index] = await Promise.all([archive.listObservations({through:s.week}),archive.reportHistory()]);
+      const earlier = observations.filter(r=>r.week<s.week);
+      // Register identities across scopes before looking up a prior name-only
+      // score, even for reports saved before the by-rule edition existed.
+      const scoreHistory=()=>engine.scoreHistory({week:s.week,cutoff,settings:config,roster:s.roster||[],
+        observations:[...earlier,...rows],scoreRows:index.rows});
+      if (original?.byRuleReview)
+        return {...original,byRuleReview:global.WeeklyRuleReview.forDisplay(original.byRuleReview,scoreHistory(),rows)};
       const restored = original || compactModel(engine.build({
         week:s.week,cutoff,settings:config,scope:s.scope,observations:rows,events:s.events,roster:s.roster
       }));
       // Old snapshots retain their original email and dashboard. Build just
       // the new view, never reading live files or replacing the selected week.
-      const [observations,events] = await Promise.all([
-        archive.listObservations({through:s.week}),
-        archive.listEvents({through:cutoff,beforeWeek:s.week})
-      ]);
+      const events = await archive.listEvents({through:cutoff,beforeWeek:s.week});
       const people = new Set(rows.map(r => r.repId));
       const model = engine.build({
         week:s.week,cutoff,settings:config,scope:restored.scope || s.scope,roster:s.roster,
-        observations:[...observations.filter(r => r.week < s.week && people.has(r.repId)),...rows],
+        observations:[...earlier.filter(r=>people.has(r.repId)),...rows],
         events:[...events.filter(e => people.has(e.repId)),...arr(s.events)],
         ruleGuidance:restored.ruleGuidance,coachingSource:restored.coachingSource,legacyAppearances:s.legacyAppearances
       });
       const ids = arr(s.inputs?.rules).length ? s.inputs.rules.map(rule => rule.id) :
         config.trackedRuleIds || uniq(rows.flatMap(row => [row.ruleId,...arr(row.ruleEvidence).map(rule => rule.ruleId)]));
-      return {...restored,byRuleReview:global.WeeklyRuleReview.build(model,{ids,settings:config})};
+      return {...restored,byRuleReview:global.WeeklyRuleReview.build({...model,scoreHistory},{ids,settings:config})};
     }
     async function legacyImport() {
       const data = await adapter.legacyHistory(settings());
@@ -975,7 +979,7 @@
           Object.assign(state,{week:s.week,team:s.scope?.team||'',coach:s.scope?.coach||'',extraScope:s.scope,tab:'Weekly Review',view:'queue',
             model:restored,currentRows:s.observations,currentEvents:s.events,evaluatedSettings:s.settings,roster:arr(s.roster),
             exclusions:arr(s.exclusions),legacy:arr(s.legacyAppearances),page:0,search:'',action:'',needCoach:'',focus:new Map(),recipients:new Map(),
-            emailFormat:'classic',reviewMode:'coach',emailCoach:''});
+            emailFormat:'byRule',reviewMode:'coach',emailCoach:''});
           return renderQueue();
         }
         const s = state.currentArchive.snap; state.week = s.week; Object.assign(state,{team:s.scope?.team || '',coach:s.scope?.coach || '',liveOverride:'',tab:'Weekly Review',view:'queue'});

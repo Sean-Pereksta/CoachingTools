@@ -137,7 +137,9 @@
       h.days.map(point=>{
         const [color,bg]=point.flag==null?['#53697d','#f2f6fa']:palette(point.flag?'urgent':'good');
         return '<td align="center" bgcolor="'+bg+'" style="color:'+color+';padding:5px 0;border-bottom:3px solid '+(point.due?'#ae2b3b':bg)+'">'+
-          esc(point.value)+(point.events.length?'<br><b style="color:#2858a7" title="'+esc(point.events.join(' · '))+'">●</b>':'')+'</td>';
+          esc(point.value)+(point.historical?'*':'')+
+          (point.sourceWeek?'<br><small style="font-size:10px">'+esc(label(point.sourceWeek))+'</small>':'')+
+          (point.events.length?'<br><b style="color:#2858a7" title="'+esc(point.events.join(' · '))+'">●</b>':'')+'</td>';
       }).join('')+'</tr>').join('');
     const notes=rows.filter(h=>h.title).map(h=>'<div style="margin-top:9px;padding:4px 9px;border-left:3px solid '+palette(h.tone)[0]+'"><b>'+
       esc(h.name)+' · '+esc(h.title)+'</b> '+indicators(h)+'<br>'+esc([h.span,h.trend,h.coaching].join(' · '))+'. '+esc(h.detail)+
@@ -145,9 +147,14 @@
     return '<div style="'+font+';font-size:14px;margin:15px 0">'+anchor(person.key)+'<div style="margin:9px 0"><b style="font-size:18px">'+esc(person.name)+
       '</b> &nbsp; '+(popup?'':link('WeeklyTop','Back to summary'))+'</div>'+
       '<table width="100%" border="0" cellspacing="2" cellpadding="0" style="font-size:12px;table-layout:fixed;'+(popup?'min-width:720px':'')+'"><thead><tr bgcolor="#102a41"><th width="23%" style="color:white;padding:6px;font-size:13px">Week ending</th>'+head+
-      '</tr></thead><tbody>'+body+'</tbody></table>'+(popup?legend+notes:'')+'</div>';
+      '</tr></thead><tbody>'+body+'</tbody></table>'+
+      (rows.some(h=>h.days.some(d=>d.sourceWeek))?
+        '<div style="font-size:12px;color:#53697d">Dates under scores show when the original report ended.</div>':'')+
+      (rows.some(h=>h.days.some(d=>d.historical))?
+        '<div style="font-size:12px;color:#53697d">* Earlier rule version or unknown flag status. Shown for reference.</div>':'')+
+      (popup?legend+notes:'')+'</div>';
   }
-  const legend='<div style="font-size:13px;color:#354e64">Red = flagged · Green = rule clear · Gray = no eligible result · Blue dot = matching record · Underline = first coaching due</div>';
+  const legend='<div style="font-size:13px;color:#354e64">Red = flagged · Green = rule clear · Gray = missing or reference only · Blue dot = matching record · Underline = first coaching due</div>';
   function coachBody(team){
     const shown=team.rules.filter(r=>r.rows.length);
     const descriptions=shown.map((r,i)=>'<div style="margin-top:10px">'+anchor('Rule'+(i+1))+'<b>'+esc(r.name)+'</b> &nbsp; '+link('Topic'+(i+1),'Back to rule')+

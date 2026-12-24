@@ -54,9 +54,28 @@
   const coachingTitle=(thisWeek,date)=>thisWeek?'Coaching due this week':'Coach this week · Overdue since '+date;
   const followTitle='Follow-up due this week';
 
+  // Only fill empty historical boxes. Keep stored numbers, deadlines and
+  // coaching markers intact, including when opening an older saved edition.
+  function fillDays(days,dates,person,rule,lookup){
+    if(!lookup)return days;
+    const owner={repId:person.id,repName:person.name};
+    const header=s=>String(s||'').trim().replace(/\s+/g,' ').toLowerCase();
+    return days.map((point,i)=>{
+      if(i>=dates.length-1 || point.value!=='—')return point;
+      const saved=lookup(owner,rule.ruleId,dates[i]);
+      if(!saved||!num(saved.result))return point;
+      if(saved.unit && rule.unit && saved.unit!==rule.unit && !(rate(saved.unit)&&rate(rule.unit)))return point;
+      if(saved.valueHeader&&(rule.valueHeader||saved.linkedKpi)&&header(saved.valueHeader)!==header(rule.valueHeader))return point;
+      const revised=!compatible(saved,rule) || (saved.direction&&rule.direction&&lower(saved.direction)!==lower(rule.direction));
+      return {...point,value:display(saved.result,saved.unit||rule.unit),
+        flag:revised?null:saved.pulled??null,sourceWeek:saved.date!==dates[i]?saved.date:'',
+        historical:!!revised || saved.pulled==null};
+    });
+  }
+
   // Saved reviews contain the original action text in both views. Refresh only
   // the display copy, without reassessing the saved week against newer records.
-  function forDisplay(review){
+  function forDisplay(review,lookup,observations=[]){
     const oldFirst='Coach today · Due ';
     const dates=new Set(Array.from({length:7},(_,i)=>shortDate(shift(review.week,-i))));
     function update(row){
@@ -71,12 +90,22 @@
       }
       return row;
     }
-    return {...review,teams:review.teams.map(team=>({...team,
-      rules:team.rules.map(rule=>({...rule,rows:rule.rows.map(update)})),
-      people:team.people.map(person=>({...person,history:person.history.map(update)}))
-    }))};
+    const current=new Map();
+    if(lookup)for(const obs of observations)for(const rule of obs.ruleEvidence||[])
+      current.set(key(obs.repId,rule.ruleId),rule);
+    return {...review,teams:review.teams.map(team=>{
+      const rules=team.rules.map(rule=>({...rule,rows:rule.rows.map(update)}));
+      const people=team.people.map(person=>({...person,history:person.history.map(entry=>{
+        const h=update(entry);
+        if(!lookup||!h.days)return h;
+        const rule=current.get(key(person.id,h.id))||{ruleId:h.id,unit:rules.find(r=>r.id===h.id)?.unit};
+        return {...h,days:fillDays(h.days,team.dates,person,rule,lookup)};
+      })}));
+      const hasHistory=team.hasHistory||people.some(p=>p.history.some(h=>h.days?.slice(0,-1).some(d=>d.value!=='—')));
+      return {...team,rules,people,hasHistory};
+    })};
   }
-  function assess({points,events,unknown,excluded},current,group,person,dates,cutoff,prior,settings,context){
+  function assess({points,events,unknown,excluded},current,group,person,dates,cutoff,prior,settings,context,lookup){
     const week=dates.at(-1), firstWeek=dates[0];
     const flags=runs(points), lastRun=flags.at(-1)||[];
     const active=current.pulled ? lastRun : [];
@@ -156,7 +185,7 @@
       return {value:p?display(p.result,p.unit):'—',flag:p?.pulled??null,due:dueDates.has(date),
         events:entries.map(e=>(e.checklist?'Checklist':e.type==='followup'?'Follow-up':'Coaching')+' '+shortDate(e.date))};
     });
-    const record={id:group.id,name:group.name,goal:group.goal,days:seriesDays,prior:prior?.priorConcernCount||0};
+    const record={id:group.id,name:group.name,goal:group.goal,days:fillDays(seriesDays,dates,person,current,lookup),prior:prior?.priorConcernCount||0};
     person.history.push(record);
     if(!current.pulled && (!lastRun.length || (!recovered && !latest)))return;
     // A conversation can still explain a later recovery after the recent window.
@@ -209,7 +238,7 @@
   function build(model,{ids,settings={}}={}){
     const {week,cutoff}=model;
     const dates=Array.from({length:10},(_,i)=>shift(week,7*(i-9)));
-    const select=ids ? new Set(ids) : null;
+    const select=ids ? new Set(ids) : null, lookup=model.scoreHistory?.();
     const teams=new Map(), owners=new Map(model.queue.map(p=>[p.repId,p]));
     const prior=new Map(model.ruleDetails.map(r=>[key(r.repId,r.ruleId),r]));
     const seen=new Set(), peerContext=classifier.peers(model,owners,select,settings.classification);
@@ -237,8 +266,8 @@
         if(ev.pulled){person.flagged=true;group.flagged++;}
         history ||= model.history(obs.repId,obs.behaviorId);
         const data=series(history,ev,cutoff);
-        if(data.points.length>1)team.hasHistory=true;
-        assess(data,ev,group,person,dates,cutoff,prior.get(pair),settings,peerContext(person,ev));
+        assess(data,ev,group,person,dates,cutoff,prior.get(pair),settings,peerContext(person,ev),lookup);
+        if(person.history.at(-1).days.slice(0,-1).some(day=>day.value!=='—'))team.hasHistory=true;
       }
     }
     const reviews=[];
