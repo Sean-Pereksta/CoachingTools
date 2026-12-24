@@ -153,3 +153,45 @@ test('Weekly scores label each numeric trend once, with literal text and no chan
   const unsafe=team([score(0,0,true,{scoreDescriptor:'<notes> & details'})]);
   assert.ok(mail.summary(unsafe).includes('<b>0%</b> &lt;notes&gt; &amp; details'));
 });
+
+test('Weekly boxes map earlier reporting days and revisions without changing scores or deadlines',()=>{
+  const current=score(0,41,true,{ruleVersion:'new',valueHeader:'Offer %'});
+  const archived=(days,result,changes={})=>({...score(-1,result,result<50,{ruleVersion:'old',valueHeader:'Offer %',...changes}),
+    week:day(days),behaviorId:'old-topic'});
+  const t=team([current,archived(-11,17.5),archived(-12,13),archived(-18,0),archived(-25,72),
+    archived(-32,12,{valueHeader:'Other %'}),archived(-39,12,{unit:'number'}),archived(-46,24,{minSample:40}),
+    archived(-3,55),archived(4,99)]);
+  const cells=t.people[0].history[0].days;
+  assert.deepEqual(cells.map(p=>p.value),['—','—','—','—','—','—','72%','0%','17.5%','41%']);
+  assert.equal(cells.at(-2).sourceWeek,day(-11));
+  assert.equal(cells.at(-2).historical,true);
+  assert.equal(cells.at(-2).flag,null);
+  assert.equal(t.rules[0].rows[0].trend,'41%');
+  assert.equal(t.rules[0].rows[0].streak,1);
+  assert.equal(t.rules[0].due,0);
+  assert.ok(t.hasHistory);
+  assert.match(mail.history(t,'Rep1'),/17\.5%\*<br><small[^>]*>Dec 1/);
+});
+
+test('Only unambiguous identity and same-rule numeric evidence can populate prior weeks',()=>{
+  const now={...score(0,30),repId:'stable:101'};
+  const old={...score(-1,0),repId:'stable:retail|team|sarah',repName:'Miller, Sarah'};
+  const before={...score(-2,72),repId:'sarah miller'};
+  const details=[{ruleId:'wiper',repKey:'stable:101',reportDate:day(-21),currentValue:15,archived:true},
+    {ruleId:'wiper',repKey:'stable:101',reportDate:day(-28),currentValue:'0%'},
+    {ruleId:'wiper',repKey:'stable:101',reportDate:day(-35),currentValue:'',concernScore:42},
+    {ruleId:'other',repKey:'stable:101',reportDate:day(-42),currentValue:55},
+    {ruleId:'wiper',repKey:'stable:101',reportDate:day(-49),currentValue:70,assignedStatistic:'Unrelated KPI'},
+    {ruleId:'wiper',repKey:'stable:101',reportDate:day(-56),currentValue:44,denominator:0}];
+  const get=options=>team([old,before,now],[],{priorConcerns:details,...options}).people[0].history[0].days.map(p=>p.value);
+  assert.deepEqual(get({}),['—','—','—','—','—','0%','15%','72%','0%','30%']);
+  assert.deepEqual(get({roster:[{...base,repId:'stable:202'}]}).slice(-4),['15%','—','—','30%']);
+});
+
+test('Opening an older edition fills blank boxes on the display copy only',()=>{
+  const now=score(0,32), t=team([now]), original={week,teams:[t]}, before=JSON.stringify(original);
+  const lookup=model.scoreHistory({week,observations:[now,score(-1,28),score(-2,70)]});
+  const result=review.forDisplay(original,lookup,[now]);
+  assert.deepEqual(result.teams[0].people[0].history[0].days.slice(-3).map(c=>c.value),['70%','28%','32%']);
+  assert.equal(JSON.stringify(original),before);
+});

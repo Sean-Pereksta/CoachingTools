@@ -749,7 +749,7 @@
     await checkpoint();
     const ruleGuidance=Object.fromEntries(selected.filter(({rule})=>rule.guidance?.enabled!==false && text(rule.guidance?.html))
       .map(({rule})=>[rule.id,{title:rule.guidance.title,html:rule.guidance.html}]));
-    return {observations,events,roster,readiness,exclusions,coachingSource,ruleGuidance,priorConcerns:state.history,
+    return {observations,events,roster,readiness,exclusions,coachingSource,ruleGuidance,priorConcerns:state.history,scoreRows:reportHistoryRows(),
       legacyAppearances:state.concernHistoryLoad?.names?.length ? legacyNames() : []};
   }
   async function historyChanged(){

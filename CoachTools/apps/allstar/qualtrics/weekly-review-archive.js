@@ -192,6 +192,7 @@
         ruleTitle:rule.ruleName || rule.ruleTitle || person.behavior || ruleId,
         currentValue:rule.result, numerator:rule.numerator, denominator:rule.denominator,
         goal:rule.goal, ruleVersion:rule.ruleVersion, createdAt:report.savedAt,
+        unit:rule.unit, direction:rule.direction, valueHeader:rule.valueHeader, minSample:rule.minSample,
         concernStatus:'Weekly Archive', archived:true });
     }
     for (const row of snapshot.observations || []) {
@@ -201,7 +202,7 @@
     // Older reports may only carry the rule breakdown in the saved assessment.
     for (const row of snapshot.ruleDetails || snapshot.assessment?.ruleDetails || [])
       if (row.pulled !== false && row.measured !== false && !rows.has(keyOf(String(row.repId),String(row.ruleId)))) add(row,row);
-    return {id:'history:'+report.id, digest:report.digest, rows:[...rows.values()]};
+    return {id:'history:'+report.id, digest:report.digest, scoreSchema:1, rows:[...rows.values()]};
   }
 
   async function saveToHistory(week, scope, revision) {
@@ -224,7 +225,7 @@
     const entries = await transaction(['state'],'readonly',tx =>
       Promise.all(reports.map(r=>read(tx,'state','history:'+r.id))));
     for (const [i,report] of reports.entries()) {
-      if (entries[i]?.digest === report.digest) continue;
+      if (entries[i]?.digest === report.digest && entries[i].scoreSchema===1) continue;
       await saveToHistory(report.week,report.scope,report.revision);
       entries[i] = await transaction(['state'],'readonly',tx=>read(tx,'state','history:'+report.id));
       if (entries[i]?.digest !== report.digest) throw Error('History changed. Please run the report again.');
