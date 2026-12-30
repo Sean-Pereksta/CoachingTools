@@ -113,13 +113,22 @@ function compile(q){
 }
 function lower(a,t){let l=0,h=a.length;while(l<h){const m=(l+h)>>1;if(a[m].t<t)l=m+1;else h=m}return l}
 function floor(t,origin,size){if(!finite(t))return NaN;return origin+Math.floor((t-origin)/size)*size}
-function index(points,size){
-  const people=new Map();let first;
+function index(points,size,weekStart=0){
+  const people=new Map();
+  // Scheduled and ad hoc entries may share the same reporting week.
+  // Preserve a consistent source weekday. When dates mix, use the selected
+  // calendar for every record rather than rejecting the series.
+  let first,normalized=false,skipped=0;
   for(const p of points){
-    if(!finite(p.t))continue;
+    if(!finite(p?.t)){skipped++;continue}
     first??=p.t;
-    if((p.t-first)%size!==0)throw Error('Reporting weeks start on different weekdays. Review the source calendar.');
-    bucket(people,p.id).push(p);
+    if((p.t-first)%size!==0)normalized=true;
+  }
+  if(normalized&&size===WEEK)first=floor(first,(3+Number(weekStart||0))*DAY,WEEK);
+  for(const p of points){
+    if(!finite(p?.t))continue;
+    const t=normalized?floor(p.t,first,size):p.t;
+    bucket(people,p.id).push(t===p.t?p:{...p,t});
   }
   for(const history of people.values()){
     history.sort((a,b)=>a.t-b.t);
@@ -127,7 +136,7 @@ function index(points,size){
       history[i].reason=history[i-1].reason='Conflicting observations';history[i].value=history[i-1].value=null;
     }
   }
-  return {people,size,first};
+  return {people,size,first,normalized,skipped};
 }
 function rate(a){const d=sum(a.map(p=>p.d));return d>0&&a.every(p=>finite(p.n)&&p.d>0)?100*sum(a.map(p=>p.n))/d:null}
 function windowFor(idx,e,q){

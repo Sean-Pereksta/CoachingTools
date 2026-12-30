@@ -2661,35 +2661,50 @@ function canonicalizeDocumentedCoachings(dockObj){
   if(!dockObj) return [];
   const arrays = extractRowArrays(dockObj,"");
   const out=[];
-  for(const pack of arrays){
-    for(const r of pack.rows){
-      if(!looksLikeCoachingRow(r)) continue;
-
-      const repRaw = pickFieldFromRowLoose(r,
+  const schemas = new Map(), names = new Map(), weeks = new Map();
+  function compileFields(row, keys){
+      if(!looksLikeCoachingRow(row)) return null;
+      const headers=Object.fromEntries(keys.map(key=>[key,key]));
+      const repRaw = pickFieldFromRowLoose(headers,
         ["associatename","associate name","associate","representative","representative name","rep","rep name","agent","agent name","csr","csr name","ssr","ssr name","employee","employee name","name","title"],
         [/associate.*name/, /representative.*name/, /rep.*name/, /agent.*name/, /employee.*name/]
       );
-      const dateRaw = pickFieldFromRowLoose(r,
+      const dateRaw = pickFieldFromRowLoose(headers,
         ["coaching date","date coached","documented coaching date","documented date","date","created on","created","created date","modified on","modified","start date","start time","interaction start time","dt","day"],
         [/coaching.*date/, /date.*coached/, /documented.*date/, /^created/, /^modified/]
       );
-      const typeMulti = pickFieldFromRowLoose(r,
+      const typeMulti = pickFieldFromRowLoose(headers,
         ["coaching type multi","coaching type (multi)","coachingtypemulti","coaching types","coaching type","type","category","coaching category","session type","meeting type"],
         [/coaching.*type/, /type.*coaching/, /coaching.*category/, /session.*type/, /meeting.*type/]
       );
-      const typeSingle = pickFieldFromRowLoose(r,
+      const typeSingle = pickFieldFromRowLoose(headers,
         ["coaching type","type","category","coaching category","session type","meeting type"],
         [/coaching.*type/, /^type$/, /category/, /session.*type/, /meeting.*type/]
       );
-      const coachRaw = pickFieldFromRowLoose(r,
+      const coachRaw = pickFieldFromRowLoose(headers,
         ["job coach","jobcoach","coach","coach name","manager","supervisor","team lead","leader","team","sheet"],
         [/job.*coach/, /coach.*name/, /manager/, /supervisor/, /team.*lead/]
       );
-      const descRaw = pickFieldFromRowLoose(r,
+      const descRaw = pickFieldFromRowLoose(headers,
         ["description","desc","notes","note","details","summary","coaching notes","comments","comment"],
         [/description/, /note/, /detail/, /summary/, /comment/]
       );
-
+      const recorded = pickFieldFromRowLoose(headers,["coaching type","session type","meeting type","coaching category","type","category"]);
+      return {repRaw,dateRaw,typeMulti,typeSingle,coachRaw,descRaw,recorded};
+  }
+  for(const pack of arrays){
+    for(const r of pack.rows){
+      if(!r || typeof r!=='object')continue;
+      const keys=Object.keys(r), schema=keys.join('\u001f');
+      if(!schemas.has(schema))schemas.set(schema,compileFields(r,keys));
+      const cols=schemas.get(schema);
+      if(!cols)continue;
+      const repRaw=cols.repRaw===undefined?undefined:r[cols.repRaw];
+      const dateRaw=cols.dateRaw===undefined?undefined:r[cols.dateRaw];
+      const typeMulti=cols.typeMulti===undefined?undefined:r[cols.typeMulti];
+      const typeSingle=cols.typeSingle===undefined?undefined:r[cols.typeSingle];
+      const coachRaw=cols.coachRaw===undefined?undefined:r[cols.coachRaw];
+      const descRaw=cols.descRaw===undefined?undefined:r[cols.descRaw];
       const rep = String(repRaw ?? "").trim();
       const d = parseDate(dateRaw);
       if(!rep || !d) continue;
@@ -2700,17 +2715,19 @@ function canonicalizeDocumentedCoachings(dockObj){
       ].map(t=>String(t||'').trim()).filter(Boolean)));
       if(!types.length) types.push('Unspecified');
 
+      if(!names.has(rep))names.set(rep,personKey(rep));
+      if(!weeks.has(+d))weeks.set(+d,isoWeekKey(d));
       out.push({
         ...r,
         rep,
-        repKey: personKey(rep),
+        repKey: names.get(rep),
         coach: String(coachRaw ?? "").trim(),
         date: d,
-        wk: isoWeekKey(d),
+        wk: weeks.get(+d),
         types,
         topics:splitTypes(typeMulti), coachingType:String(typeSingle??"").trim(),
         // Keep loose topic matching for existing reports. Only explicit type fields label heatmap rows.
-        recordedType:String(pickFieldFromRowLoose(r,["coaching type","session type","meeting type","coaching category","type","category"])??"").trim(),
+        recordedType:String((cols.recorded===undefined?undefined:r[cols.recorded])??"").trim(),
         desc: String(descRaw ?? "").trim(),
         _sourceSheet: pack.sheetName || dockObj?.meta?.sourceSheet || ''
       });
@@ -9335,6 +9352,8 @@ els.repSearch.addEventListener('input', ()=> render());
   els.dockHint.textContent = `Loaded • Stats: ${allRows.length.toLocaleString()} rows • Coachings: ${coachings.length.toLocaleString()} • Checklist: ${checklistRows.length.toLocaleString()} • QA: ${qaHint} • APP_NS: ${APP_NS}`;
 
   coachingGapsReady=true;
+  window.coachToolsGapsRows=allRows.length+coachings.length+checklistRows.length+qaRows.length;
+  window.dispatchEvent(new Event('coachtools:gaps-ready'));
   render();
 })().catch(error=>{console.error('[Coaching Gaps] Shared data startup failed.',error);render();});
 </script>

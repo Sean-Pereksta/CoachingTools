@@ -10,16 +10,55 @@
   function scopeName(scope) { return scope.mode === 'all' ? 'All people' : scope.label || scope.coaches?.[0] || scope.representatives?.[0] || scope.team || scope.department || 'Selected data view'; }
   function modeName(mode) { return ({coach:'Coach',representative:'Representative',team:'Team',department:'Department',coordinator:'Coordinator'})[mode] || 'Data view'; }
   let directory, optionCount;
+  let request=0, latestRoster, checking=false, readError=false;
+  const recent=root.CoachToolsRecentTeams;
+  function allowed(option){
+    return option.mode!=='coach'||!recent||$('scopeShowEveryone').checked||members(option)>=5;
+  }
+  function members(option){
+    if(!latestRoster)return 0;
+    if(option.countSource!==latestRoster){
+      option.countSource=latestRoster;
+      option.count=latestRoster.countFor(option);
+    }
+    return option.count;
+  }
+  async function loadRecent(){
+    if(!recent)return;
+    const current=++request;
+    checking=true;readError=false;
+    try {
+      const record=await recent.read();
+      if(current!==request)return;
+      latestRoster=record?{...record,countFor:recent.countsFor(record)}:null;
+    }catch(_){if(current===request){latestRoster=null;readError=true}}
+    finally{if(current===request){checking=false;if(pickerOpen())renderScopeResults()}}
+  }
+  function describeRecent(type) {
+    if(!recent)return;
+    const box=$('scopeCoachFilter'),all=$('scopeShowEveryone').checked;
+    box.hidden=type!=='coach'&&type!=='all';
+    $('scopeRecentTitle').textContent=all?'All saved coaches':'Teams with 5+ people';
+    $('scopeBulkNote').textContent=all?'All coaches, including those hidden by search':'All qualifying coaches, including those hidden by search';
+    const title=latestRoster?.type==='weeklyReferral'?'Weekly Referral':'Weekly Retail';
+    const date=latestRoster?.latestWeek;
+    $('scopeRecentDetail').textContent=checking?'Checking the latest upload…':readError?'Could not check the upload. Show all coaches to continue.':
+      !latestRoster?'Upload weekly stats or show all saved coaches.':
+      !latestRoster.valid?'No coach and team member pairs found. Try Show all coaches.':
+      'Latest import · '+title+(date?' · Week of '+new Date(date).toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric',timeZone:'UTC'}):' · All dated and undated rows');
+  }
   function scopeOptions() {
     const count=$('globalScopeSelect')?.options.length;
-    if(directory && optionCount===count)return directory.slice();
+    if(directory && optionCount===count && !directory.some(option=>option.mode==='coach'&&option.node.textContent!==option.caption))return directory.slice();
     optionCount=count;
     const options=[...($('globalScopeSelect')?.options || [])].filter(option => option.value !== 'all:' && !option.value.startsWith('coaches:')).map(option => {
       const mode = option.value.split(':')[0];
       const saved=/^Saved /i.test(option.textContent);
-      return {value:option.value,mode,saved,personId:option.dataset.personId || (mode==='coach' && !saved?option.value.slice(6):''),label:option.textContent.replace(/^(?:Saved )?(?:Coach|Representative|Team|Department|Coordinator):\s*/i,'')};
+      let aliases=[];try{if(option.dataset.aliases)aliases=JSON.parse(option.dataset.aliases)}catch(_){}
+      return {node:option,caption:option.textContent,aliases,value:option.value,mode,saved,personId:option.dataset.personId || (mode==='coach' && !saved?option.value.slice(6):''),label:option.textContent.replace(/^(?:Saved )?(?:Coach|Representative|Team|Department|Coordinator):\s*/i,'')};
     });
-    directory=options.filter(option=>!(option.saved && option.mode==='coach' && options.some(candidate=>!candidate.saved && candidate.mode==='coach' && candidate.label.toLowerCase()===option.label.toLowerCase())));
+    const active=new Set(options.filter(item=>!item.saved&&item.mode==='coach').map(item=>item.label.toLowerCase()));
+    directory=options.filter(option=>!(option.saved && option.mode==='coach' && active.has(option.label.toLowerCase())));
     return directory.slice();
   }
   function resetCoachSelection() {
@@ -35,6 +74,8 @@
   function updateCoachSelection() {
     const count=selectedCoaches.size;
     $('scopeSelectionCount').textContent=count ? count+' coach'+(count===1?'':'es')+' selected' : 'No coaches selected';
+    const hidden=[...selectedCoaches.values()].filter(option=>!allowed(option)).length;
+    if(hidden)$('scopeSelectionCount').textContent+=' · '+hidden+' outside filter';
     $('applyCoachScope').disabled=!count;
     $('scopeUnselectAllCoaches').disabled=!count;
   }
@@ -44,12 +85,13 @@
     // changes a checkbox, restore the saved selection by identity each render.
     if(!coachSelectionChanged)resetCoachSelection();
     const available=scopeOptions();
+    describeRecent(type);
     $('scopeCoachBulkActions').hidden=type!=='coach' && type!=='all';
-    $('scopeSelectAllCoaches').disabled=!available.some(option=>option.mode==='coach');
+    $('scopeSelectAllCoaches').disabled=!available.some(option=>option.mode==='coach'&&allowed(option));
     for(const option of available)if(selectedCoaches.has(option.value))selectedCoaches.set(option.value,option);
     const known=new Set(available.map(option=>option.value));
     for(const option of selectedCoaches.values())if(!known.has(option.value))available.push(option);
-    const options = available.filter(option => (type === 'all' || option.mode === type) && (!query || option.label.toLowerCase().includes(query)));
+    const options = available.filter(option => allowed(option) && (type === 'all' || option.mode === type) && (!query || option.label.toLowerCase().includes(query)));
     const selected = $('globalScopeSelect').value;
     const results=$('scopeResults');
     let next=0;
@@ -61,7 +103,7 @@
       const button=document.createElement(coach?'label':'button');if(!coach)button.type='button';button.className='scope-result'+(checked?' selected':'');
       const avatar=document.createElement('span');avatar.className='scope-avatar';avatar.textContent=option.label.split(/\s+/).map(part=>part[0]).slice(0,2).join('').toUpperCase();avatar.setAttribute('aria-hidden','true');
       const copy=document.createElement('span'),name=document.createElement('strong'),detail=document.createElement('small');
-      name.textContent=option.label;detail.textContent=modeName(option.mode);copy.append(name,detail);button.append(avatar,copy);
+      name.textContent=option.label;detail.textContent=coach&&latestRoster?members(option)+' team member'+(members(option)===1?'':'s'):modeName(option.mode);copy.append(name,detail);button.append(avatar,copy);
       if(coach) {
         const checkbox=document.createElement('input');checkbox.type='checkbox';checkbox.className='scope-coach-checkbox';checkbox.value=option.value;checkbox.checked=checked;
         checkbox.setAttribute('aria-label','Coach: '+option.label);
@@ -81,6 +123,9 @@
     }
     results.replaceChildren();appendPage();
     $('scopeResultCount').textContent=options.length ? options.length+' matching data view'+(options.length===1?'':'s') : scopeOptions().length ? 'No matches. Try a different name or type.' : 'No coach directory is available yet. Load weekly team data in Data Manager to add coaches and representatives.';
+    if(!options.length && type==='coach' && recent && !$('scopeShowEveryone').checked){
+      $('scopeResultCount').textContent=checking?'Checking team sizes…':'No matching teams with 5+ people. Choose Show all coaches to see the full directory.';
+    }
     $('scopeAllPeople').classList.toggle('selected',currentScope().mode==='all');updateCoachSelection();
   }
   function closePicker() { if($('scopePicker').open)$('scopePicker').close();else $('scopePicker').removeAttribute('open');opener?.focus(); }
@@ -104,6 +149,7 @@
   function openPicker(event) {
     opener=event?.currentTarget || $('scopeTrigger');$('scopeSearch').value='';
     coachSelectionChanged=false;resetCoachSelection();
+    if(recent){$('scopeShowEveryone').checked=false;loadRecent()}
     const scope=currentScope(),mode=scope.mode;$('scopeType').value=mode==='all' || mode==='team' && !scope.team && scope.coaches?.length?'coach':mode;
     renderScopeResults();
     if(typeof $('scopePicker').showModal==='function'){if(!$('scopePicker').open)$('scopePicker').showModal();}else $('scopePicker').setAttribute('open','');
@@ -162,12 +208,14 @@
     $('closeScopePicker').addEventListener('click',closePicker);
     $('scopePicker').addEventListener('click',event=>{if(event.target===$('scopePicker'))closePicker();});
     $('scopeSearch').addEventListener('input',renderScopeResults);$('scopeType').addEventListener('change',renderScopeResults);
-    $('scopeSelectAllCoaches').addEventListener('click',()=>{coachSelectionChanged=true;selectedCoaches=new Map(scopeOptions().filter(option=>option.mode==='coach').map(option=>[option.value,option]));renderScopeResults();});
+    $('scopeShowEveryone')?.addEventListener('change',renderScopeResults);
+    root.addEventListener('coachtools:data-updated',()=>{request++;latestRoster=null;if(pickerOpen())loadRecent()});
+    $('scopeSelectAllCoaches').addEventListener('click',()=>{coachSelectionChanged=true;selectedCoaches=new Map(scopeOptions().filter(option=>option.mode==='coach'&&allowed(option)).map(option=>[option.value,option]));renderScopeResults();});
     $('scopeUnselectAllCoaches').addEventListener('click',()=>{coachSelectionChanged=true;selectedCoaches.clear();renderScopeResults();});
     $('scopeAllPeople').addEventListener('click',()=>chooseScope('all:'));$('clearScope').addEventListener('click',()=>chooseScope('all:'));
     $('applyCoachScope').addEventListener('click',applyCoachScope);
     $('globalScopeSelect').addEventListener('change',()=>{updateScope();});
-    new MutationObserver(()=>{directory=null;if(pickerOpen())renderScopeResults();}).observe($('globalScopeSelect'),{childList:true,subtree:true});
+    new MutationObserver(()=>{directory=null;if(pickerOpen())renderScopeResults();}).observe($('globalScopeSelect'),{childList:true,subtree:true,characterData:true});
     root.addEventListener('coachtools:scope-updated',updateScope);root.addEventListener('coachtools:identity-updated',updateScope);
     $('editFavorites').addEventListener('click',editFavorites);$('closeFavoritesPicker').addEventListener('click',closeFavorites);
     $('favoritesPicker').addEventListener('click',event=>{if(event.target===$('favoritesPicker'))closeFavorites();});

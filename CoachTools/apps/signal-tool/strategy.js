@@ -54,16 +54,20 @@ function parseSheet(name,rows){
  return {kind,name,meta,job,tag,dates,scope,common,cond,entries};
 }
 function parseBook(wb,file){
- const tables={};
+ const tables={},omitted=[];
  for(const name of wb.SheetNames){
+   try{
    const rows=XLSX.utils.sheet_to_json(wb.Sheets[name],{header:1,raw:true,defval:null,blankrows:true,range:0});
    const t=parseSheet(name,rows);
-   if(t){if(tables[t.kind])throw Error('Several '+t.kind+' tables in one workbook. Separate these views first.');tables[t.kind]=t}
+   if(t&&t.entries.length){
+    if(tables[t.kind]){omitted.push(name+' (duplicate table)');continue}
+    tables[t.kind]=t;
+   }else if(t)omitted.push(name+' (no usable values)');
+   }catch{omitted.push(name+' (unreadable)')}
  }
  const main=tables.strategies||tables.with||tables.both||tables.questions||tables.without;
  if(!main)throw Error('Expected Save The Sale or Cancellation Details with Volume and AIS Scheduled');
  const {scope,job,tag,dates,common,cond}=main;
- const omitted=[];
  for(let k of ['with','without','questions','both']){
    let t=tables[k];
    if(t&&(t.scope!==scope||t.job!==job||t.tag!==tag)){omitted.push(t.name);delete tables[k]}
@@ -172,17 +176,64 @@ function objectionPanel(book,all,obs){
  table(['Clarifying question','Reference¹',...all.map(label)],body)+`<p class="ss-note">¹ The top reference is the no-strategy population. Each question’s reference column shows that question across all responses. ${control?'Every difference uses the top reference. The question rows are selected subsets, so differences are descriptive.':'No matching no-strategy population was verified. Differences are hidden.'}</p>`;
 }
 
+function jobLink(a,b){
+ // Correlation of repair (1) vs replacement (0) with scheduled (1),
+ // computed from category counts and rates. No individual outcomes inferred.
+ if(!ok(a)||!ok(b))return null;
+ const p=a.n/(a.n+b.n),s=p*a.r+(1-p)*b.r;
+ return s>0&&s<1?(a.r-b.r)*Math.sqrt(p*(1-p)/(s*(1-s))):null;
+}
+function associationPanel(all){
+ const body=all.map(s=>{
+  const a=strategy(find('repair'),s),b=strategy(find('replacement'),s),r=jobLink(a,b);
+  const value=r===null?'—':(r>0?'+':'')+r.toFixed(3);
+  return `<tr><th>${esc(label(s))}</th><td>${evidence(a)}</td><td>${evidence(b)}</td><td>${pp(diff(a,b))}</td><td><b>${value}</b></td></tr>`;
+ }).join('');
+ return '<details class="ss-rel"><summary>How strongly is job type associated with scheduling?</summary>'+
+ table(['Strategy','Repair','Replacement','Repair gap','Correlation'],body)+
+ '<p class="ss-note">This is a binary correlation estimated from reported volumes and scheduling rates. Positive means a higher rate for repairs. It assumes each record belongs to one job type. Overall rows, other job types and rapport subsets are excluded. A dash means the volume threshold or variation requirement was not met. Job mix and customer selection can explain the gap.</p></details>';
+}
+function objectionLeaders(book,obs){
+ const comparable=matched(book);
+ const scores=obs.map(o=>{
+   const choices=rows(book,'with').filter(r=>r.o===o&&r.s&&ok(r)).sort((a,b)=>b.r-a.r||b.n-a.n);
+   const best=choices[0],second=choices[1],ref=pick(book,'without',{o});
+   const gap=comparable&&ok(ref)&&best?diff(best,ref):null;
+   return {o,best,second,ref,gap,count:choices.length};
+ }).sort((a,b)=>(b.best?.n||0)-(a.best?.n||0));
+ if(!scores.length)return '';
+ const review=scores.map(x=>{
+  const {o,best,second,ref,gap,count}=x;
+  const compare=Number.isFinite(gap)?pp(gap):'—';
+  const tag=!best?'Below minimum':!second?'One option':best.r-second.r<.005?'Close rates':'Compare '+count;
+  return `<tr><th>${button('studyObjection',label(o),'data-ob="'+esc(o)+'" class="ss-ob-link"')}</th><td>${best?esc(label(best.s)):'—'}</td>${heat(book,'with',best,comparable?ref:null,label(o)+' · '+(best?label(best.s):'Unavailable'),'no listed strategy')}<td>${second?esc(label(second.s))+' · '+pct(second.r):'—'}</td><td>${evidence(ref)}</td><td>${compare}</td><td>${tag}</td></tr>`;
+ }).join('');
+ return '<section class="ss-card ss-summary">'+headline('03   /   Objection review','Which responses are worth reviewing?')+
+  '<p class="ss-note">'+esc(label(book.job)+(book.tag?' · '+label(book.tag):''))+' · Select an objection to review the questions behind it. Highest observed rates use at least '+fmt(st.min)+' records. A single eligible strategy gives no head-to-head comparison.</p>'+
+  table(['Objection','Highest rate','Evidence','Next eligible','No listed strategy','Gap','Coverage'],review)+
+  '<p class="ss-note">Gaps require matching filters and enough volume for the reference. Responses may overlap and selection varies by caller.</p></section>';
+}
 function memoBody(book){
  const a=strategy(find('repair'),st.focus),b=strategy(find('replacement'),st.focus);
  const without=pick(book,'without',{o:st.ob}),withS=pick(book,'with',{o:st.ob,s:st.focus});
- const weather=strategy(find('replacement','weather'),st.focus),day=strategy(find('replacement',methods[0]),st.focus);
- const gap=diff(a,b);
- let current=strategy(find('all'),st.focus)||strategy(book,st.focus);
- const head=Number.isFinite(gap)?label(st.focus)+' • '+pp(gap)+' on repairs vs. replacements':label(st.focus)+' • '+(current?pct(current.r)+' scheduled':'review by segment');
- let body=Number.isFinite(gap)?`On repairs, ${evidence(a)} scheduled, compared with ${evidence(b)} on replacements. ${ok(a)&&ok(b)?'Review similar jobs before attributing this difference to the pitch.':'At least one group is below the volume threshold.'}`:`Compare repair and replacement exports with the same eligibility rules to measure the gap.${current?' Current observation '+evidence(current)+'.':''}`;
- let objection=valid(without)&&valid(withS)&&matched(book)?`<p><b>${esc(label(st.ob))} · ${esc(label(book.job)+(book.tag?' · '+label(book.tag):''))}.</b> With this strategy, ${evidence(withS)} scheduled. Without a listed strategy, ${evidence(without)} scheduled. The observed difference is <b>${pp(diff(withS,without))}</b>. ${ok(withS)&&ok(without)?'Check comparable prices and availability.':'Review low volume before drawing conclusions.'}</p>`:'';
- let rapport=valid(weather)&&valid(day)?`<p><b>Light or intentional?</b> On replacement calls, weather recorded ${evidence(weather)} versus ${evidence(day)} for “how is your day.” Compare calls from the same coach and objection group. These individual tags can overlap.${ok(weather)&&ok(day)?'':' At least one group is small.'}</p>`:'';
- return `<div class="ss-feature">${headline('Coaching memo  /  AIS Scheduled',head)}<p>${body}</p>${objection}${rapport}<div class="ss-line">${button('edit','Write a note') }${button('print','Print memo')}</div></div>`;
+ const gap=diff(a,b),r=jobLink(a,b),current=strategy(find('all'),st.focus)||strategy(book,st.focus);
+ const head=Number.isFinite(gap)?label(st.focus)+' · '+pp(gap)+' on repairs vs. replacements':label(st.focus)+' · '+(current?pct(current.r)+' scheduled':'review by segment');
+ const stat=(name,x,job)=>{
+  if(!valid(x))return '';
+  const source=find(job);
+  const attr=source?' data-ss-cell="'+(cells.push({book:source,kind:'strategies',row:x,base:null,context:label(st.focus)+' · '+name})-1)+'"':'';
+  return `<button type="button" ${attr} class="ss-fact"><span>${esc(name)}</span><b>${pct(x.r)}</b><small>${fmt(x.n)} records${ok(x)?'':' · low volume'}</small><i><em style="width:${100*x.r}%"></em></i></button>`;
+ };
+ const facts=stat('All jobs',strategy(find('all'),st.focus),'all')+stat('Repairs',a,'repair')+stat('Replacements',b,'replacement');
+ const segment=jobs.map(job=>{
+  const data=methods.map(tag=>({tag,row:strategy(find(job,tag),st.focus)})).filter(v=>ok(v.row)).sort((a,b)=>b.row.r-a.row.r);
+  const first=data[0],last=data.at(-1);
+  if(data.length<2)return '';
+  return `<b>${esc(label(job))} rapport.</b> ${esc(label(first.tag))} had ${evidence(first.row)} scheduled versus ${evidence(last.row)} for ${esc(label(last.tag))}.${data.length<methods.length?' Only '+data.length+' tags cleared the volume minimum.':''}`;
+ }).filter(Boolean);
+ const objection=ok(withS)&&ok(without)&&matched(book)?`<p><b>${esc(label(st.ob))} · ${esc(label(book.job)+(book.tag?' · '+label(book.tag):''))}.</b> With this strategy, ${evidence(withS)} scheduled vs. ${evidence(without)} with no listed strategy, a difference of ${pp(diff(withS,without))}.</p>`:'';
+ const assoc=Number.isFinite(r)?'Job type and scheduling have a correlation of '+(r>0?'+':'')+r.toFixed(3)+' in these two groups. Compare similar jobs before drawing conclusions.':'Review similar job types and check volumes before drawing conclusions.';
+ return `<div class="ss-feature">${headline('Coaching memo  /  AIS Scheduled',head)}<div class="ss-facts">${facts}</div><div class="ss-body"><div>${objection}<p>${esc(assoc)}</p></div><div>${segment.length?'<p>'+segment.join('</p><p>')+'</p><p>Tags can overlap. Check comparable calls and objections.</p>':'<p>Add linked rapport exports or check the volume minimum to compare rapport methods.</p>'}</div></div><div class="ss-line">${button('edit','Write a note')}${button('print','Print memo')}</div></div>`;
 }
 function revisions(){
  const history=st.history.filter(x=>x.scope===st.scope);
@@ -265,8 +316,9 @@ function render(){
  host.innerHTML=opening+controls+
  `<div class="ss-card ss-memo">${memoBody(b)}${revisions()}</div>
  <div class="ss-hint">AIS Scheduled measures scheduling within these exported calls. Rates are descriptive. <span>▧ Low = below minimum · — = unavailable · pp = percentage points</span></div>
- <div class="ss-grid"><section class="ss-card">${headline('01   /   Job type','Which strategies stand out?')}${jobPanel(all)}</section><section class="ss-card">${headline('02   /   Rapport','How does the conversation differ?')}${rapportPanel(all)}</section></div>
- <section class="ss-card">${headline('03   /   Objections','Which response fits the objection?')}${objectionPanel(b,all,obs)}${seasonal()}${sourcePanel(b)}</section>
+ <div class="ss-grid"><section class="ss-card">${headline('01   /   Job type','Which strategies stand out?')}${jobPanel(all)}${associationPanel(all)}</section><section class="ss-card">${headline('02   /   Rapport','How does the conversation differ?')}${rapportPanel(all)}</section></div>
+ ${objectionLeaders(b,obs)}
+ <section class="ss-card" id="ss-objection">${headline('04   /   Objections','Which response fits the objection?')}${objectionPanel(b,all,obs)}${seasonal()}${sourcePanel(b)}</section>
  <p class="ss-note">Raw workbooks stay on this device. To retain the imported views after closing the app, save a snapshot. Written revisions are stored locally when browser storage is available.</p></div>`;
 }
 function exportSnapshot(){
@@ -274,15 +326,26 @@ function exportSnapshot(){
  a.href=url;a.download='Signal-Strategies-'+new Date().toISOString().slice(0,10)+'.json';a.click();
  setTimeout(()=>URL.revokeObjectURL(url),30000);
 }
-function checkBooks(data){
+function checkBooks(data,notes=[]){
  if(!data||data.version!==1||!Array.isArray(data.books)||!data.books.length)throw Error('Unrecognized strategy snapshot.');
- for(let b of data.books){
-   if(!b||typeof b.file!=='string'||typeof b.id!=='string'||typeof b.scope!=='string'||!b.scope||!Array.isArray(b.dates)||typeof b.tag!=='string'||typeof b.job!=='string'||!b.tables)throw Error('Invalid view in snapshot');
-   for(let [kind,t] of Object.entries(b.tables)){
-     if(!['both','questions','with','without','strategies','baseline','jobs','rapport'].includes(kind)||!t.meta||!Array.isArray(t.entries)||!Array.isArray(t.dates)||t.entries.some(x=>!x||!Number.isFinite(x.n)||x.n<0||!Number.isFinite(x.line)||!(x.r===null||Number.isFinite(x.r))||[x.o,x.s,x.q].some(v=>typeof v!=='string')))throw Error('Invalid table in snapshot');
-   }
+ const books=[],validKinds=new Set(['both','questions','with','without','strategies','baseline','jobs','rapport']);
+ let bad=0,tablesSkipped=0,skipped=0;
+ for(const b of data.books){
+  if(!b||typeof b.file!=='string'||typeof b.scope!=='string'||!b.scope||typeof b.tag!=='string'||typeof b.job!=='string'||!b.tables){bad++;continue}
+  const tables={};
+  for(const [kind,t] of Object.entries(b.tables)){
+   if(!validKinds.has(kind)||!Array.isArray(t?.entries)){tablesSkipped++;continue}
+   const entries=t.entries.filter(x=>x&&Number.isFinite(x.n)&&x.n>=0&&(x.r===null||Number.isFinite(x.r)&&x.r>=0&&x.r<=1)&&[x.o,x.s,x.q].every(v=>typeof v==='string'));
+   skipped+=t.entries.length-entries.length;
+   if(!entries.length){tablesSkipped++;continue}
+   tables[kind]={...t,meta:t.meta||{},dates:Array.isArray(t.dates)?t.dates:[],entries};
+  }
+  if(!Object.keys(tables).some(k=>['both','questions','with','without','strategies'].includes(k))){bad++;continue}
+  books.push({...b,tables,id:JSON.stringify([b.scope,b.job,b.tag]),dates:Array.isArray(b.dates)?b.dates:[],omitted:Array.isArray(b.omitted)?b.omitted:[]});
  }
- return data.books;
+ if(bad||tablesSkipped||skipped)notes.push('Snapshot skipped '+bad+' views, '+tablesSkipped+' tables and '+skipped+' unusable rows.');
+ if(!books.length)throw Error('No readable strategy views in the snapshot. The current set is unchanged.');
+ return books;
 }
 async function upload(list){
  if(uploading||!list.length)return;
@@ -294,12 +357,14 @@ async function upload(list){
      const msg=host.querySelector('.ss-msg');if(msg)msg.textContent='Reading '+f.name+'…';
      try{
        if(/\.json$/i.test(f.name)){
-         if(list.length!==1)throw Error('Open one strategy snapshot at a time.');
-         let data=JSON.parse(await f.text());items.push(...checkBooks(data));snapshot=data;
+         const data=JSON.parse(await f.text());
+         for(const b of checkBooks(data,errors))items.push(b);
+         if(list.length===1)snapshot=data;
+         else if(data.history?.length)errors.push('Only views were combined. To restore memo history, open a snapshot separately.');
        }else{
          let book=XLSX.read(await f.arrayBuffer(),{type:'array'});
          let b=parseBook(book,f.name);
-         if(b.omitted.length)errors.push(f.name+' · skipped different filters in '+b.omitted.join(', '));
+         if(b.omitted.length)errors.push(f.name+' · skipped sheets · '+b.omitted.join(', '));
          items.push(b);
        }
      }catch(e){errors.push(f.name+' · '+e.message)}
@@ -340,6 +405,7 @@ function mount(root){
    let btn=e.target.closest('[data-ss-act],[data-ss-cell]');if(!btn)return;
    if(btn.hasAttribute('data-ss-cell'))return sourceDialog(cells[Number(btn.dataset.ssCell)]);
    const action=btn.dataset.ssAct;
+   if(action==='studyObjection'){st.ob=btn.dataset.ob;render();host.querySelector('#ss-objection')?.scrollIntoView({block:'start'});return}
    if(action==='import')return host.querySelector('[data-ss-files]').click();
    if(action==='snapshot')return exportSnapshot();
    if(action==='print')return window.print();

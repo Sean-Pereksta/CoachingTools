@@ -38,7 +38,7 @@ window.COACHTOOLS_MANIFEST = {
       "name": "Signal Tool",
       "description": "Connect Qualtrics activity and coaching to Cash, Wipers, strategy and weekly trends.",
       "file": "apps/signal-tool/index.html",
-      "icon": "icons/horizon/coach-analytics-tools.png",
+      "icon": "icons/horizon/signal-tool.png",
       "initials": "ST",
       "category": "Coaching",
       "keywords": [
@@ -52,7 +52,9 @@ window.COACHTOOLS_MANIFEST = {
       ],
       "data": [
         "weeklyRetail",
-        "documentedCoaching"
+        "weeklyReferral",
+        "documentedCoaching",
+        "checklist"
       ],
       "favorite": true,
       "featured": true,

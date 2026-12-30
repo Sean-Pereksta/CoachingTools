@@ -41,7 +41,7 @@ async function main(){
  // Compact status reaches the normal generated email without altering its report structure.
  Object.assign(context,{makeEmailHtmlLegacy:()=>'<html><body><div style="color:#64748b;font-weight:700;margin-bottom:10px">Report date: 2026-10-05</div></body></html>',emailIntroHtml:()=>'',urgencyExecutiveCenterpieceHtml:()=>'',teamUrgencySummaryHtml:()=>''});
  vm.runInContext(section('function makeEmailHtml(title','async function exportUrgencyEmailPdf'),context);
- assert.match(context.makeEmailHtml('Test',[]),/History checked — 6 prior entries/);
+ assert.match(context.makeEmailHtml('Test',[]),/History checked — 6 saved entries/);
  // Existing explicit history recording is idempotent; review and download do not record.
  await context.queueConcernHistory(()=>context.incrementConcernAppearances(state.report.flagged,state.report));
  await context.queueConcernHistory(()=>context.incrementConcernAppearances(state.report.flagged,state.report));

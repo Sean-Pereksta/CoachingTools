@@ -70,16 +70,17 @@ if(process.argv.includes('--benchmark')){
   process.exit(0);
 }
 if(baselineMode){console.log(JSON.stringify({hashes,bytes:outputs.map(value=>Buffer.byteLength(value)),elapsedMs:Math.round(performance.now()-started)},null,2));process.exit(0);}
-// Baseline with the color key inside the identified count. The classic
-// six-column tables remain byte-identical to the e317d2162dfe fixture.
+// Recorded against the published Ultra baseline 8a4067d. Its inherited
+// executive output is unchanged. The six per-coach fixtures include the
+// prior-score boxes already present in the shipped weekly emails.
 const expectedHashes=[
   'd3cf22f5188046ad82ba2426ed8e24efc83147a7814dd3b44db307e5c0e21339',
-  '54c610341184d67432bfcada71d021bc56dde80f20fbf0d5227357b123741a13',
-  '9e27e7ffb5014c5da35a367e968cc67c75120e2bb2dfcc44cbd82e75133eda92',
-  '7837aed353dfb0f67dd03a871d42045fa3ed4fc0be3c50a713b3375822a6aaae',
-  'af61afbe2e36037d2cbab137eda191109cdaecef1aae63c2348cb172e0766256',
-  'f57ca08824f38a6ba12f20f72a3bcd8e1542473310366dcffb4dbd489a000e0f',
-  'f40dee072eb2809196c55dc6164e6fecc0e023b0ce999d2feb2b26f2fa9809aa'
+  'a1d4edd6aa1cefefae895bda9549e6bd4298a5cf5ac3920ccb748513d021253a',
+  '8a94a6e274d61f744e0bdadfcfc20c7d3f8e1af05b42f6823ba33e1c7926bc67',
+  'ffa43d1d9f9d16347b65d43b512739130df42a7f94b4a937462cfe782c797284',
+  '25ac4a115b067081b906a15ba53c51e276d019a5ba9a82bb3c1002a235a0e5d5',
+  'f7eb25e0ec57f9af32041eac9314548417a2fe4916fa5d5ef6265aca2febcb42',
+  '150d31964384012be3a4268543822299232bf5b15c15988523932fc8d4948613'
 ];
 assert.deepEqual(hashes,expectedHashes,'The executive and every coach email must remain byte-identical after performance changes.');
 assert.match(outputs[0],/Quality &lt;Assurance&gt;/,'real report labels are escaped');

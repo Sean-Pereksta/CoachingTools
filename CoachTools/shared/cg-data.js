@@ -52,15 +52,21 @@
   function normalizePeople(src) {
     const names=new Map(), knownIds=new Set(), preferred=new Map(), labels=new Map(), collisions=new Map();
     const stats=[...src.retail,...src.referral];
-    const rowIds=new WeakMap();
+    const rowIds=new WeakMap(), nameKeys=new Map();
+    function nameKey(raw) {
+      if(!nameKeys.has(raw)) nameKeys.set(raw,personKey(raw));
+      return nameKeys.get(raw);
+    }
     for(const r of stats) {
-      const k=personKey(r.Name), id=stableId(r);
+      const id=stableId(r);
+      if(!id) continue;
+      const k=nameKey(r.Name);
       if(id) { knownIds.add(id); get(names,k,()=>new Set()).add(id); }
       rowIds.set(r,id);
     }
     function identity(name,id) {
       if(id && knownIds.has(id)) return 'id:'+id;
-      const k=personKey(name), matches=names.get(k);
+      const k=nameKey(name), matches=names.get(k);
       if(matches?.size===1 && (!id || matches.has(id))) return 'id:'+matches.values().next().value;
       if(matches?.size) return id?'id:'+id:'ambiguous:'+k;
       return 'name:'+k;
@@ -79,9 +85,9 @@
     }
     for(const r of stats) r.Name=labels.get(identity(r.Name,rowIds.get(r)));
     for(const rows of [src.qa,src.coaching,src.checklist]) for(const r of rows) {
-      const k=personKey(r.rep), id=identity(r.rep,stableId(r));
+      const k=nameKey(r.rep), id=identity(r.rep,stableId(r));
       const name=labels.get(id);
-      if(name) { r.rep=name; r.repKey=personKey(name); }
+      if(name) { r.rep=name; r.repKey=nameKey(name); }
       else if(names.has(k)) r.repKey='unresolved:'+k;
     }
   }
@@ -89,7 +95,7 @@
   // Union of Coaching Gaps and KPI Impact import headers. Keep every
   // original field for custom pairs, exports and identity reconciliation.
   function statRows(dock) {
-    const out=[], schemas=new Map();
+    const out=[], schemas=new Map(), dates=new Map();
     for(const pack of extractRowArrays(dock,'')) for(const row of pack.rows){
       if(!row || typeof row!=='object') continue;
       const headers=Object.keys(row);
@@ -103,7 +109,9 @@
       };
       const Name=String(value('name','associate','agentname','rep','employee','associatename')??'').trim();
       const Sheet=String(value('sheet','team','coach','jobcoach')??pack.sheetName??'').trim();
-      const date=value('date','week','dt','day','createdon','created'), _d=parseDate(date);
+      const date=value('date','week','dt','day','createdon','created');
+      if(!dates.has(date)) dates.set(date,parseDate(date)?.getTime());
+      const ms=dates.get(date), _d=Number.isFinite(ms)?new Date(ms):null;
       if(!Name || isTotalName(Name) || !Sheet || !_d) continue;
       const item={...row,Name,Sheet,Date:date,_d};
       const asked=value('wipersasked','wiperasked','wipersoffered','wiperoffered');

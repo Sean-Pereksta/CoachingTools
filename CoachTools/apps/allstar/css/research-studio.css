@@ -322,3 +322,39 @@
 #ri .ri-dig .ri-empty-cell{color:#8295a7}
 #ri .ri-dig mark{border-radius:3px;background:#ffeb9d;color:#493309}
 @media(max-width:720px){#ri dialog.ri-dig{padding:12px;gap:8px}#ri .ri-dig-tools{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}#ri .ri-dig :is(td,th):first-child{position:static}#ri .ri-dig .ri-dig-tabs input[type=search]{max-width:none}}
+
+/* Question-first setup. Existing research modes and saved studies remain below. */
+#ri #ri-quick{border:1px solid #ccdbee;border-radius:18px;overflow:hidden;background:#fff;box-shadow:0 6px 19px #123b6708;margin-bottom:24px}
+#ri .rq-heading,#ri .rq-actions,#ri .rq-terms,#ri .rq-try{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+#ri .rq-heading{justify-content:space-between;background:radial-gradient(ellipse at 92% 8%,#195993,transparent 64%),linear-gradient(113deg,#0a1c36,#0c3771);color:white;padding:20px 24px}
+#ri .rq-heading h1{color:#fff;font-size:24px;letter-spacing:-.6px;margin:5px 0 0}
+#ri .rq-heading small{color:#aad0ff;letter-spacing:1.6px;font-size:10px;font-weight:700}
+#ri .rq-heading button{background:#ffffff17;color:white;border-color:#ffffff40}
+#ri .rq-choices,#ri .rq-fields{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(min(190px,100%),1fr))}
+#ri .rq-choices{padding:18px 22px}
+#ri .rq-choices button{display:flex;text-align:left;height:auto;gap:10px;padding:14px;align-items:flex-start;border:1px solid #d6e1ee;border-radius:12px;color:#112846;white-space:normal;background:#fff}
+#ri .rq-choices button[aria-pressed=true]{background:#eef5ff;box-shadow:inset 0 0 0 1px #1764df;border-color:#1764df;color:#0b4ea9}
+#ri .rq-choices button:hover{border-color:#2266cc;background:#f6faff}
+#ri .rq-choices svg{color:#145bc4;width:18px;height:18px;flex:none}
+#ri .rq-choices small{display:block;color:#536581;line-height:1.4;font-size:12px;font-weight:400;margin-top:6px}
+#ri .rq-work{display:grid;grid-template-columns:minmax(0,1.58fr) minmax(235px,1fr);gap:20px;padding:0 22px 21px}
+#ri .rq-fields{grid-template-columns:repeat(auto-fit,minmax(114px,1fr));margin:1px 0 17px}
+#ri .rq-inputs label{font-size:12px;font-weight:650;color:#233c5c}
+#ri .rq-inputs select{width:100%;display:block;min-height:39px;padding:6px 10px;border-radius:8px;margin-top:6px}
+#ri .rq-terms{margin:7px 0;padding:6px;border:1px solid #c2d2e8;border-radius:11px}
+#ri .rq-terms input{min-width:128px;flex:1;padding:6px 9px;border:0;background:#fff}
+#ri .rq-terms button,#ri .rq-try button{padding:5px 9px;min-height:28px;font-size:12px;line-height:1.2}
+#ri .rq-tag{max-width:100%;white-space:normal;overflow-wrap:anywhere;background:#ebf3ff}
+#ri .rq-try button{background:#f6f8fb;border:0}
+#ri .rq-plan{background:#f1f6fc;border-radius:12px;padding:16px;color:#164178;overflow-wrap:anywhere;display:flex;flex-direction:column;gap:6px}
+#ri .rq-plan p,#ri .rq-plan small{font-size:12px;line-height:1.5;margin:0;color:#4c627b}
+#ri .rq-plan .rq-warn{color:#884206}
+#ri .rq-plan>div{font-size:12px;font-weight:650}
+#ri .rq-actions{margin-top:6px}
+#ri .rq-question{padding:14px;background:#edf5ff;border-left:3px solid #2159c8;line-height:1.5}
+@media(max-width:1020px){#ri .rq-work{grid-template-columns:1fr}#ri .rq-choices{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:600px){#ri .rq-choices{grid-template-columns:1fr}#ri .rq-work,#ri .rq-choices{padding:12px}}
+
+#ri .rq-caution{display:flex;align-items:baseline;flex-wrap:wrap;gap:8px 15px;padding:12px 15px;background:#fff7e9;border:1px solid #f0d3a7;border-radius:11px;color:#775118;font-size:13px;line-height:1.45}
+#ri .rq-caution strong{color:#75410b}
+#ri .rq-caution span{flex:1 1 310px}

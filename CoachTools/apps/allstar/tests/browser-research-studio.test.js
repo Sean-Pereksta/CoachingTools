@@ -474,7 +474,7 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
  await click('clearValues');await field('keys.0').selectOption('coach');
  assert.equal(await p.locator('#ri-data tbody tr').count(),2);
  await field('display').selectOption('ranked');
- assert.match(await header(),/Rank.*Coach.*Booking skills.*Discovery/s);
+ assert.match(await header(),/Rank.*Most recent coach.*Booking skills.*Discovery/s);
  await p.locator('#ri-search').fill('North');
  assert.deepEqual(await phraseVolume(p.locator('#ri-data tbody tr').first()),['6','15']);
  assert.deepEqual(await phraseVolume(p.locator('#ri-data tfoot')),['6','15']);

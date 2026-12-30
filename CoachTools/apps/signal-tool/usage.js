@@ -3,7 +3,7 @@
 'use strict';
 const esc=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const norm=x=>String(x??'').trim().toLowerCase().replace(/\s+/g,' ');
-const plain=x=>norm(x).normalize('NFKD').replace(/\p{M}/gu,'').replace(/['’]/g,'').replace(/[^\p{L}]+/gu,' ').trim();
+const plain=x=>norm(x).normalize('NFKD').replace(/\p{M}/gu,'').replace(/['’]/g,'').replace(/[^\p{L}\p{N}]+/gu,' ').trim();
 const name=x=>x.includes('@')?x.split('@')[0].split(/[._]+/).map(w=>w[0]?.toUpperCase()+w.slice(1)).join(' '):x.trim();
 const real=x=>Number.isFinite(x);
 const fmt=x=>real(x)?x.toLocaleString('en-US',{maximumFractionDigits:2}):'—';
@@ -16,24 +16,18 @@ const duration=p=>p.start&&p.end?1+(Date.parse(p.end)-Date.parse(p.start))/day:n
 const storage='qualtrics-coach-usage-teams-v1', settings='signal-usage-v2';
 const read=(k,f)=>{try{return JSON.parse(localStorage.getItem(k))??f}catch{return f}};
 const save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v));return true}catch{return false}};
-function validate(teams){
- if(!Array.isArray(teams)||teams.length>1000)throw Error('Expected an array of up to 1,000 teams.');
- const ids=new Set();
- return teams.map(t=>{
-  if(typeof t?.name!=='string'||!t.name.trim()||!Array.isArray(t.members)||!t.members.every(m=>typeof m==='string'&&m.trim()))throw Error('Each team needs a name and a list of names or emails.');
-  const id=String(t.id||norm(t.name));
-  if(ids.has(id))throw Error('Duplicate team ID in import.');
-  ids.add(id);
-  return {id,name:t.name.trim(),members:unique(t.members.map(x=>x.trim()))};
- });
-}
-const s={view:'dash',team:'',coach:'',q:'',sort:'activity',metric:'activity',asc:false,mode:'raw',by:'people',kind:'value',edit:'',teams:[],pending:null,periods:[],beforeId:'',afterId:'',aliases:new Map(),message:'',detail:'',pin:new Set(),kpis:{},kpi:'Cash'};
-try{s.teams=validate(read(storage,[]));s.aliases=new Map(read(settings,[]))}catch{s.message='Saved roster not readable. Import a team JSON to restore it.'}
+const {teams:validate,aliases,prepare}=window.SignalUsageInput;
+const s={view:'dash',team:'',coach:'',q:'',sort:'calls',metric:'calls',asc:false,mode:'raw',by:'people',kind:'value',edit:'',teams:[],pending:null,periods:[],beforeId:'',afterId:'',aliases:new Map(),message:'',detail:'',pin:new Set(),kpis:{},kpi:'Cash'};
+s.teams=validate(read(storage,[]));s.aliases=aliases(read(settings,[]));
 function saveTeams(){
  if(!save(storage,s.teams)||!save(settings,[...s.aliases]))s.message='Browser storage unavailable. Export teams to keep your changes.';
 }
+let board;
+const cachedUsers=new WeakMap();
+function active(){return get(s.afterId)||(!s.periods.length&&window.SignalModel?.virtual)}
 function get(id){return s.periods.find(p=>p.id===id)}
 function people(){
+ if(!s.periods.length&&s.view==='dash'&&window.SignalModel?.virtual)return SignalModel.virtual.users;
  return [...new Map(s.periods.flatMap(p=>p.users.map(u=>[u.email,u]))).values()].sort((a,b)=>a.name.localeCompare(b.name))
 }
 function resolve(x,us){
@@ -50,11 +44,13 @@ function resolve(x,us){
  return m.length===1?{email:m[0].email,status:'Matched · '+m[0].email}:{status:m.length?'Needs review':us.length?'No matching row':'Waiting for data'};
 }
 function members(t,us){return new Set(t.members.map(x=>resolve(x,us).email).filter(Boolean))}
-function selection(){
- let us=people(),teams=s.teams.filter(t=>!s.team||s.team===t.id);
- if(s.by==='teams')teams=teams.filter(t=>norm(t.name).includes(norm(s.q)));
+function selection(query=s.q){
+ const us=people(),needle=norm(query),words=needle.split(/[,;]+/).map(k=>k.trim()).filter(Boolean);
+ let teams=s.teams.filter(t=>!s.team||s.team===t.id);
+ if(s.by==='teams')teams=teams.filter(t=>norm(t.name).includes(needle));
  const ids=s.team||s.by==='teams'?new Set(teams.flatMap(t=>[...members(t,us)])):null;
- return us.filter(u=>(!ids||ids.has(u.email))&&(!s.coach||s.coach===u.email)&&(s.by==='teams'||norm(u.name+' '+u.email).includes(norm(s.q))));
+ return us.filter(u=>(!ids||ids.has(u.email))&&(!s.coach||s.coach===u.email)&&(s.by==='teams'||!words.length||
+  words.some(q=>norm(u.name+' '+u.email+' '+(window.SignalModel?.links.get(u.email)?.name||'')).includes(q))));
 }
 function metadata(rows){
  let lines=rows.map(r=>r.join(' ')),start='',end='',days=0;
@@ -63,7 +59,7 @@ function metadata(rows){
   if(m)days=+m[1];
   let dates=t.match(/\b(?:\d{4}-\d\d?-\d\d?|\d\d?\/\d\d?\/\d{4})\b/g);
   if(!start&&dates?.length===2){
-   let times=dates.map(d=>Date.parse(d.replace(/^(\d\d?)\/(\d\d?)\/(\d{4})$/,(_,a,b,c)=>c+'-'+a.padStart(2,'0')+'-'+b.padStart(2,'0'))+'T00:00:00Z'));
+   let times=dates.map(d=>Date.parse(window.SignalUsageInput.date(d)+'T00:00:00Z'));
    if(times.every(real)&&times[1]>=times[0]){
     start=iso(times[0]);end=iso(times[1]-((times[1]>times[0]&&(days===(times[1]-times[0])/day||(!days&&/(12:00 AM|00:00:00)\s*\(?UTC/i.test(t))))?day:0));
    }
@@ -78,41 +74,10 @@ function named(x){
 }
 
 function parse(wb,file){
- let users=new Map(),details=[],period={};
- for(let [metric,match] of Object.entries({logins:/^log ?ins?$/,pages:/^page visits?$/,calls:/^(?:#\s*(?:of )?|number of )?calls? listened(?: to)?$/,details:/^specific details?$/})){
-  let sheet=wb.SheetNames.find(x=>match.test(norm(x)));
-  if(!sheet)throw Error('Missing sheet for '+metric+'. Expected Logins, Page Visits, # of Calls Listened and Specific Details.');
-  let rows=window.XLSX.utils.sheet_to_json(wb.Sheets[sheet],{header:1,blankrows:false,defval:'',raw:true});
-  let isDetail=metric==='details';
-  let i=rows.findIndex(r=>r.some((v,j)=>/^user(?: email)?$/.test(norm(v))&&norm(r[j+1])===(isDetail?'object':'volume')));
-  if(i<0)throw Error('Missing User / '+(isDetail?'Object':'Volume')+' header in '+sheet);
-  let j=rows[i].findIndex(v=>/^user(?: email)?$/.test(norm(v)));
-  if(metric==='logins')period=metadata(rows.slice(0,i));
-  for(let r of rows.slice(i+1)){
-   let email=norm(r[j]),value=String(r[j+(isDetail?2:1)]??'').trim(),n=+value.replace(/,/g,'');
-   if(!email||!value||!real(n)||n<0||/^(total|sum|grand total|other|user|unknown|n\/a|none|null)$/.test(email))continue;
-   if(!email.includes('@')&&!/\p{L}[\p{L}.’'-]*(?:,?\s+)\p{L}/u.test(email))continue;
-   if(isDetail){
-    let page=String(r[j+1]).trim();
-    if(named(page))details.push({email,page,count:n});
-   }else{
-    if(!users.has(email))users.set(email,{email,name:name(String(r[j]).trim()),logins:null,calls:null,pages:null});
-    let u=users.get(email);u[metric]=(u[metric]??0)+n;
-   }
-  }
- }
- if(!users.size)throw Error('No coaches found under the User headers.');
- return prepare({file,id:uid(),...period,users:[...users.values()],details});
+ return window.SignalUsageInput.parse(wb,file,{named,metadata,
+  readSheet:ws=>window.XLSX.utils.sheet_to_json(ws,{header:1,blankrows:false,defval:'',raw:true})});
 }
 function ratio(u){return u.logins>0&&real(u.calls)&&real(u.pages)?(u.pages+u.calls)/u.logins:null}
-function prepare(p){
- if(!p||!Array.isArray(p.users)||!p.users.length||p.users.some(u=>!u||!norm(u.email)||['logins','calls','pages'].some(k=>u[k]!=null&&(!real(u[k])||u[k]<0))))throw Error('Invalid usage records.');
- if((p.start&&!/^\d{4}-\d\d-\d\d$/.test(p.start))||(p.end&&!/^\d{4}-\d\d-\d\d$/.test(p.end))||(p.start&&p.end&&!(duration(p)>0)))throw Error('Check period dates.');
- let users=p.users.map(u=>({...u,email:norm(u.email),name:String(u.name||name(u.email)),activity:ratio(u)}));
- if(new Set(users.map(u=>u.email)).size!==users.length)throw Error('Duplicate coach in saved period.');
- if(p.details!=null&&(!Array.isArray(p.details)||p.details.some(d=>typeof d?.page!=='string'||!real(d.count))))throw Error('Invalid named page records.');
- return {file:String(p.file||'Usage'),id:String(p.id||uid()),start:p.start||'',end:p.end||'',days:duration(p)||(+p.days>0?+p.days:null),users,details:p.details||[]};
-}
 function download(data,filename,type){
  const a=document.createElement('a'),url=URL.createObjectURL(new Blob([data],{type}));a.href=url;a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(url),3000)
 }
@@ -121,9 +86,10 @@ const labels={activity:'Activity / login',calls:'Calls listened',logins:'Logins'
 const percent=k=>k==='kpi'||k==='share';
 const fields=Object.keys(labels);
 const factor=p=>s.mode==='rate'?(p.days?30/p.days:null):1;
-function calc(p,ids){
+function calc(p,ids,timed=false){
  if(!p)return {};
- const us=p.users.filter(u=>ids.has(u.email)),m={size:us.length},f=factor(p);
+ if(!cachedUsers.has(p))cachedUsers.set(p,new Map(p.users.map(u=>[u.email,u])));
+ const users=cachedUsers.get(p),us=Array.from(ids,id=>users.get(id)).filter(Boolean),m={size:us.length},f=factor(p);
  for(let k of ['logins','pages','calls']){
   const vals=us.map(u=>u[k]).filter(real);
   m[k]=vals.length&&f?vals.reduce((a,b)=>a+b,0)*f:null;
@@ -134,19 +100,33 @@ function calc(p,ids){
  const totals=complete.reduce((a,u)=>({pages:a.pages+u.pages,calls:a.calls+u.calls,logins:a.logins+u.logins}),{pages:0,calls:0,logins:0});
  m.activity=ratio(totals);m.activityN=complete.length;
  const kpis=s.kpis[p.id]||{},seen=new Set();m.num=m.den=0;
- const counted=new Set();m.hits=null;m.sessions=null;m.hitsN=0;
+ const counted=new Set(),outcomes=new Map();m.hits=null;m.sessions=null;m.hitsN=0;
  for(let id of ids){
   const k=kpis[id];if(!k)continue;
   const key=k.id||k.coach||id;
+  if(k.session)outcomes.set(key,k.session);
   if(!counted.has(key)&&real(k.hits)&&k.hits>=0&&real(k.sessions)&&k.sessions>=k.hits){
    counted.add(key);m.hits=(m.hits??0)+k.hits;m.sessions=(m.sessions??0)+k.sessions;m.hitsN++;
   }
-  if(!real(k.num)||!(k.den>0)||!real(k.den))continue;
+  const overall=!timed&&window.SignalModel?.referenceAll;
+  const raw=overall?SignalModel.stats?.get(k.coach):null;
+  const num=overall?(s.kpi==='Cash'?raw?.a:raw?.w):k.num;
+  const den=overall?(s.kpi==='Cash'?raw?.o:raw?.j):k.den;
+  if(!real(num)||!(den>0)||!real(den))continue;
   const match=k.id||k.coach||id;if(seen.has(match))continue;seen.add(match);
-  m.num+=k.num;m.den+=k.den;
+  m.num+=num;m.den+=den;
  }
  m.kpi=m.den?m.num*100/m.den:null;
  m.share=m.sessions>0?100*m.hits/m.sessions:null;
+ m.covered=seen.size;
+ if(window.SignalOutcomes){
+  const entries=[...outcomes.values()];
+  const result=SignalOutcomes.pool(entries.map(x=>x.result));
+  const known=entries.filter(x=>real(x.hits));
+  const pct=v=>real(v)?v*100:null;
+  Object.assign(m,{result,entries,before:pct(result.before),after:pct(result.after),gain:pct(result.change),success:pct(result.success),
+    cases:known.length?known.reduce((n,x)=>n+x.hits,0):null,all:known.length?known.reduce((n,x)=>n+x.sessions,0):null});
+ }
  return m;
 }
 let host;
@@ -155,19 +135,24 @@ function data(){
  return {periods:s.periods,teams:s.teams,selected:selection().map(u=>u.email),beforeId:s.beforeId,afterId:s.afterId,
   resolved:Object.fromEntries(s.teams.map(t=>[t.id,[...members(t,us)]]))};
 }
-function backup(){return {version:2,...data(),aliases:[...s.aliases]}}
-function aliases(xs=[]){
- if(!Array.isArray(xs)||xs.some(pair=>!Array.isArray(pair)||pair.length!==2||pair.some(x=>typeof x!=='string')))throw Error('Invalid roster aliases.');
- return new Map(xs);
-}
+function backup(){return {version:2,...data(),aliases:[...s.aliases],...window.SignalModel?.backup()}}
 function restore(o,demo=false){
- const teams=validate(o.teams),periods=o.periods.map(prepare),links=aliases(o.aliases);
- if(new Set(periods.map(p=>p.id)).size!==periods.length)throw Error('Duplicate saved periods.');
+ const notes=[],teams=validate(o,notes),periods=[],links=aliases(o?.aliases,notes),ids=new Set();
+ if(!Array.isArray(o?.periods))throw Error('No usage periods in this backup. Use Import teams for a team list.');
+ for(const item of o.periods){
+  try{
+   const p=prepare(item);
+   if(ids.has(p.id)){notes.push('Skipped repeated period '+p.file+'.');continue}
+   ids.add(p.id);periods.push(p);
+  }catch(err){notes.push('Skipped a period. '+err.message)}
+ }
+ if(o.periods.length&&!periods.length)throw Error('No readable periods. Your current workspace was kept.');
+ if(!periods.length&&!teams.length&&!s.demo&&!demo&&(!Array.isArray(o.teams)||o.teams.length))throw Error('No readable teams or periods.');
  if(demo&&!s.demo)s.original=backup();
- Object.assign(s,{teams,periods,aliases:links,demo,team:'',coach:'',q:'',by:'people',view:'dash',detail:'',beforeId:'',afterId:'',edit:'',pending:null,kpis:{},message:'',pin:new Set()});
+ Object.assign(s,{teams,periods,aliases:links,demo,team:'',coach:'',q:'',by:'people',view:'dash',detail:'',beforeId:'',afterId:'',edit:'',pending:null,kpis:{},message:notes.join(' '),pin:new Set()});
  choosePeriods();
  if(get(o.afterId)){s.afterId=o.afterId;s.beforeId=get(o.beforeId)?o.beforeId:''}
- if(!demo)saveTeams();
+ if(!demo){saveTeams();window.SignalModel?.restore(o)}
  redraw();
 }
 function choosePeriods(){
@@ -175,9 +160,9 @@ function choosePeriods(){
  s.beforeId=s.periods.at(-2)?.id||'';s.afterId=s.periods.at(-1)?.id||'';
 }
 function csv(){
- const rows=compare().rows;
+ const rows=board?.view()?.rows||compare().rows;
  const cols=['logins','pages','calls','activity','total','kpi','den','hits','sessions','share'];
- const list=[['Name','Email / Team ID','Before file','Current file','Count mode',...cols.flatMap(k=>['Prior ','Current '].map(z=>z+(({sessions:'All coachings',share:'Match share %'})[k]||labels[k]|| (k==='kpi'?s.kpi+' %':'KPI volume')))),'Activity change'],...rows.map(r=>[r.name,r.id,get(s.beforeId)?.file,get(s.afterId)?.file,s.mode,...cols.flatMap(k=>[r.b[k],r.a[k]]),r.change])];
+ const list=[['Name','Email / Team ID','Before file','Current file','Count mode',...cols.flatMap(k=>['Prior ','Current '].map(z=>z+(({sessions:'All coachings',share:'Match share %'})[k]||labels[k]|| (k==='kpi'?s.kpi+' %':'KPI volume')))),'Activity change','Coaching search','Matching coachings','All coachings','Coaching before %','Coaching after %','Change pp','Improved %','Measured rep-weeks','Pending','Weekly owner','Match method','Source','Metric','Coaching dates from','Coaching dates through','Weekly rate coverage'],...rows.map(r=>[r.name,r.id,get(s.beforeId)?.file,get(s.afterId)?.file,s.mode,...cols.flatMap(k=>[r.b[k],r.a[k]]),r.change,SignalModel.config.include||'All',r.a.cases,r.a.all,r.a.before,r.a.after,r.a.gain,r.a.success,r.a.result?.measured,r.a.result?.pending,SignalModel.links.get(r.id)?.name,SignalModel.links.get(r.id)?.how,SignalModel.source.lane,s.kpi,SignalModel.time.from,SignalModel.time.to,SignalModel.referenceAll?'All weekly dates':'Complete weeks in each board'])];
  const quote=x=>'"'+(typeof x==='string'&&/^\s*[=+@\-\t\r]/.test(x)?"'":'')+String(x??'').replace(/"/g,'""')+'"';
  download('\uFEFF'+list.map(r=>r.map(quote).join(',')).join('\r\n'),'coach-usage-comparison.csv','text/csv;charset=utf-8')
 }
@@ -195,20 +180,20 @@ function top(){
  ${btn('view','Overview','dash',s.view==='dash'?'su-active':'')}
  ${btn('view','Team Builder · '+s.teams.length,'teams',s.view==='teams'?'su-active':'')}
  ${btn('view','Periods · '+s.periods.length,'periods',s.view==='periods'?'su-active':'')}
- ${upload('roster','Import teams','.json')}${btn('research','Usage + outcomes ↗')}</div>
- ${s.demo?'<div class="su-note">Illustrative data. Exit demo before importing personal data. '+btn('exit','Exit demo')+'</div>':''}
+ ${upload('roster','Import teams','.json')}${btn('research','Detailed study')}</div>
+
  <div class="su-alert" aria-live="polite">${esc(s.message)}</div>`;
 }
 function welcome(){
  return `<div class="su-intro"><div><small>01 &nbsp; / &nbsp; COACH COMPARISON</small><h2>How is your team using Qualtrics?</h2><p>Open an Admin Usage Board export to see activity. Choose several files for trends, or start by saving a roster.</p>
  <div class="su-bar">${upload('usage','+ Add usage workbooks','.xlsx',true)}${btn('view','Create a team','teams')}</div></div>
- <div class="su-hint"><b>What to export</b><p>Logins, Page Visits, # of Calls Listened and Specific Details.</p><small>Teams can be imported before usage arrives. Roster entries are saved in this browser.</small></div></div>
+ <div class="su-hint"><b>What to export</b><p>Logins, Page Visits, # of Calls Listened and Specific Details. Each sheet can be read independently.</p><small>Teams can be imported before usage arrives. Roster entries are saved in this browser.</small></div></div>
  <div class="su-bar">${upload('restore','Restore usage backup','.json')}${s.teams.length?btn('export','Export teams'):''}</div>`
 }
 function periods(){
  return `<div class="su-card"><div class="su-bar"><h3 class="su-grow">Coverage and imports</h3>${upload('usage','+ Add workbooks','.xlsx',true)}${btn('backup','Back up usage')}${upload('restore','Restore backup','.json')}</div>
  <p>Verify the first and last included day. If a date is missing, set both dates here to connect MyOne. Dates are inclusive. Exports stay in this session unless backed up. Teams are saved automatically.</p>
- ${s.periods.map(p=>`<div class="su-bar su-period"><div class="su-grow"><b>${esc(p.file)}</b><small>${p.users.length} coaches · ${p.days||'?'} days</small></div>
+ ${s.periods.map(p=>`<div class="su-bar su-period"><div class="su-grow"><b>${esc(p.file)}</b><small>${p.users.length} coaches · ${p.days||'?'} days</small>${p.notes?.length?'<small>'+esc(p.notes.join(' '))+'</small>':''}</div>
  ${['start','end'].map(k=>`<label>${k==='start'?'Start':'End'}<input type="date" data-su-date="${k}" data-v="${esc(p.id)}" value="${p[k]}"></label>`).join('')}
  ${btn('remove','Remove',p.id)}</div>`).join('')||'<p>No workbooks yet.</p>'}</div>`
 }
@@ -238,20 +223,20 @@ function teams(){
  </div></div></div>`
 }
 
-function compare(){
- const peopleAll=people(),visible=selection(),ids=new Set(visible.map(u=>u.email)),a=get(s.afterId),b=get(s.beforeId);
+function compare(query=s.q,timed=false){
+ const peopleAll=people(),visible=selection(query),ids=new Set(visible.map(u=>u.email)),a=active(),b=get(s.beforeId);
  const record=(id,name,subset,rosterSize)=>{
-  const x=calc(a,subset),y=calc(b,subset),diff=k=>real(x[k])&&real(y[k])?x[k]-y[k]:null;
+  const x=calc(a,subset,timed),y=calc(b,subset,timed),diff=k=>real(x[k])&&real(y[k])?x[k]-y[k]:null;
   return {id,name,subset,rosterSize,a:x,b:y,change:diff('activity'),value:s.kind==='change'?diff(s.metric):x[s.metric]};
  };
- const rows=s.by==='teams'?s.teams.filter(t=>(!s.team||t.id===s.team)&&norm(t.name).includes(norm(s.q))).map(t=>record(t.id,t.name,new Set([...members(t,peopleAll)].filter(x=>ids.has(x))),t.members.length)):visible.map(u=>record(u.email,u.name,new Set([u.email]),1));
+ const rows=s.by==='teams'?s.teams.filter(t=>(!s.team||t.id===s.team)&&norm(t.name).includes(norm(query))).map(t=>record(t.id,t.name,new Set([...members(t,peopleAll)].filter(x=>ids.has(x))),t.members.length)):visible.map(u=>record(u.email,u.name,new Set([u.email]),1));
  const v=r=>s.sort==='name'?r.name:s.sort==='change'?r.change:r.a[s.sort];
  rows.sort((x,y)=>{
   const a=v(x),b=v(y);
   if(a==null||b==null)return (a==null)-(b==null);
   return (s.asc?1:-1)*(s.sort==='name'?a.localeCompare(b):a-b);
  });
- return {ids,rows,a,b,summary:record('', '',ids,ids.size)};
+ return {ids,rows,a,b,record,summary:record('', '',ids,ids.size)};
 }
 function graph(points,k){
  const vals=points.map(p=>p.m[k]),valid=vals.filter(real),max=Math.max(...valid,0),min=Math.min(...valid,max);
@@ -264,7 +249,7 @@ function graph(points,k){
  }).join('')}</svg>`
 }
 function trends(c){
- const points=s.periods.map(p=>({p,m:calc(p,c.ids)}));
+ const points=s.periods.map(p=>({p,m:calc(p,c.ids,true)}));
  const keys=[...fields.slice(0,5),'kpi','hits','share'],multi=points.length>1;
  let roster=people(),teams=s.teams.filter(t=>s.team?t.id===s.team:s.by==='teams'&&norm(t.name).includes(norm(s.q)));
  let unmatched=unique(teams.flatMap(t=>t.members.filter(x=>!resolve(x,roster).email)));
@@ -357,36 +342,26 @@ function pages(c){
   return '<tr><td>'+esc(r.name)+'</td>'+top.map(x=>'<td style="background:rgba(20,138,117,'+(t.get(x)||0)/max*.4+')">'+fmt(t.get(x))+'</td>').join('')+'</tr>';
  }).join('')}</tbody></table></div><small>Darker cells mark higher visit counts within that row.</small></details>`:''}</div>`;
 }
-function results(){
- const c=compare();return trends(c)+ranked(c)+table(c)+pages(c)
+function history(){
+ if(!s.periods.length)return '<p>Add an Admin Usage Board workbook to explore usage history.</p>';
+ const c=compare(s.q,true);return '<div class="su-wrap">'+trends(c)+ranked(c)+table(c)+pages(c)+'</div>';
 }
 function dashboard(){
- if(!s.periods.length)return welcome();
- const periods=s.periods.map(p=>[p.id,label(p)+(p.end?' · '+p.file:'')]);
- return `<div class="su-card su-bar">
- ${select('beforeId','Prior',[['','No baseline'],...periods.filter(([v])=>v!==s.afterId)])}
- ${select('afterId','Current',periods)}
- ${select('mode','Counts',[['raw','Exported'],['rate','Per 30 days']])}
- ${upload('usage','+ Add periods','.xlsx',true)}
- ${select('by','Compare',[['people','Coaches'],['teams','Teams']])}
- ${select('team','Team',[['','All teams'],...s.teams.map(t=>[t.id,t.name])])}
- ${select('coach','Coach',[['','All coaches'],...people().map(u=>[u.email,u.name])])}
- <label>Find<input type="search" data-su-query value="${esc(s.q)}" placeholder="${s.by==='teams'?'Team name':'Name or email'}"></label>
- ${btn('reset','Clear filters')}</div><div data-su-results>${results()}</div>`;
+ if(!active()?.users?.length)return welcome();
+ return board?.main()||'';
 }
-
 function publish(){
  window.dispatchEvent(new CustomEvent('signal-usage-change',{detail:data()}));
 }
 function redraw(emit=true){
+ if(emit)publish();
  if(host){
   host.innerHTML=`<div class="su-wrap">${top()}${s.view==='teams'?teams():s.view==='periods'?periods():dashboard()}</div>`;
+  refreshRows();
  }
- if(emit||s.view==='dash')publish();
 }
 function refreshRows(){
- let el=host?.querySelector('[data-su-results]');
- if(el&&s.afterId)el.innerHTML=results();
+ if(s.view==='dash'&&host?.querySelector('[data-su-results]'))board?.paint();
 }
 function reset(){Object.assign(s,{q:'',team:'',coach:'',detail:'',pin:new Set(),by:'people'})}
 function toggle(){s.detail='';s.pin.clear()}
@@ -406,8 +381,8 @@ async function files(input){
  if(s.demo){announce('Exit demo to restore your private workspace first.');input.value='';return}
  const errors=[];announce('');
  try{
-  if(kind==='usage'){
-   let count=0;
+  if(['usage','before','after'].includes(kind)){
+   let count=0,last='';
    for(let file of files){
     announce('Reading '+file.name+'…');
     try{
@@ -417,11 +392,17 @@ async function files(input){
       if(!confirm('Identical usage counts to '+duplicate.file+'. Add '+file.name+' as a separate period?'))continue;
       duplicate=null;
      }
-     if(duplicate){errors.push(file.name+' already imported.');continue}
-     s.periods.push(p);count++;
+     if(duplicate){if(kind!=='usage'){last=duplicate.id;count++;continue}errors.push(file.name+' already imported.');continue}
+     s.periods.push(p);last=p.id;count++;
+     if(p.notes.length)errors.push(file.name+' · '+p.notes.join(' '));
     }catch(e){errors.push(file.name+' · '+e.message)}
    }
-   if(count){choosePeriods();reset();s.view='dash';s.kind='value';}
+   if(count){
+    const prev=s.beforeId,cur=s.afterId;choosePeriods();
+    if(kind==='before'&&cur){s.beforeId=last===cur?'':last;s.afterId=cur}
+    if(kind==='after'&&cur){s.afterId=last;s.beforeId=last===prev?cur:prev||cur;if(s.beforeId===last)s.beforeId=''}
+    reset();s.view='dash';s.kind='value';
+   }
    announce((count?count+' workbook'+(count===1?'':'s')+' added. Confirm dates in Periods. ':'')+errors.join(' '));
    redraw(count>0);
   }else{
@@ -430,9 +411,9 @@ async function files(input){
     if((s.periods.length||s.teams.length)&&!confirm('Restore this backup and replace current usage periods and teams?'))return;
     restore(incoming);return
    }
-   const teams=validate(Array.isArray(incoming)?incoming:incoming.teams);
+   const teams=validate(incoming,errors);
    if(!teams.length)throw Error('No teams found.');
-   s.pending={teams,aliases:aliases(incoming.aliases)};s.view='teams';redraw(false);
+   s.pending={teams,aliases:aliases(incoming.aliases,errors)};s.view='teams';announce(errors.join(' '));redraw(false);
   }
  }catch(e){announce('Import failed. '+e.message)}finally{input.value=''}
 }
@@ -441,10 +422,10 @@ function click(e){
  const action=el.dataset.suAction,v=el.dataset.v,t=s.teams.find(t=>t.id===s.edit);
  announce('');
  switch(action){
- case 'research': window.signalNavigate?.('research');return;
+ case 'research':window.signalNavigate?.('research');return;
  case 'exit':window.SignalUsage.exitDemo();return;
  case 'view':s.view=v;redraw(false);return;
- case 'reset':reset();break;
+ case 'reset':reset();board?.clear();break;
  case 'remove':
   if(!confirm('Remove '+get(v).file+' from this workspace?'))return;
   s.periods=s.periods.filter(p=>p.id!==v);choosePeriods();reset();break;
@@ -536,7 +517,7 @@ function change(e){
 function input(e){
  const a=e.target;
  if(a.hasAttribute('data-su-query')){
-  s.q=a.value;toggle();refreshRows();publish();
+  s.q=a.value;s.detail='';refreshRows();
  }else if(a.hasAttribute('data-su-members')){
   for(const el of host.querySelectorAll('[data-su-member]'))el.closest('.su-member').hidden=!norm(el.parentElement.textContent).includes(norm(a.value))
  }
@@ -545,6 +526,7 @@ function mount(root){
  if(!root)return;
  if(host!==root){
   host=root;
+  board=window.SignalBoard?.create({host,s,compare,calc,people,selection,refreshRows,redraw,announce,btn,select,upload,get,active,reset,esc,fmt,quartile,opt,labels,named});
   host.addEventListener('click',click);
   host.addEventListener('change',change);
   host.addEventListener('input',input);
@@ -552,11 +534,11 @@ function mount(root){
  }
  redraw();
 }
-window.SignalUsage={mount,getData:data,getBackup:backup,restoreBackup:restore,
+window.SignalUsage={mount,history,click,change,refreshRows,showUsage(){s.view='dash';redraw(false)},openOutcomes(){s.view='dash';board?.outcomes();redraw(false)},getData:data,getBackup:backup,restoreBackup:restore,
  loadDemo(periods,teams){restore({periods,teams},true)},
  isDemo(){return !!s.demo},
  exitDemo(){if(s.demo)restore(s.original)},
- setKpis(map,label='Cash'){s.kpis=map||{};s.kpi=label;refreshRows()}
+ setKpis(map,label='Cash',paint=true){s.kpis=map||{};s.kpi=label;if(paint)redraw(false)}
 };
 })();
 

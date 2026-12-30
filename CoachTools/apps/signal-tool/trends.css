@@ -44,3 +44,68 @@
 .st-app [data-evidence]{scroll-margin-top:85px}
 @media(max-width:750px){.st-app .st-two{grid-template-columns:1fr}.st-app .st-edges>div{grid-template-columns:1fr auto}.st-app .st-card{padding:12px}.st-app td,.st-app th{padding:8px}.st-app form input{flex-basis:100%}}
 @media print{.st-app .st-flex{display:none}.st-app .st-over{max-height:none;overflow:visible}.st-app .st-card{break-inside:avoid}}
+
+/* Shared Signal workspace colors and component sizing. */
+.st-app{--st-green:#1555b9;--st-line:#d8e3f3;--st-gold:#135bd7;color:#112847;container-type:inline-size}
+.st-app :is(button,select,input),.st-app .st-upload{border-color:#c8d8ee;color:#133660;border-radius:8px;padding:7px 11px;min-height:33px}
+.st-app :is(label,p,.st-note,td small){color:#476080}
+.st-app label{font-size:12px;gap:4px}
+.st-app .st-flex{gap:7px 9px;margin:8px 0}
+.st-app :is(button:hover,.st-on,.st-primary,.st-upload:hover,.st-upload:focus-within){background:#155bd7;color:white;border-color:#155bd7}
+.st-app .st-upload{color:white;border-color:#155bd7}
+.st-app .st-on:hover,.st-app .st-primary:hover{background:#073b99}
+.st-app :is(button,select,summary,input):focus-visible{outline-color:#2070ed}
+.st-app .st-link{color:#0d52bf}
+.st-app .st-link:hover{color:#102b5a;background:transparent}
+.st-app .st-card,.st-app .st-more{border-radius:13px;margin:12px 0;padding:16px 18px;box-shadow:0 2px 8px #233d6806}
+.st-app .st-more{padding:10px 14px}
+.st-app .st-card h3{font-size:18px;color:#102543;margin-bottom:12px}
+.st-app .st-card h4{font-size:16px;margin:20px 0 6px}
+.st-app .st-note{margin:6px 0;font-size:12px}
+.st-app .st-details{padding:2px 0;background:none;border:0;margin:6px 0;box-shadow:none}
+.st-app .st-details summary{font-size:12px;font-weight:600;color:#456188}
+.st-app .st-details[open]{background:#fff;padding:10px;border:1px solid var(--st-line)}
+.st-app th{background:#edf3fc;color:#344f71;border-bottom:1px solid #d4e2f6;font-weight:650}
+.st-app table{color:#152e50}
+.st-app td,.st-app th{border-color:#e3ecf7;padding:9px 12px}
+.st-app tbody tr:hover td{background:#f0f6ff}
+.st-app tbody td:first-child{min-width:145px}
+.st-app svg text{fill:#526989;font-size:12px}
+.st-app .st-over:has([data-key^=aggregation]) select{min-width:116px;font-weight:450}
+.st-app .st-over:has([data-key^=aggregation]) label{font-size:0;gap:0}
+.st-app .st-info{align-self:center;font-size:12px;font-weight:600;color:#0d52bf}
+.st-app .st-insights{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(205px,100%),1fr));gap:10px;margin:12px 0}
+.st-app .st-insights button{display:grid;text-align:left;gap:5px;align-content:start;border-radius:12px;white-space:normal;color:#112847;background:white;padding:12px 14px;border:1px solid var(--st-line);border-top:3px solid #78a8ef}
+.st-app .st-insights button:hover,.st-app .st-insights button.chosen{background:#e9f2ff;border-color:#5694ed}
+.st-app .st-insights button small,.st-app .st-insights button span{color:#466182;font-size:12px;font-weight:500;line-height:1.3;overflow-wrap:anywhere}
+.st-app .st-insights button b{font-weight:700;color:#0a438e;font-size:20px;letter-spacing:-.5px}
+.st-app .st-best button small{font-weight:650}
+.st-app .st-best button.chosen{background:linear-gradient(114deg,#0b2246,#0d469d);border-color:#0d469d}
+.st-app .st-best button.chosen b{color:white}
+.st-app .st-best button.chosen :is(span,small){color:#dceaff}
+.st-app .st-scan{display:grid;gap:14px;background:white;border-radius:14px;border:1px solid #dce7f4;padding:25px;margin:15px 0}
+.st-app .st-scan progress{width:100%;accent-color:#1461da}
+.st-app .st-empty{border-color:#bdd2f0;padding:42px 16px}
+.st-app .st-empty strong{font-size:21px}
+.st-app .st-wide{max-height:270px}
+.st-app .st-two{margin:8px 0;gap:16px}
+.st-app .st-trace{min-width:0}
+.st-app .st-trace-head{display:flex;align-items:center;gap:10px;font-size:17px;flex-wrap:wrap;line-height:1.2;margin:0 0 12px}
+.st-app .st-trace-head span{color:#566e8e;font-size:12px}
+.st-app .st-trace-head strong{font-size:19px}
+.st-app .st-trace .st-wide{max-height:242px}
+.st-app .st-figure p{margin:6px 0;color:#1c426d}
+.st-app .st-presets{display:flex;gap:7px 15px;flex-wrap:wrap;margin:9px 0}
+.st-app .st-presets button{border:none;padding:0;min-height:23px;background:none;color:#1356b8;font-size:13px}
+.st-app .st-presets button:hover{color:#122b50;text-decoration:underline}
+.st-app .st-edges{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(470px,100%),1fr));gap:0 20px;max-height:345px;overflow:auto}
+.st-app .st-edges span{background:#edf3fc}
+.st-app .st-edges>div{font-size:13px}
+.st-app .st-match{padding:7px 2px 0}
+.st-app .st-match strong{font-size:16px;letter-spacing:-.2px}
+.st-app .st-match .st-note{margin:2px 0 6px}
+.st-app .st-chip-name{max-width:200px}
+.st-app .st-diagnostic{display:grid;grid-template-columns:minmax(240px,1fr) minmax(370px,1.35fr);gap:18px;align-items:center}
+.st-app [data-evidence]{scroll-margin-top:18px}
+@container(max-width:810px){.st-app .st-diagnostic,.st-app .st-two{grid-template-columns:1fr}.st-app .st-insights{grid-template-columns:repeat(2,minmax(0,1fr))}.st-app .st-insights button{padding:9px}.st-app .st-insights button b{font-size:16px}}
+@container(max-width:450px){.st-app .st-insights{grid-template-columns:1fr}.st-app .st-flex label{width:100%}.st-app select{width:100%;max-width:100%}}

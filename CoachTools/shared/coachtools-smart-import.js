@@ -106,7 +106,8 @@
     const el = progressElements();
     if (!el.wrap) return;
     if (el.card) el.card.classList.remove('smart-import-active');
-    if (el.title) el.title.textContent = 'Preparing shared data';
+    if (el.title) el.title.textContent = 'Checking your files';
+    if ($('hzFixImport')) $('hzFixImport').hidden = true;
     if (el.steps) el.steps.replaceChildren();
     if (el.close) el.close.hidden = true;
     if (el.review) el.review.hidden = true;
@@ -118,6 +119,7 @@
   function finishProgress(summary, options) {
     const el = progressElements();
     hideChooser();
+    if (el.title) el.title.textContent = options?.count === 'Cancelled' ? 'Upload cancelled' : options?.warning ? 'Review this upload' : 'Upload complete';
     setProgress(100, options && options.warning ? 'Review available' : 'Ready', '', options && options.count || '', summary);
     setStep('Ready', options && options.warning ? 'warning' : 'success');
     if (el.close) el.close.hidden = false;
@@ -298,8 +300,8 @@
     chooser.innerHTML = `
       <div class="smart-import-heading">
         <div>
-          <strong>Choose what to pull in</strong>
-          <span>Filter Retail Weekly, Referral Weekly, QA, Documented Coaching, and Checklist through one shared coach scope.</span>
+          <strong>Choose who to include</strong>
+          <span>Pick coaches below, add an organization, or keep all available records.</span>
         </div>
         <button id="smartImportAll" class="command-button" type="button">Upload All Data</button>
       </div>
@@ -427,7 +429,6 @@
         chip.innerHTML = `<strong>${escapeHtml(option.value)}</strong><small>${escapeHtml(option.sourceLabel)}${state.autoSelected.has(option.id) ? ' · auto-match' : ''}</small><span>×</span>`;
         chip.addEventListener('click', () => {
           deselectOption(option, true);
-          renderChooserSelection();
           renderOptionLists();
         });
         wrap.appendChild(chip);
@@ -436,7 +437,8 @@
     const summary = chooser.querySelector('#smartImportSelectionSummary');
     const selectedBtn = chooser.querySelector('#smartImportSelectedBtn');
     const sources = new Set(selected.map(option => option.source));
-    if (summary) summary.textContent = selected.length ? `${selected.length} source value${selected.length === 1 ? '' : 's'} selected across ${sources.size} dataset${sources.size === 1 ? '' : 's'}` : 'Nothing selected yet';
+    const people = new Set(selected.map(option => normalize(option.value)));
+    if (summary) summary.textContent = selected.length ? `${people.size} name${people.size === 1 ? '' : 's'} · ${selected.length} matches across ${sources.size} source${sources.size === 1 ? '' : 's'}` : 'No coaches selected yet';
     if (selectedBtn) selectedBtn.disabled = selected.length === 0;
   }
 
@@ -453,6 +455,7 @@
     const chooser = ensureChooser();
     if (!chooser) return;
     const wrap = chooser.querySelector('#smartImportSources');
+    const positions = new Map(Array.from(wrap.querySelectorAll?.('.smart-import-source') || []).map(section=>[section.dataset.source,section.querySelector('.smart-import-option-list')?.scrollTop||0]));
     wrap.replaceChildren();
     const query = state.search;
     for (const source of FILTERABLE_SOURCES) {
@@ -461,6 +464,7 @@
       const visible = all.filter(option => !query || normalize(option.value).includes(query));
       const section = root.document.createElement('section');
       section.className = 'smart-import-source';
+      section.dataset.source = source;
       const header = root.document.createElement('div');
       header.className = 'smart-import-source-heading';
       header.innerHTML = `<strong>${escapeHtml(SOURCE_SHORT_LABELS[source] || source)}</strong><span>${all.length} unique ${root.CoachToolsImport.SOURCES[source].header} value${all.length === 1 ? '' : 's'}${query ? ` · ${visible.length} shown` : ''}</span>`;
@@ -483,7 +487,6 @@
           checkbox.addEventListener('change', () => {
             if (checkbox.checked) selectWithRelated(option);
             else deselectOption(option, true);
-            renderChooserSelection();
             renderOptionLists();
           });
           label.append(checkbox, copy);
@@ -492,6 +495,7 @@
       }
       section.append(header, list);
       wrap.appendChild(section);
+      if (!query && positions.get(source)) list.scrollTop = positions.get(source);
     }
     renderChooserSelection();
   }
@@ -502,8 +506,9 @@
     if (!chooser) return;
     if (el.card) el.card.classList.add('smart-import-active');
     chooser.hidden = false;
-    if (el.title) el.title.textContent = 'Choose data scope';
-    setProgress(58, 'Choose coaches or upload everything', '', `${state.options.length} unique values`, 'The uploaded files are recognized. Choose specific coaches / an All-Star org, or use Upload All Data to keep every row.');
+    if (el.title) el.title.textContent = 'Review your upload';
+    const detected = [...new Set(state.options.map(o => o.sourceLabel))];
+    setProgress(58, 'Choose your coaches', '', `${detected.length} sources · ${state.options.length} names across files`, detected.join(' · '));
     renderOrgs();
     renderOptionLists();
     const diagnostics = root.CoachToolsDiagnostics;

@@ -71,7 +71,14 @@
     if(payload.support) sections.push(supportHtml(payload.support));
     ui.drawer.querySelector('.ctiBody').innerHTML=sections.filter(Boolean).join('')||'<div class="ctiEmpty">No additional high-confidence detail is available.</div>';
   }
-  function openDrawer(){ if(!state.payload)return;renderDrawer();const ui=ensureUi();ui.shade.classList.add('open');ui.drawer.classList.add('open'); }
+  function openDrawer(){
+    if(state.awaitingDetails){
+      const ui=ensureUi();state.awaitingDetails=false;
+      ui.signal.disabled=true;ui.signal.querySelector('small').textContent='Checking coaching history…';
+      refresh(true).then(()=>{if(state.payload)openDrawer();}).finally(()=>{ui.signal.disabled=false;});
+      return;
+    }
+    if(!state.payload)return;renderDrawer();const ui=ensureUi();ui.shade.classList.add('open');ui.drawer.classList.add('open'); }
   function closeDrawer(){ const ui=ensureUi();ui.shade.classList.remove('open');ui.drawer.classList.remove('open'); }
 
   function renderSignal(payload){
@@ -84,9 +91,22 @@
     if(state.personId)return state.personId;
     const active=document.querySelector('[data-person-id].active,[data-person-id][aria-selected="true"]'); return active&&active.dataset&&active.dataset.personId||'';
   }
-  async function refresh(){
+  async function refresh(requested){
     clearTimeout(state.refreshTimer); state.refreshTimer=null;
     if(!root.CoachToolsIntelligence||!state.appId)return;
+    if(state.appId==='coaching-gaps' && !requested){
+      // Avoid a second complete history scan while the weekly indexes open.
+      if(root.coachToolsGapsRows==null)return;
+      if(root.coachToolsGapsRows>=50000){
+        state.awaitingDetails=true;
+        renderSignal(null);
+        const ui=ensureUi();ui.signal.hidden=false;ui.signal.dataset.tone='info';
+        ui.signal.querySelector('strong').textContent='Coaching insights';
+        ui.signal.querySelector('small').textContent='Open history and outcomes';
+        return;
+      }
+    }
+    state.awaitingDetails=false;
     try{ const payload=await root.CoachToolsIntelligence.insightForApp(state.appId,{personId:selectedPersonId()});renderSignal(payload); }catch(error){ console.warn('CoachTools intelligence signal unavailable:',error);renderSignal(null); }
   }
   function scheduleRefresh(delay){ clearTimeout(state.refreshTimer);state.refreshTimer=setTimeout(refresh,delay==null?120:delay); }
@@ -117,6 +137,7 @@
     loadCoachingGapsLayout();
     loadCoachTimelineCoordinatorRanges(state.appId);
     ensureUi();
+    if(state.appId==='coaching-gaps')root.addEventListener('coachtools:gaps-ready',()=>scheduleRefresh(150));
     if(state.appId==='people-profiles'){
       document.addEventListener('click',event=>{ const target=event.target&&event.target.closest&&event.target.closest('[data-person-id]'); if(!target)return;state.personId=target.dataset.personId||'';scheduleRefresh(220); },true);
       const observer=new MutationObserver(()=>{const id=selectedPersonId();if(id&&id!==state.personId){state.personId=id;scheduleRefresh(180);}}); observer.observe(document.documentElement,{subtree:true,attributes:true,attributeFilter:['class','aria-selected']});

@@ -1427,6 +1427,7 @@ button:focus-visible,a:focus-visible,select:focus-visible,input:focus-visible,te
 }
 </style></head>
 <body>
+<script>window.signalEmbedded=parent!==window&&(location.search.includes('integrated=1')||!!window.frameElement?.dataset?.signalFrame);if(window.signalEmbedded)document.documentElement.classList.add('sr-integrated');</script>
 <a href="#page" class="sr-skip">Skip to content</a><aside class="sidebar" id="srSidebar" aria-label="Main navigation"><button id="srNavClose" type="button" aria-label="Close navigation">Close</button>
   <a class="brand" id="brandHome" href="#library" aria-label="Signal Room home"><svg xmlns="http://www.w3.org/2000/svg" width="248" height="48" viewBox="0 0 248 48" class="sr-wordmark" role="img" aria-label="Signal Room"><title>Signal Room</title><rect x=".75" y=".75" width="46.5" height="46.5" rx="2" fill="#213F34" stroke="#A9AD8D" stroke-width="1.5"/><path d="M21 13H11v10h10v12H10M27 35V13h8l4 4v4l-4 4h-8m7 0 6 10" fill="none" stroke="#F5F1E3" stroke-width="2.25" stroke-linecap="square" stroke-linejoin="miter"/><path d="M10 40h29" stroke="#A9AD8D" stroke-width="1.5"/><g transform="translate(62 7) scale(1.07)" fill="none" stroke="#F5F1E3" stroke-width="1.85" stroke-linecap="square" stroke-linejoin="miter"><path transform="translate(0 0)" d="M12 0H3L0 3v4l3 2h6l3 2v4l-3 3H0"/><path transform="translate(15 0)" d="M0 0h8M4 0v18M0 18h8"/><path transform="translate(26 0)" d="M13 3l-3-3H3L0 3v12l3 3h7l3-3v-5H7"/><path transform="translate(42 0)" d="M0 18V0l13 18V0"/><path transform="translate(58 0)" d="M0 18 6.5 0 13 18M3 11h7"/><path transform="translate(74 0)" d="M0 0v18h11"/><path transform="translate(95 0)" d="M0 18V0h9l4 3v4l-4 3H0m7 0 6 8"/><path transform="translate(111 0)" d="M3 0h7l3 3v12l-3 3H3l-3-3V3Z"/><path transform="translate(127 0)" d="M3 0h7l3 3v12l-3 3H3l-3-3V3Z"/><path transform="translate(143 0)" d="M0 18V0l8 10 8-10v18"/></g></svg><span class="brand-subtitle">Independent datasets. Clearer decisions.</span></a>
   <button id="srFindButton" type="button" aria-haspopup="dialog" aria-controls="srFinder"><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10" cy="10" r="6.5"/><path d="m15.5 15.5 5 5"/></svg><span>Find a tool</span><kbd>/</kbd></button>
@@ -32338,6 +32339,7 @@ globalThis.SignalArtwork.icons.mapLibrary="data:image/webp;base64,UklGRiYhAABXRU
    $('#editRollups').onclick=()=>rollups(d);
   }
   if($('#copyDatasetSettings'))$('#copyDatasetSettings').onclick=()=>settingsReuse();if($('#applySettingsTemplate'))$('#applySettingsTemplate').onclick=()=>settingsReuse(true);if($('#saveSettingsTemplateBtn'))$('#saveSettingsTemplateBtn').onclick=saveTemplate;
+  if(page==='daily'&&d)root.SignalAudience?.bind(d,U());
   root.SignalPaintedIcons?.decorate();if($('#reviewDatasetSettings'))$('#reviewDatasetSettings').onclick=()=>dialog('Review independent settings','<p>Each dataset now owns an independent copy of its effective settings. Earlier differences overwritten by shared headers cannot be reconstructed.</p><p>Check priorities, directions, rate assignments, units, and Causes for <b>'+e(d.name)+'</b>. Renaming a display label keeps the stable column identity.</p><div class="dialog-actions"><button class="btn primary" id="settingsReviewed">Mark settings reviewed</button></div>',node=>{$('#settingsReviewed').onclick=()=>{d.settingsReviewedAt=M().now();M().save();node.close();U().toast('Settings review recorded for '+d.name+'.');};});
  }
  function applySearch(){
@@ -37045,7 +37047,7 @@ function bindCausesUI(){
 }
 
 function render(){
-  if(!SR.state)return;captureWorkspaceUI();markReportRechecks();let s=SR.state;$('#datasetSelect').disabled=!s.datasets.length;$('#datasetSelect').title=ds()?.name||'No dataset selected';$('#datasetSelect').innerHTML=(s.datasets.length?'':'<option value="">No dataset selected</option>')+s.datasets.map(d=>`<option value="${esc(d.id)}" ${d.id===s.activeDatasetId?'selected':''}>${esc(d.name)}</option>`).join('');$('#breadcrumb').innerHTML='<span>'+esc(shellGroupName(page))+'</span><i aria-hidden="true">/</i><strong>'+esc(pageNames[page])+'</strong>';$('#page').dataset.screen=page;$$('.sidebar nav button[data-page]').forEach(b=>{let active=b.dataset.page===page||b.dataset.page==='settings'&&['importRules','columnRules','templates','backup'].includes(page);b.classList.toggle('active',active);b.setAttribute('aria-current',b.dataset.page===page?'page':'false');});$('#workspaceCounts').textContent=`${s.datasets.length} datasets · ${s.importRules.length} import rules · ${s.savedReports.length} saved reports`;if($('#settingsNav'))$('#settingsNav').hidden=!['settings','importRules','columnRules','templates','backup'].includes(page);initConfig();if(ds()&&!dailyReport?.categoryOnly&&!dailyReport?.savedAt&&!ds().columns.some(c=>c.id===dailyConfig.rateId&&c.isRate===true&&c.type!=='category')){let c=keyRates(ds()).find(c=>c.id===ds().targetId)||keyRates(ds())[0];dailyConfig.rateId=c?.id||null;dailyConfig.rateName=SR.displayName(c)||'';dailyConfig.rateDirection=SR.directionFor(c,c)==='down'?'down':'up';if(dailyReport)dailyReport.stale=true;for(let report of dailyRegionReports)report.stale=true;}let renderers={library:()=>SRWorkspace.library(),atlas:()=>SignalAtlasWorkspace.page(),'map-library':()=>SignalAtlasWorkspace.libraryPage(),audit:auditOnlyPage,categories:causesPage,causes:causesPage,daily:dailyPage,combo:comboPage,correlations:correlationPage,data:dataPage,importRules:importRulesPage,columnRules:columnRulesPage,solutions:solutionsPage,templates:templatesPage,backup:backupPage,settings:settingsPage};$('#page').innerHTML=ruleDeleteUndoNotice()+renderers[page]();addExcelActions();bindPage();decorateButtons($('#page'));installDataTabs();installReportSetup();decorateCarriedRegionScope();restoreWorkspaceUI();checkpoint();SRWorkspace.decorate(page);
+  if(!SR.state)return;window.signalHostPage?.(page);captureWorkspaceUI();markReportRechecks();let s=SR.state;$('#datasetSelect').disabled=!s.datasets.length;$('#datasetSelect').title=ds()?.name||'No dataset selected';$('#datasetSelect').innerHTML=(s.datasets.length?'':'<option value="">No dataset selected</option>')+s.datasets.map(d=>`<option value="${esc(d.id)}" ${d.id===s.activeDatasetId?'selected':''}>${esc(d.name)}</option>`).join('');$('#breadcrumb').innerHTML='<span>'+esc(shellGroupName(page))+'</span><i aria-hidden="true">/</i><strong>'+esc(pageNames[page])+'</strong>';$('#page').dataset.screen=page;$$('.sidebar nav button[data-page]').forEach(b=>{let active=b.dataset.page===page||b.dataset.page==='settings'&&['importRules','columnRules','templates','backup'].includes(page);b.classList.toggle('active',active);b.setAttribute('aria-current',b.dataset.page===page?'page':'false');});$('#workspaceCounts').textContent=`${s.datasets.length} datasets · ${s.importRules.length} import rules · ${s.savedReports.length} saved reports`;if($('#settingsNav'))$('#settingsNav').hidden=!['settings','importRules','columnRules','templates','backup'].includes(page);initConfig();if(ds()&&!dailyReport?.categoryOnly&&!dailyReport?.savedAt&&!ds().columns.some(c=>c.id===dailyConfig.rateId&&c.isRate===true&&c.type!=='category')){let c=keyRates(ds()).find(c=>c.id===ds().targetId)||keyRates(ds())[0];dailyConfig.rateId=c?.id||null;dailyConfig.rateName=SR.displayName(c)||'';dailyConfig.rateDirection=SR.directionFor(c,c)==='down'?'down':'up';if(dailyReport)dailyReport.stale=true;for(let report of dailyRegionReports)report.stale=true;}let renderers={library:()=>SRWorkspace.library(),atlas:()=>SignalAtlasWorkspace.page(),'map-library':()=>SignalAtlasWorkspace.libraryPage(),audit:auditOnlyPage,categories:causesPage,causes:causesPage,daily:dailyPage,combo:comboPage,correlations:correlationPage,data:dataPage,importRules:importRulesPage,columnRules:columnRulesPage,solutions:solutionsPage,templates:templatesPage,backup:backupPage,settings:settingsPage};$('#page').innerHTML=ruleDeleteUndoNotice()+renderers[page]();addExcelActions();bindPage();decorateButtons($('#page'));installDataTabs();installReportSetup();decorateCarriedRegionScope();restoreWorkspaceUI();checkpoint();SRWorkspace.decorate(page);
   if(page==='atlas')SignalAtlasWorkspace.mount($('[data-atlas-workspace]'),nav);
   if(page==='map-library')SignalAtlasWorkspace.mountLibrary($('[data-atlas-gallery]'),nav);
 }
@@ -37929,7 +37931,7 @@ function restoreDraft(){let cached=SR.state.reportDrafts?.[ds()?.id];dailyConfig
 function activateDataset(id,redraw=true){CategoryWorkspace?.cancel?.();if(!SR.getDataset(id)){toast('Choose an available dataset.');return;}if(id===SR.state.activeDatasetId){if(redraw)render();return;}if(page==='daily')readDailyConfig();checkpoint();correlationWorker=null;SR.state.activeDatasetId=id;dataFilter=[];gridPage=0;restoreDraft();SR.save();if(redraw)render();}
 function datasetLibrary(){return datasetDeleteUndoNotice()+'<section class="panel"><div class="panel-head"><h3>Saved datasets</h3><label class="sr-only" for="datasetSearch">Find a dataset</label><input id="datasetSearch" class="filter-search" placeholder="Find a dataset"></div><div class="panel-body dataset-library">'+SR.state.datasets.map(d=>'<article class="dataset-card '+(d.id===ds()?.id?'current':'')+'" data-dataset-name="'+esc(d.name.toLowerCase())+'"><div class="card-head"><div class="dataset-card-title">'+graphic('database')+'<div><h3>'+esc(d.name)+(d.id===ds()?.id?' <span class="badge">IN USE</span>':'')+'</h3><p>'+d.rows.length.toLocaleString()+' rows · '+d.columns.length+' columns'+(d.regionColumnId?' · '+SR.regions(d).length+' regions':'')+'</p><span class="muted">'+(d.updateMode==='snapshot'?'Fixed snapshot · locked':'Weekly dataset · editable')+'</span></div></div><div class="actions"><button class="btn small" data-report-dataset="'+esc(d.id)+'">Build report</button><button class="btn small" data-open-dataset="'+esc(d.id)+'">Open data</button><button class="text-btn" data-save-dataset="'+esc(d.id)+'">Save / download</button><button class="text-btn" data-clone-dataset="'+esc(d.id)+'">Clone for next week</button><button class="text-btn danger" data-delete-dataset="'+esc(d.id)+'" aria-label="Delete dataset '+esc(d.name)+'">Delete dataset</button></div></div></article>').join('')+'<p class="muted">All pages share these saved datasets. Each dataset keeps its own report draft.</p></div></section>';}
 function cloneDatasetUI(id){let d=SR.getDataset(id);modal('Clone dataset for next week','<label class="modal-field">NEW DATASET NAME<input id="cloneName" value="'+esc(d.name+' · next week')+'"></label><p>This makes an independent editable copy with all existing history and columns retained. Add next week’s files to the copy; the original remains available.</p><div class="modal-actions"><button class="btn primary" id="cloneConfirm">Create editable copy</button></div>');bindClick('cloneConfirm',()=>{let name=$('#cloneName').value.trim();if(!name)return;checkpoint();SR.cloneDataset(d,name,'weekly');restoreDraft();dataFilter=[];gridPage=0;closeModal();render();toast('Independent weekly dataset created.');});}
-function regionalReportOverview(){if(!dailyRegionReports.length)return dailyReport?.groupName?'<section class="panel"><div class="panel-head"><div><div class="eyebrow">SECTION COMPARISON</div><h3>What moved alongside the rate?</h3></div></div><div class="rr-matrix-host">'+leaderMatrix([dailyReport])+'</div></section>':'';let cols=[...new Map(dailyRegionReports.flatMap(r=>r.outcomes).map(o=>[o.id,o])).values()],done=dailyRegionReports.filter(r=>r.reviewComplete&&!r.stale).length;return '<section class="panel"><div class="panel-head"><div><div class="eyebrow">BATCH REVIEW</div><h3>What changed in each section?</h3><p>Select a section name to review its findings. Your download includes all '+dailyRegionReports.length+' sections.</p></div><span class="chip rr-reviewed-count">'+done+' of '+dailyRegionReports.length+' reviewed</span></div><div class="rr-matrix-host">'+leaderMatrix(dailyRegionReports)+'</div><details class="panel-body"><summary>Compare every column across all leader sections</summary><div class="table-scroll section-gap"><table><thead><tr><th>COLUMN</th>'+dailyRegionReports.map(r=>'<th>'+esc(r.scopeLabel||r.groupName||r.regionName)+'</th>').join('')+'</tr></thead><tbody>'+cols.map(c=>'<tr><td><b>'+esc(SR.displayName(c))+'</b></td>'+dailyRegionReports.map(r=>{let o=r.outcomes.find(o=>o.id===c.id);return '<td class="'+goodClass(o||{})+'">'+sgn(o?.absolute)+(c.type==='percent'?' pp':'')+'<small>'+pct(o?.relative)+' relative<br>'+value(o?.before,c.type)+' → '+value(o?.after,c.type)+'</small></td>';}).join('')+'</tr>').join('')+'</tbody></table></div></details><div class="footnote">Each leader and region compares with its own history. Missing values stay unavailable. Review choices are saved with this dataset.</div></section>';}
+function regionalReportOverview(){if(!dailyRegionReports.length)return dailyReport?.groupName?'<section class="panel"><div class="panel-head"><div><div class="eyebrow">SECTION COMPARISON</div><h3>What moved alongside the rate?</h3></div></div><div class="rr-matrix-host">'+leaderMatrix([dailyReport])+'</div></section>':'';let cols=[...new Map(dailyRegionReports.flatMap(r=>r.outcomes).map(o=>[o.id,o])).values()],done=dailyRegionReports.filter(r=>r.reviewComplete&&!r.stale).length;return '<section class="panel"><div class="panel-head"><div><div class="eyebrow">BATCH REVIEW</div><h3>What changed in each section?</h3><p>Select a section name to review its findings. Your download includes all '+dailyRegionReports.length+' sections.</p></div><span class="chip rr-reviewed-count">'+done+' of '+dailyRegionReports.length+' reviewed</span></div><div class="sa-review"><label>Review a section<select id="saReview">'+dailyRegionReports.map((r,i)=>'<option value="'+esc(r.id)+'" '+(dailyReport?.id===r.id?'selected':'')+'>'+(i+1)+' · '+esc(r.scopeLabel||r.groupName||r.regionName||'Section')+(r.reviewComplete&&!r.stale?' ✓':'')+'</option>').join('')+'</select></label><button type="button" class="btn small" data-sa-step="-1">Previous</button><button type="button" class="btn small" data-sa-step="1">Next</button></div><div class="rr-matrix-host">'+leaderMatrix(dailyRegionReports)+'</div><details class="panel-body"><summary>Compare every column across all leader sections</summary><div class="table-scroll section-gap"><table><thead><tr><th>COLUMN</th>'+dailyRegionReports.map(r=>'<th>'+esc(r.scopeLabel||r.groupName||r.regionName)+'</th>').join('')+'</tr></thead><tbody>'+cols.map(c=>'<tr><td><b>'+esc(SR.displayName(c))+'</b></td>'+dailyRegionReports.map(r=>{let o=r.outcomes.find(o=>o.id===c.id);return '<td class="'+goodClass(o||{})+'">'+sgn(o?.absolute)+(c.type==='percent'?' pp':'')+'<small>'+pct(o?.relative)+' relative<br>'+value(o?.before,c.type)+' → '+value(o?.after,c.type)+'</small></td>';}).join('')+'</tr>').join('')+'</tbody></table></div></details><div class="footnote">Each leader and region compares with its own history. Missing values stay unavailable. Review choices are saved with this dataset.</div></section>';}
 function selectRegionReport(id){syncSelection();let r=dailyRegionReports.find(r=>r.id===id);if(!r)return;dailyReport=r;dailyConfig.reasonCount=r.reasonCount??3;dailyConfig.impactCategories=SR.clone(ensureReportImpacts(r));moverFilter=impactKeys.includes(r.moverFilter)?r.moverFilter:'aligned';moverOrder=[...r.impactCategories[moverFilter].rankedIds];moverSearch='';render();}
 function reportToCorrelations(){if(!dailyReport)return;if(!keyRates(ds()||{columns:[]}).some(c=>c.id===dailyReport.rateId)){toast('Assign this report’s rate column before exploring it in correlations.');return;}readDailyConfig();syncSelection();ds().analysisGroupColumnId=dailyReport.groupColumnId||null;ds().analysisGroupValue=dailyReport.groupValue!=='*'?dailyReport.groupValue||null:null;corrTarget=dailyReport.rateId;corrRegion=dailyReport.regionName||'*';corrColumns=(dailyReport.config?.selectedColumnIds||[]).filter(id=>id!==corrTarget);let dates=[dailyReport.currentRange?.from,dailyReport.previousRange?.from].filter(Boolean),ends=[dailyReport.currentRange?.to,dailyReport.previousRange?.to].filter(Boolean);corrFrom=dates.sort()[0]||'';corrTo=ends.sort().at(-1)||'';correlationSourceName=dailyReport.name;clearCorrelationRun();page='correlations';render();runCorrelations();}
 function clearCorrelationRun(){correlationJobs.get(ds()?.id)?.terminate();correlationJobs.delete(ds()?.id);correlationWorker?.terminate();correlationWorker=null;correlationResults=null;regionalCorrelationResults=[];correlationDataset=null;correlationBundle=null;}
@@ -37942,7 +37944,7 @@ function workflowSteps(){
     const destinations=[...(!findings?[['setup','Set up',ds()?.rows?.length?'Dataset and comparison':'Choose your data']]:[]),['review','Review','Select your findings'],['preview','Preview','Read the report'],['download','Download','Word or PDF']];
     return '<div role="navigation" class="report-jumps" aria-label="Jump to a report section">'+destinations.map(([key,label,hint])=>{const available=key==='setup'||ready;return '<button type="button" data-report-jump="'+key+'" '+(available?'':'disabled')+'><b>'+label+'</b><small>'+(available?hint:'After building a report')+'</small></button>';}).join('')+'</div>';
   }
-  function bindReportNavigation(){const toggle=$('#rsToggleSetup');if(toggle)toggle.onclick=()=>rsOpenSetup(toggle.getAttribute('aria-expanded')!=='true');
+  function bindReportNavigation(){const choose=$('#saReview');if(choose){choose.onchange=()=>{selectRegionReport(choose.value);$('#saReview')?.focus({preventScroll:true});};for(const b of $$('[data-sa-step]')){const index=choose.selectedIndex+Number(b.dataset.saStep);b.disabled=!choose.options[index];b.onclick=()=>{if(choose.options[index]){choose.selectedIndex=index;choose.onchange();}};}}const toggle=$('#rsToggleSetup');if(toggle)toggle.onclick=()=>rsOpenSetup(toggle.getAttribute('aria-expanded')!=='true');
     $$('[data-design-layout]').forEach(button=>button.onclick=()=>openReportDesigner());
     $$('[data-report-jump]').forEach(button=>button.onclick=()=>{
       const destinations={setup:['#reportSetupPanel','.grouping-panel','.compact-dataset-context'],review:['#dailyResults','#categoryReportReview'],preview:['.report-brand-preview','.report-preview-error'],download:['#finalizeReportPanel']};
@@ -38225,25 +38227,230 @@ async function boot(){document.querySelector('#page').innerHTML='<div class="loa
 document.querySelector('nav button[data-page="correlations"]')?.insertAdjacentHTML('afterend','<button data-page="solutions" id="solutionsNav">'+SolutionLibrary.iconSvg('check',21)+'<span class="nav-copy">Solutions<small>Your reusable responses</small></span></button>');
 document.querySelector('nav button[data-page="correlations"]')?.insertAdjacentHTML('afterend','<button data-page="causes" id="causesNav">'+CauseLibrary.iconSvg('branches',21)+'<span class="nav-copy">Causes<small>Key items & related movements</small></span></button>');
 $$('.sidebar nav button[data-page]').forEach(b=>b.onclick=()=>nav(b.dataset.page));$('#datasetSelect').onchange=e=>activateDataset(e.target.value);$('#uploadBtn').onclick=openDataFiles;$('#uploadInput').onchange=e=>{startUploads(e.target.files);};$('#datasetImportInput').onchange=e=>handleDatasetImport(e.target.files);$('#jsonInput').oncancel=()=>{jsonIntent='auto';};$('#jsonInput').onchange=e=>{const intent=jsonIntent;jsonIntent='auto';importJSON(e.target.files[0],intent);};$('#backupBtn').onclick=()=>{if(page==='daily')readDailyConfig();checkpoint();SR.exportJSON('workspace');};$('#closeModal').onclick=closeModal;if($('#brandHome'))$('#brandHome').onclick=e=>{e.preventDefault();nav('library');};$('#helpBtn').onclick=help;installShellNav();window.addEventListener('resize',drawArches);window.addEventListener('pagehide',()=>{if(!auditOnlyMode){checkpoint();SR.flush();}});
-boot().catch(e=>{$('#page').innerHTML='<div class="notice error">Workspace could not open: '+esc(e.message)+'</div>';console.error(e);});
+window.signalBoot=boot();window.signalBoot.catch(e=>{$('#page').innerHTML='<div class="notice error">Workspace could not open: '+esc(e.message)+'</div>';console.error(e);});
 return {render,toast,navigate:nav,activateDataset,checkpoint,readConfig:readDailyConfig,openDatasetImport,runReport:buildDaily,restoreDraft,invalidate,cancelCorrelations:clearCorrelationRun,get config(){return dailyConfig;},get report(){return dailyReport;},get reports(){return reportReviewList();},reloadDataset(id){SR.state.activeDatasetId=id;restoreDraft();initConfig();render();},get page(){return page;}};
 })();
 </script>
+<!-- signal host integration -->
+<style>
+html.sr-integrated .sidebar,html.sr-integrated #mobileNav,html.sr-integrated #srNavShade{display:none!important}
+html.sr-integrated body .main-shell{margin:0!important;padding-left:0!important;width:100%!important;max-width:none}
+html.sr-integrated body .topbar{margin:0!important;padding:10px 22px!important;min-height:54px;height:auto;gap:8px;background:white;border-bottom:1px solid #d8e2f0}
+html.sr-integrated .top-right{flex-wrap:wrap;gap:8px;justify-content:flex-end}
+html.sr-integrated body{--bg:#f3f6fb;--green:#1458bd;--line:#dce4f1;--ink:#101c31;--muted:#57687f;background:#f3f6fb;color:#101c31}
+html.sr-integrated .btn.primary{background:#1059d2;border-color:#1059d2;color:white}
+html.sr-integrated #page{padding-top:20px}
+@media(max-width:850px){html.sr-integrated #breadcrumb{display:none}html.sr-integrated .top-right{justify-content:start}}
+
+
+/* The same director controls also work in the standalone report room. */
+#reportSetupPanel .rs-grouping .sa-config{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr));gap:14px}
+#reportSetupPanel .rs-grouping .sa-config label{margin:0;min-width:0}
+#reportSetupPanel .rs-audience-wrap:has(.rs-region:empty){grid-template-columns:minmax(0,1fr)}
+#reportSetupPanel .sa-controls,.sa-suggestion,.sa-review{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+#reportSetupPanel .sa-controls{padding:4px 0 10px}
+#reportSetupPanel input#rsGroupSearch{flex:1 1 190px;width:auto;min-width:100px;margin:0;min-height:33px;height:35px}
+#reportSetupPanel .sa-action{border:1px solid #c9d8ec;background:#fff;border-radius:8px;padding:8px 12px;font:inherit;font-weight:650;font-size:12px;line-height:1.2;color:#164eaa;cursor:pointer}
+#reportSetupPanel .sa-action:hover{background:#e7efff;border-color:#98bcfc}
+#reportSetupPanel .sa-action:disabled{opacity:.45;cursor:default}
+#reportSetupPanel .rs-group-list{padding:0;margin:0;border:0}
+#reportSetupPanel .rs-group-list summary{font-size:13px;color:#1a3457;margin:6px 0}
+#reportSetupPanel #rsGroupCount,.sa-suggestion span{font-size:12px;color:#335d96}
+#reportSetupPanel .rs-group-list .detected-groups{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(235px,100%),1fr));gap:8px;max-height:265px;overflow:auto;padding:2px}
+#reportSetupPanel .sa-action[hidden],#reportSetupPanel .sa-person[hidden]{display:none!important}
+.sa-person{border-radius:11px;display:flex;align-items:stretch;gap:3px;min-width:0;padding:5px;border:1px solid #d4dfed;background:white}
+.sa-person.sa-picked{background:#edf4ff;border-color:#a3c4ff}
+.sa-person:focus-within{outline:2px solid #2458bb;outline-offset:-2px}
+#reportSetupPanel .rs-group-list .sa-person label.group-chip{background:transparent;border:0;display:grid;align-items:center;gap:2px 9px;grid-template-columns:20px minmax(0,1fr);padding:4px 5px;flex:1;min-width:0;margin:0;color:#142845;cursor:pointer;font-size:13px}
+#reportSetupPanel .sa-person label.group-chip input{width:17px;height:17px;grid-row:1 / 3;accent-color:#165bd4;margin:0}
+#reportSetupPanel .sa-person label.group-chip span{font-weight:650;overflow-wrap:anywhere;white-space:normal}
+#reportSetupPanel .sa-person label.group-chip small{font-size:11px;color:#566c8c;grid-column:2}
+#reportSetupPanel .sa-person button{align-self:center;padding:6px 9px;border:1px solid #c5d8f8}
+#reportSetupPanel #rsAudienceSummary{padding:0;margin:2px 0;color:#425975;overflow-wrap:anywhere}
+#reportSetupPanel #rsAudienceSummary.sa-warning{color:#963d0d}
+#reportSetupPanel .sa-suggestion{background:#eef5ff;border-radius:7px;padding:8px}
+.sa-review{align-items:flex-end;margin:0 24px 12px;padding:12px;background:#eff5ff;border-radius:12px}
+.sa-review label{flex:1;min-width:min(230px,100%);color:#16437d;font-size:12px;font-weight:600}
+.sa-review select{display:block;width:100%;min-height:35px;margin-top:5px}
+.sa-review .btn{min-height:35px}
+html.sr-integrated :is(#reportSetupPanel,.panel){border-radius:16px;border-color:#d6e1ef;box-shadow:0 4px 18px #20376308}
+html.sr-integrated :is(#reportSetupPanel,.panel,.topbar) :is(select,input:not([type=checkbox],[type=radio]),textarea){border-color:#c9d7eb;border-radius:8px;color:#132d52}
+html.sr-integrated :is(#reportSetupPanel .rs-build,#reportSetupPanel .rs-range-summary,#activeDatasetContext,.rs-source-strip){background:#eff5ff;border-color:#d5e4fb;color:#20467e}
+html.sr-integrated #reportSetupPanel .rs-compose-heading{background:#0d2345;color:white;padding:18px 25px}
+html.sr-integrated #reportSetupPanel .rs-compose-heading h2{color:white}
+html.sr-integrated #reportSetupPanel .rs-compose-heading .rs-kicker{color:#a5c9ff}
+html.sr-integrated #reportSetupPanel .rs-part h3{color:#0c2953;font-size:16px}
+html.sr-integrated .btn.primary,html.sr-integrated #buildDailyBtn{background:#145bd4;border-color:#145bd4;color:#fff}
+html.sr-integrated #buildDailyBtn:disabled{background:#677791;border-color:#657591}
+html.sr-integrated body :is(.text-btn,a,.rs-group-list summary){color:#1754ac}
+
+html.sr-integrated .rr-matrix thead th{background:#eaf1fc;color:#284c80}
+html.sr-integrated .rr-matrix-current th{background:#eff6ff;border-color:#2165c9}
+html.sr-integrated [data-matrix-open],html.sr-integrated .eyebrow{color:#1453b3}
+html.sr-integrated .sa-controls{margin-bottom:-9px}
+html.sr-integrated .rr-matrix-scroll{border-color:#d9e5f6}
+html.sr-integrated #reportSetupPanel .rs-range{background:#f3f7ff;border-color:#2460c4}
+html.sr-integrated #reportSetupPanel .rs-options summary{color:#163765}
+</style>
 <script>
-if(parent!==window){
- const nav=document.querySelector('nav');
- const btn=document.createElement('button');btn.textContent='Explore in Trends ↗';btn.type='button';btn.onclick=()=>{
- const d=SR.getDataset();if(!d){alert('Open a Signal Room dataset first.');return}
+/* Keep the native grouping model, region controls, snapshots and rollups.
+   Bulk selection commits once so a long list does not rebuild the report per name. */
+(function(root){
+ 'use strict';
+ const $=s=>document.querySelector(s);
+ const el=(tag,cls,text)=>{const n=document.createElement(tag);n.className=cls;if(text!=null)n.textContent=text;return n};
+ const button=(text,action,title)=>{const b=el('button','sa-action',text);b.type='button';b.dataset.audience=action;if(title)b.title=title;return b};
+ const folded=s=>String(s).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase().trim();
+ function bind(dataset,ui){
+  const slot=$('#rsAudienceHost'), col=$('#rsReportGrouping');
+  if(!slot||!col||slot.dataset.enhanced)return;
+  slot.dataset.enhanced='true';
+  const cfg=ui.config, mode=$('#workspaceGroupMode'), list=slot.querySelector('.rs-group-list');
+  const id=SignalGrouping.columnId(dataset,cfg), options=[...col.options];
+  const directorColumns=options.filter(o=>o.value&&/\b(?:e[\s-]?)?directors?\b/i.test(o.textContent.replace(/_/g,' ')));
+  const groupLabel=SignalGrouping.groupLabel(dataset,cfg)||'Group';
+  const name=/director/i.test(groupLabel)?'director':/coach/i.test(groupLabel)?'coach':/leader/i.test(groupLabel)?'leader':'group';
+  const plural=name==='coach'?'coaches':name+'s';
+  const title=slot.closest('.rs-audience').querySelector('h3');
+  if(title)title.textContent=id?'Choose '+plural:'Who should appear in this report?';
+  const field=col.closest('label');
+  if(mode){const grid=el('div','sa-config');field.before(grid);grid.append(field,mode.closest('label'))}
+  if(directorColumns.length&&directorColumns.every(o=>o.value!==id)){
+   const wrap=el('div','sa-suggestion');
+   wrap.append(el('span','','Available in your data'));
+   for(const item of directorColumns){
+    const b=button('Group by '+item.textContent,'use-director');
+    b.onclick=()=>{col.value=item.value;col.dispatchEvent(new Event('change',{bubbles:true}))};wrap.append(b);
+   }
+   (field.closest('.sa-config')||field).after(wrap);
+  }
+  if(!mode||!list)return;
+  mode.options[0].textContent='Everyone · separate sections';
+  mode.options[1].textContent='Selected '+plural+' · separate sections';
+  mode.options[2].textContent='Combined total · one rollup per region';
+  const checks=[...slot.querySelectorAll('input[data-workspace-group]')];
+  const old=cfg.groupValue!=null&&cfg.groupValue!=='*'?[cfg.groupValue]:Array.isArray(cfg.groupValues)?cfg.groupValues:cfg.selectedGroups;
+  let requested=null;
+  if(Array.isArray(old)){
+   const resolve=SignalNames.resolver(dataset,id);
+   requested=new Set(old.map(v=>folded(resolve(typeof v==='object'?v.name||v.value||v.id:v))));
+   for(const input of checks)input.checked=requested.has(folded(input.dataset.workspaceGroup));
+   if(mode.value==='all')mode.value='selected';
+  }
+  const controls=el('div','sa-controls'), summary=$('#rsAudienceSummary'),count=$('#rsGroupCount');
+  list.open=true;
+  list.querySelector('summary').firstChild.textContent='Choose by name ';
+  const search=$('#rsGroupSearch')||el('input','');
+  search.id='rsGroupSearch';search.type='search';search.placeholder='Find '+plural+'…';search.setAttribute('aria-label','Search '+plural);
+  const oldLabel=search.closest('label'), matches=$('#rsGroupMatches')||el('p','');
+  matches.id='rsGroupMatches';matches.setAttribute('role','status');matches.hidden=true;
+  const all=button('Select all','all'), none=button('Clear','none'), add=button('Add results','add'), remove=button('Remove results','remove');
+  controls.append(search,all,none,add,remove);oldLabel?.remove();
+  slot.querySelector('.detected-groups').before(controls,matches);
+  const build=$('#buildDailyBtn'), message=$('.rs-build strong'), extra=$('.rs-build p');
+  const rows=checks.map(input=>{
+   const label=input.closest('label'), box=el('div','sa-person'), raw=input.dataset.workspaceGroup;
+   label.before(box);box.append(label);
+   const only=button('Only','only','Select only '+raw);
+   only.setAttribute('aria-label','Select only '+raw);box.append(only);
+   only.onclick=()=>apply(item=>item===input);
+   label.querySelector('small').textContent=label.querySelector('small').textContent.replace('observations','rows');
+   return {input,box,key:folded(raw),raw};
+  });
+  function filter(){
+   const query=folded(search.value), terms=query.split(/\s+/);
+   let visible=0;
+   for(const row of rows){row.box.hidden=!terms.every(t=>row.key.includes(t));if(!row.box.hidden)visible++}
+   matches.hidden=!query;
+   matches.textContent=visible?visible+' '+(visible===1?'match':'matches')+' · Other selections stay in place.':'No matching '+plural+'. Try another spelling.';
+   add.hidden=remove.hidden=!query;add.disabled=remove.disabled=!visible;
+  }
+  function sync(){
+   const picked=rows.filter(r=>r.input.checked),n=picked.length;
+   const combined=mode.value==='combined';
+   for(const row of rows)row.box.classList.toggle('sa-picked',row.input.checked);
+   count.textContent=n+' of '+rows.length+' selected';
+   const names=picked.slice(0,5).map(row=>row.raw).join(', ')+(n>5?' and '+(n-5)+' more':'');
+   const missing=requested&&n<requested.size;
+   const error=!n?'Select at least one '+name+' to build.':missing?'Some saved names are unavailable. Review the selection or select all.':'';
+   if(build)build.disabled=!!error;
+   summary.classList.toggle('sa-warning',!!error);
+   summary.textContent=error||(combined?'Combined rollup for ':'Separate sections for ')+names+'.';
+   if(message)message.textContent=error?'Review your selection':combined?'Combined report':n+' '+(n===1?name:plural)+' selected';
+   if(extra)extra.textContent=error||((combined?'Uses your existing aggregation rules.':'Each selection gets its own comparison.')+(dataset.regionColumnId?' Your region filter also applies.':''));
+   const context=$('#activeDatasetContext>div:first-child');
+   if(context){
+    const part=[...context.children].find(node=>/selected groups|^All \d+ groups|^Combined · |^Included · /.test(node.textContent.trim()));
+    if(part)part.textContent='Included · '+n+' '+(n===1?name:plural)+(combined?' together':'');
+   }
+   none.disabled=!n;all.disabled=rows.length===0;
+  }
+  function apply(test,wholeDataset=false){
+   for(const row of rows)row.input.checked=test(row.input,row.box.hidden);
+   commit(wholeDataset);
+  }
+  function commit(wholeDataset){
+   ui.readConfig();
+   const combined=mode.value==='combined';
+   cfg.groupScope=combined?'combined':'separate';
+   delete cfg.groupValue;delete cfg.selectedGroups;delete cfg.groupMode;delete cfg.combinedGroups;requested=null;
+   cfg.groupValues=wholeDataset?null:rows.filter(r=>r.input.checked).map(r=>r.raw);
+   mode.value=combined?'combined':wholeDataset?'all':'selected';
+   if(id===dataset.groupColumnId)dataset.selectedGroupValues=cfg.groupValues;
+   sync();ui.invalidate();ui.checkpoint();
+  }
+  all.onclick=()=>apply(()=>true,true);
+  none.onclick=()=>apply(()=>false);
+  add.onclick=()=>apply((input,hidden)=>!hidden||input.checked);
+  remove.onclick=()=>apply((input,hidden)=>hidden&&input.checked);
+  search.oninput=filter;
+  search.onkeydown=e=>{if(e.key==='Escape'&&search.value){e.stopPropagation();e.preventDefault();search.value='';filter()}};
+  for(const input of checks)input.onchange=()=>commit(false);
+  mode.onchange=()=>{
+   list.open=true;
+   if(mode.value==='all'){apply(()=>true,true);return}
+   commit(mode.value==='combined'&&checks.every(c=>c.checked)&&cfg.groupValues==null);
+   if(mode.value==='selected')search.focus();
+  };
+  filter();sync();
+ }
+ root.SignalAudience={bind};
+})(window);
+/* Enable the integrated layout only when the MyOne host explicitly requests it.
+   Opening signal-room.html directly still provides the full original application. */
+(function(){
+'use strict';
+if(parent===window||!window.signalEmbedded)return;
+document.documentElement.classList.add('sr-integrated');
+const toolbar=document.querySelector('.top-right');
+const allowed=new Set([...document.querySelectorAll('.sidebar nav [data-page]')].map(b=>b.dataset.page));
+const send=payload=>parent.postMessage(payload,location.protocol==='file:'||location.origin==='null'?'*':location.origin);
+const graph=document.createElement('button');
+graph.className='btn';graph.textContent='Analyze dataset ↗';
+graph.onclick=()=>{
+ const d=SR.getDataset();
+ if(!d){document.getElementById('datasetSelect').focus();UI.toast('Choose a dataset first.');return}
  const cols=d.columns.filter(c=>c.type!=='category');
  const group=d.groupColumnId||d.regionColumnId;
  let rows=d.rows;
- if(group){const names=[...new Set(rows.map(r=>r.values[group]))];if(names.length>1){const choice=prompt('Select one group by number\n'+names.map((n,i)=>(i+1)+' · '+n).join('\n'));if(!choice||!names[Number(choice)-1])return;rows=rows.filter(r=>r.values[group]===names[Number(choice)-1])}}
+ if(group){
+  const names=[...new Set(rows.map(r=>r.values[group]))];
+  if(names.length>1){
+   const choice=prompt('Select one group by number\n'+names.map((n,i)=>(i+1)+' · '+n).join('\n'));
+   if(!choice||!names[Number(choice)-1])return;
+   rows=rows.filter(r=>r.values[group]===names[Number(choice)-1]);
+  }
+ }
  const dataset={name:d.name+' · Signal Room',rows:rows.map(r=>Object.fromEntries([['date',r.date],...cols.map(c=>[c.name,r.values[c.id]??r.values[c.key]])])),units:Object.fromEntries(cols.map(c=>[c.name,c.type==='percent'?'%':''])),labelKey:d.period==='week'?undefined:'date'};
- parent.postMessage({action:'signal-analyze',dataset},'*');
- };
- nav?.prepend(btn);
- window.addEventListener('message',evt=>{if(evt.source!==parent||evt.data?.action!=='signal-route'||!['library','daily','atlas','correlations'].includes(evt.data.page))return;
- document.querySelector('nav button[data-page="'+evt.data.page+'"]')?.click()});
- window.addEventListener('load',()=>setTimeout(()=>parent.postMessage({action:'signal-ready'},'*'),500));
-}
+ send({action:'signal-analyze',dataset});
+};
+toolbar?.append(graph);
+window.addEventListener('message',e=>{
+ if(e.source!==parent||e.data?.action!=='signal-route')return;
+ if(e.data.page==='roomHelp')return document.getElementById('helpBtn')?.click();
+ if(allowed.has(e.data.page))UI.navigate(e.data.page);
+});
+window.signalHostPage=page=>{if(allowed.has(page))send({action:'signal-current',page})};
+window.signalBoot.then(()=>send({action:'signal-ready'})).catch(()=>send({action:'signal-error'}));
+})();
 </script></body></html>

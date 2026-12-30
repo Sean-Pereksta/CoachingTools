@@ -14,13 +14,12 @@ let source=E.parse(),usage={periods:[],teams:[]},links=new Map(),byCoach=new Map
 const defaults={include:'qualtrics',exclude:'',rule:'any',field:'',coach:'',group:'',from:'',to:'',basis:'coaches',normalize:false,confirm:false,focus:'Calls listened'};
 let config={...defaults,...read('words',{})};
 const uniq=x=>[...new Set(x)].sort();
-function eligibleWeek(week,start,end){return (!start||week>=start)&&(!end||E.shift(week,6)<=end)}
 const range=(d,a,b)=>d&&(!a||d>=a)&&(!b||d<=b);
 let linkBasis='coaches',linkMeasure='Matching sessions';
 function renderUsageLinks(maps){
- const anchor=$('#usage [data-su-results]');
+ const anchor=$('#history .su-wrap');
  if(!anchor)return;
- let panel=$('#usage #coaching-links');
+ let panel=$('#history #coaching-links');
  if(!panel){
   panel=document.createElement('section');panel.id='coaching-links';panel.className='rs rs-panel';
   anchor.before(panel);
@@ -73,24 +72,20 @@ function renderUsageLinks(maps){
  };
 }
 function assemble(){
- links=E.link(usage,source,demo?{}:aliases);
+ links=SignalModel.links;
  const periods=usage.periods.filter(p=>p.start&&p.end&&p.end>=p.start).slice().sort((a,b)=>a.start.localeCompare(b.start));
- const periodsMap={},by=E.group(source.stats,'coach'),coaching=E.group(source.events,'coach');
+ // Every upload refers to whole days and complete weeks. Index each date once,
+ // then join the selected owners inside those buckets instead of scanning all
+ // historical rows for every usage file.
+ const ends=new Map();
+ function eligibleWeek(week,start,end){
+  if(start&&week<start)return false;
+  if(!end)return true;
+  if(!ends.has(week))ends.set(week,E.shift(week,6));
+  return ends.get(week)<=end;
+ }
  const matcher=E.conditions(config.include,config.exclude,config.rule);
  const test=e=>(!config.field||config.field===e.type)&&matcher(e);
- for(const p of periods){
-  const bounds=E.bounds(p);periodsMap[p.id]=Object.create(null);
-  for(const u of p.users){
-   const coach=links.get(E.fold(u.email||u.name))?.name;
-   if(!coach)continue;
-   const box=E.statsFor(bounds?(by.get(coach)||[]).filter(r=>eligibleWeek(r.week,bounds.from,bounds.to)):[]);
-   const sessions=(coaching.get(coach)||[]).filter(e=>range(e.date,p.start,p.end));
-   const known=sessions.length>0||config.confirm;
-   periodsMap[p.id][u.email]={num:kpi==='Cash'?box.a:box.w,den:kpi==='Cash'?box.o:box.j,coach,id:coach,hits:known?sessions.filter(test).length:null,sessions:known?sessions.length:null};
-  }
- }
- SignalUsage.setKpis(periodsMap,kpi);
- renderUsageLinks(periodsMap);
  const memberSet=config.group==='@selected'?new Set(usage.selected||[]):config.group?new Set(usage.resolved?.[config.group]||[]):null;
  const allowed=new Set([...links.values()].filter(x=>!memberSet||memberSet.has(x.id)||memberSet.has(E.person(x.label).key)).map(x=>x.name).filter(Boolean));
  const accept=name=>(!config.coach||config.coach===name)&&(!memberSet||allowed.has(name));
@@ -100,14 +95,15 @@ function assemble(){
  };
  const stats=source.stats.filter(r=>accept(r.coach)&&eligibleWeek(r.week,config.from,config.to));
  const events=source.events.filter(r=>accept(r.coach)&&range(r.date,config.from,config.to));
- const weeks=uniq([...stats.map(r=>r.week),...events.map(e=>e.week)]);
- const sw=E.group(stats,'week'),ew=E.group(events,'week');
- const weekly=weeks.map(date=>({date,...E.measure([],sw.get(date)||[],ew.get(date)||[],test,config.confirm)}));
+ const eventDays=E.group(events,'date');
+ const sw=E.group(stats,'week'),ew=E.group(events,'week'),cw=E.group((source.checklist||[]).filter(r=>accept(r.coach)&&r.coach&&range(r.date,config.from,config.to)),'week');
+ const weekly=uniq([...sw.keys(),...ew.keys(),...cw.keys()]).map(date=>({date,'Checklist items':cw.get(date)?.length??null,'Checklist served':cw.get(date)?.filter(x=>x.served).length??null,...E.measure([],sw.get(date)||[],ew.get(date)||[],test,config.confirm)}));
  const overlap=periods.some((p,i)=>i&&periods[i-1].end>=p.start);
  const snapshots=periods.filter(p=>range(p.start,config.from,config.to)&&range(p.end,config.from,config.to)).map(p=>{
   const users=p.users.filter(acceptUser), matched=new Set(users.map(u=>links.get(E.fold(u.email||u.name))?.name).filter(Boolean));
-  const periodStats=stats.filter(r=>matched.has(r.coach)&&eligibleWeek(r.week,p.start,p.end));
-  const periodEvents=events.filter(e=>matched.has(e.coach)&&range(e.date,p.start,p.end));
+  const periodStats=[],periodEvents=[];
+  for(const [week,rows] of sw)if(eligibleWeek(week,p.start,p.end))for(const r of rows)if(matched.has(r.coach))periodStats.push(r);
+  for(const [day,rows] of eventDays)if(range(day,p.start,p.end))for(const r of rows)if(matched.has(r.coach))periodEvents.push(r);
   const factor=config.normalize?30/(p.days||((Date.parse(p.end)-Date.parse(p.start))/86400000+1)):1;
   const row=E.measure(users,periodStats,periodEvents,test,config.confirm&&matched.size>0,factor);
   const g=E.group(periodStats,'coach'),h=E.group(periodEvents,'coach');
@@ -121,8 +117,18 @@ function assemble(){
  const latest=snapshots.find(p=>p.id===usage.afterId)||snapshots.at(-1);
  const prior=snapshots.find(p=>p.id===usage.beforeId&&p!==latest)||snapshots.filter(p=>p.date<latest?.date).at(-1);
  const previous=new Map((prior?.coaches||[]).map(c=>[c.id,c]));
- const coaches=(latest?.coaches||source.coaches.filter(accept).map(coach=>({coach,...E.measure([],stats.filter(r=>r.coach===coach),events.filter(e=>e.coach===coach),test,config.confirm)}))).map(x=>({...x,previous:previous.get(x.id)}));
+ const filteredStats=!latest&&E.group(stats,'coach'),filteredEvents=!latest&&E.group(events,'coach');
+ const coaches=(latest?.coaches||source.coaches.filter(accept).map(coach=>({coach,...E.measure([],filteredStats.get(coach)||[],filteredEvents.get(coach)||[],test,config.confirm)}))).map(x=>({...x,previous:previous.get(x.id)}));
  const changes=prior&&latest&&prior.end<latest.date?coaches.filter(u=>u.previous).map(u=>({coach:u.coach,...Object.fromEntries([...metrics,kpi].map(m=>[m,diff(u[m],u.previous[m])]))})):[];
+ for(const row of coaches){
+  const result=SignalModel.active.get(row.coach);
+  if(result){
+   row['Coaching improvement rate']=result.result.success;
+   row['Coaching change']=result.result.change;
+   row['Checklist items']=result.items.length||null;
+   row['Search matches']=result.hits;
+  }
+ }
  return {weekly,snapshots,coaches,changes,latest,prior,events,stats,test,overlap};
 }
 function mini(rows,key){
@@ -144,15 +150,17 @@ function scatter(rows,x,y){
 }
 function syncGraphs(d){
  if(!dataPending)return;
- const units={Cash:'%',Wipers:'%','Session share':'%'},categories={Cash:'Performance',Wipers:'Performance','Matching sessions':'Coaching','Session share':'Coaching','All sessions':'Coaching',...Object.fromEntries(metrics.slice(0,4).map(k=>[k,'Usage']))};
+ const units={Cash:'%',Wipers:'%','Session share':'%','Coaching improvement rate':'%','Coaching change':'%'},categories={'Checklist items':'Checklist','Checklist served':'Checklist','Coaching improvement rate':'Coaching','Coaching change':'Coaching','Search matches':'Coaching',Cash:'Performance',Wipers:'Performance','Matching sessions':'Coaching','Session share':'Coaching','All sessions':'Coaching',...Object.fromEntries(metrics.slice(0,4).map(k=>[k,'Usage']))};
  for(const [id,name,rows,label] of [['weekly','MyOne · weekly coaching & KPIs',d.weekly,'date'],['periods','Usage · matched periods',d.snapshots,'date'],['coaches','Usage · across coaches',d.coaches,'coach']]){
   const simple=rows.map(r=>Object.fromEntries([label,...Object.keys(categories)].map(k=>[k,r[k]])));
-  SignalTrends.setData(id,{name,rows:simple,units,categories,...(label==='coach'?{labelKey:label}:{})});
+  SignalTrends.setData(id,{name,rows:simple,units,categories,...(label==='coach'?{labelKey:label}:{})},true);
  }
  dataPending=false;
 }
+let cached;
+function study(){if(!cached)cached=assemble();return cached}
 function render(){
- const d=assemble(),{weekly,snapshots,coaches,changes,latest,prior,events,stats,test,overlap}=d;
+ const d=study(),{weekly,snapshots,coaches,changes,latest,prior,events,stats,test,overlap}=d;
  syncGraphs(d);
  const series=snapshots.length?snapshots:weekly;
  const basis=config.basis==='changes'?changes:config.basis==='weeks'?weekly:config.basis==='periods'?snapshots:coaches;
@@ -168,7 +176,7 @@ function render(){
  const note=overlap?'Some uploads overlap. Period comparisons are descriptive.':'';
  const matching=hits.filter(e=>!selectedName||e.coach===selectedName).sort((a,b)=>b.date.localeCompare(a.date));
  const isWeekly=series===weekly;
- const header=`<div class="rs-title"><div><div class="eyebrow">Research &nbsp; / &nbsp; ${demo?'Sample data':'MyOne'}</div><h1>Coaching & performance</h1><p>Connect tool activity with documented sessions and team results.</p></div><button data-rs="download">Export comparison ↓</button></div>`;
+ const header=`<div class="rs-inline"><button data-go="usage">← Qualtrics Usage</button><button data-board-terms>Search terms</button></div><div class="rs-title"><div><div class="eyebrow">Research &nbsp; / &nbsp; ${demo?'Sample data':'MyOne'}</div><h1>Coaching & performance</h1><p>Connect tool activity with documented sessions and team results.</p></div><button data-rs="download">Export comparison ↓</button></div>`;
  const filters=`<div class="rs-panel rs-form">
  <label>Coach<select id="rs-coach">${options([['','All visible coaches'],...names.map(n=>[n,n])],config.coach)}</select></label>
  <label>Usage group<select id="rs-group">${options([['','All groups'],['@selected','Current Usage selection'],...usage.teams.map(t=>[t.id,t.name])],config.group)}</select></label>
@@ -196,34 +204,39 @@ function render(){
  ${table(['Coach',kpi,'Change',kpi==='Cash'?'Opps':'Jobs','Matching','Share','Calls','Logins','Pages','Activity / login','Link'],people.map(c=>[`<button data-person="${esc(c.coach)}">${esc(c.coach)}</button>`,fmt(c[kpi],kpi),isPaired?sign(diff(c[kpi],c.previous?.[kpi]),kpi):'—',fmt(kpi==='Cash'?c.o:c.j),...[metrics[4],metrics[5],metrics[1],metrics[2],metrics[3],metrics[0]].map(k=>fmt(c[k],k)),esc(c.method||'MyOne')]))}
  <details id="rs-links"><summary>Review coach matching · ${[...links.values()].filter(r=>!r.name).length} unresolved</summary>
  <p>Unique full names match first. A unique surname and first initial can match next. Choose an override when a name is ambiguous.</p>
- ${table(['Usage account','MyOne coach','Method','Override'],[...links.values()].map(r=>[esc(r.id),esc(r.name||'—'),r.how,`<select aria-label="Match ${esc(r.id)}" data-match="${esc(r.id)}">${options([['','Automatic'],['-','Ignore'],...names.map(n=>[n,n])],demo?'':aliases[r.id])}</select>`]))}</details></div>`;
+ ${table(['Usage account','MyOne coach','Method','Override'],[...links.values()].map(r=>[esc(r.id),esc(r.name||'—'),r.how,`<select aria-label="Match ${esc(r.id)}" data-match="${esc(r.id)}">${options([['','Automatic'],['-','Ignore'],...(source.owners||names).map(n=>[n,n])],aliases[r.id])}</select>`]))}</details></div>`;
  const sessions=`<div class="rs-panel" id="rs-sessions"><div class="rs-heading"><h2>Matching coaching descriptions</h2>${selectedName?`<button data-person="">Clear ${esc(selectedName)} ×</button>`:''}</div><p>${matching.length} matches in the date filter. Counts use documented records. Confirm coverage before interpreting a missing week as inactivity.</p>
  ${table(['Date','Coach','Associate','Type','Description'],matching.slice(0,150).map(e=>[e.date,esc(e.coach),esc(e.rep),esc(e.type),esc(e.desc)]))}
  ${matching.length>150?'<small>Showing the latest 150 matches. Narrow dates for older entries.</small>':''}</div>`;
  const blank=`<div class="rs-panel start-hint"><h2>Connect your data</h2><p>Open MyOne’s Data Manager to load Weekly Retail and Documented Coaching, or choose local files below. Add an Admin Usage Board workbook in Qualtrics Usage. The sample opens separately from your live records.</p><button data-go="usage">Qualtrics Usage →</button> <button data-rs="sample">Try sample data</button></div>`;
  const local=`<details class="rs-panel" ${!source.stats.length&&!events.length?'open':''}><summary>Sources & local imports</summary><p>Read Weekly Retail and Documented Coaching from the current MyOne scope. For a standalone comparison, supply the same exports here. Local replacements affect this tab until refresh.</p><div class="rs-inline"><label>Weekly Retail <input type="file" id="rs-retail" accept=".csv,.xlsx,.xls"></label><label>Documented Coaching <input type="file" id="rs-events" accept=".csv,.xlsx,.xls"></label></div></details>`;
  exportData=people.map(c=>Object.fromEntries(['coach','Cash','Wipers',...metrics,'All sessions','o','j'].map(k=>[k,c[k]])));
- const outcomes=window.SignalImpact?.render({stats,events,test,kpi,confirmed:demo||config.confirm,allStats:source.stats})||'';
+ const outcomes=d.outcomes??=window.SignalImpact?.render({stats,events,test,kpi,confirmed:demo||config.confirm,allStats:source.stats})||'';
  root.innerHTML=header+(!names.length?blank:'')+filters+hints+cards+ranking+outcomes+comparison+sessions+local;
 }
 function capture(){
  for(const k of Object.keys(defaults)){const input=$('#rs-'+k);if(input)config[k]=input.type==='checkbox'?input.checked:input.value}
  if(!demo)save('words',{include:config.include,exclude:config.exclude,rule:config.rule});
 }
-function update(){dataPending=true;render()}
+function update(){
+ const {include,rule,exclude,field,confirm}=config;
+ SignalModel.configure({include,rule,exclude,field,confirm});
+ window.signalRefreshBoard();
+}
 function mount(el){
  root=el;root.classList.add('rs');
  root.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.type==='text'){capture();update()}});
  root.addEventListener('change',e=>{
   const t=e.target;
   if(t.type==='file'){if(t.files[0])window.signalLocalImport(t.id==='rs-events'?'documentedCoaching':'weeklyRetail',t.files[0]);return}
-  if(t.dataset.match!=null){if(demo){window.signalNotice('Manual matches are available with your own uploads.');return}aliases[t.dataset.match]=t.value;save('aliases',aliases);update();$('#rs-links').open=true;return}
+  if(t.dataset.match!=null){SignalModel.setOwner(t.dataset.match,t.value);update();return}
   if(t.id==='rs-load'){const obj=read('saved',{})[t.value];if(obj){Object.assign(config,obj);update()}return}
   if(t.type==='text')return;
   capture();selectedName='';update();
  });
  root.addEventListener('click',e=>{
   const t=e.target.closest('button');if(!t)return;
+  if(t.hasAttribute('data-board-terms'))return SignalTerms.edit();
   if(t.dataset.focus){config.focus=t.dataset.focus;render();return}
   if(t.dataset.person!=null){selectedName=t.dataset.person;render();$('#rs-sessions').scrollIntoView({block:'start'});return}
   switch(t.dataset.rs){
@@ -237,10 +250,13 @@ function mount(el){
  });
 }
 window.SignalResearch={mount,setData(s,u,k,isDemo,reset){
- if(reset){selectedName='';config={...defaults,...(isDemo?{}:read('words',{}))}}
+ if(reset){selectedName='';config={...defaults}}
  source=s;usage=u;kpi=k;demo=isDemo;
+ aliases=SignalModel.ownerOverrides();
+ const {include,rule,exclude,field,confirm}=SignalModel.config;
+ Object.assign(config,{include,rule,exclude,field,confirm});
  if(!s.coaches.includes(config.coach))config.coach='';
  if(config.group&&config.group!=='@selected'&&!u.teams.some(t=>t.id===config.group))config.group='';
- update();
-}};
+ dataPending=true;cached=null;
+},show(){render()},graphs(){syncGraphs(study())},history(){renderUsageLinks(SignalModel.maps)}};
 })();

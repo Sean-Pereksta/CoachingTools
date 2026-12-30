@@ -3,7 +3,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('nod
 const root=path.resolve(__dirname,'..'),read=p=>fs.readFileSync(path.join(root,p),'utf8');
 const fn=(source,name)=>source.slice(source.indexOf(`function ${name}(`),source.indexOf('\n}',source.indexOf(`function ${name}(`))+2);
 const generator=read('apps/allstar/qualtrics/generator.html');
-const context=vm.createContext({});
+const context=vm.createContext({state:{report:{coachingUnavailable:false}}});
 vm.runInContext(fn(generator,'simpleQualtricsIdentifiedMeta'),context);
 for(const [count,label] of [[0,'0–4'],[4,'0–4'],[5,'5–9'],[9,'5–9'],[10,'10–14'],[14,'10–14'],[15,'15–19'],[19,'15–19'],[20,'20+'],[100,'20+']]) assert.equal(context.simpleQualtricsIdentifiedMeta(count).label,label);
 Object.assign(context,{simpleQualtricsRuleSources:()=>[{}],simpleQualtricsCoachedRepKeys:()=>new Set(),simpleQualtricsAnnotatedNames:(_,__,coached)=>coached?'COACHED':'NEEDING',simpleQualtricsNamesHtml:x=>x,esc:x=>x,simpleQualtricsRuleCoachingLabel:()=>'',simpleQualtricsRuleDescription:()=>'',simpleQualtricsCoachedTrendHtml:()=> 'TREND',simpleQualtricsUncoachedCell:()=> 'UNCOACHED_AVG'});

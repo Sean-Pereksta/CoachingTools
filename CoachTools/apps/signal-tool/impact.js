@@ -17,9 +17,16 @@ const pts=n=>Number.isFinite(n)?(n>0?'+':'')+(100*n).toFixed(2)+' pp':'—';
 const count=n=>n.toLocaleString('en-US');
 function render({stats=[],allStats,events=[],test=()=>true,kpi='Cash',confirmed=false}={}){
  const cash=kpi!=='Wipers',name=cash?'Cash':'Wipers',num=cash?'a':'w',den=cash?'o':'j';
+ const people=new Map(),dates=new Map();
+ function personId(row){
+   let group=people.get(row.coach);
+   if(!group){group=new Map();people.set(row.coach,group)}
+   if(!group.has(row.rep))group.set(row.rep,identity(row));
+   return group.get(row.rep);
+ }
  const roster=new Map(),anchors=new Map(),matched=new Set(),weeks=new Map(),groups=new Map();
  for(const s of stats){
-   const id=identity(s);if(!id||roster.has(id))continue;
+   const id=personId(s);if(!id||roster.has(id))continue;
    roster.set(id,s);
    const c=norm(s.coach);
    if(!groups.has(c))groups.set(c,[]);
@@ -29,7 +36,7 @@ function render({stats=[],allStats,events=[],test=()=>true,kpi='Cash',confirmed=
  for(const e of events){
    if(!test(e))continue;
    records++;
-   const id=identity(e);
+   const id=personId(e);
    if(!roster.has(id)){missing++;continue}
    matched.add(id);
    const week=e.week||window.SignalEngine?.sunday(e.date);
@@ -42,17 +49,19 @@ function render({stats=[],allStats,events=[],test=()=>true,kpi='Cash',confirmed=
  const noRows='<p>'+count(records)+' matching sessions · '+count(missing)+' without a matching in-scope coach, representative and week.</p>';
  if(!anchors.size)return title+noRows+'<p>Choose a search with documented sessions and matching weekly rep data. This comparison needs activity on both sides of a coaching week.</p></div>';
  for(const r of allStats||stats){
-   const id=identity(r);if(!roster.has(id)||!(r[den]>0)||!Number.isFinite(r[num])||!Number.isFinite(r[den]))continue;
+   const id=personId(r);if(!roster.has(id)||!(r[den]>0)||!Number.isFinite(r[num])||!Number.isFinite(r[den]))continue;
    if(!weeks.has(id))weeks.set(id,new Map());
    const m=weeks.get(id),pair=m.get(r.week)||[0,0];
    pair[0]+=r[num];pair[1]+=r[den];m.set(r.week,pair);
  }
  function pair(id,week){
    const data=weeks.get(id);if(!data)return null;
+   if(!dates.has(week))dates.set(week,[-3,-2,-1,0,1,2,3].map(i=>shift(week,i*7)));
+   const neighbors=dates.get(week);
    function side(sign){
      let n=0,d=0,w=0;
      for(let i=1;i<=3;i++){
-       const v=data.get(shift(week,sign*i*7));if(!v)continue;
+       const v=data.get(neighbors[3+sign*i]);if(!v)continue;
        n+=v[0];d+=v[1];w++;
      }
      return {d,w,r:d?n/d:null};

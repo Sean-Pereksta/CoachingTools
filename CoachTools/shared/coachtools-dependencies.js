@@ -396,13 +396,13 @@
       callout.className = 'coachtools-specific-coach-callout';
       callout.innerHTML = `
         <b class="coachtools-specific-coach-step">1</b>
-        <div><strong>SELECT A SPECIFIC COACH</strong><span>Start here: search the coach's name, then check the matching coach result below.</span></div>`;
+        <div><strong>Find a coach</strong><span>Check a name to see matching records across files. Remove individual matches with ×.</span></div>`;
       controls.before(callout);
     }
     if (search) {
       search.classList.add('coachtools-specific-coach-focus');
       const label = search.querySelector('span');
-      if (label) label.textContent = 'Specific coach — search here';
+      if (label) label.textContent = 'Coach search';
       const input = search.querySelector('input');
       if (input) input.placeholder = 'Search the coach you want to load…';
     }

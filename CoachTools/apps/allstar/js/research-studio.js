@@ -31,7 +31,7 @@ function mapping(s){
 }
 function textFields(s){return [...new Set([mapping(s).text,...heads(s).filter(h=>/desc|comment|note|coaching type|behavior|action plan|topic/i.test(h))].filter(Boolean))]}
 function rule(s){return {id:id(),source:s,name:'',terms:'',op:'any',join:'and',fields:textFields(s)}}
-function start(mode,reportSource,reportTitle){
+function start(mode,reportSource,reportTitle,starter){
   if(mode==='advanced')return classic();
   const coaching=['coach','impact'].includes(mode);
   const first=sources().find(s=>state.data[s.value]?.rows?.length||state.sourceMeta[s.value]?.rowCount||I.sheet(s.value));
@@ -44,7 +44,11 @@ function start(mode,reportSource,reportTitle){
     Object.assign(q,{source:reportSource,title:reportTitle,field:'Total points',count:'average',chart:'bar',reportSource:true,reportColumns:heads(reportSource),reportPercentages:I.info(reportSource)?.percentages||[]});
     result=null;snapshot=false;lastKey='';edit();return run();
   }
-  if(['compare','impact'].includes(mode))addStat();
+  if(starter){
+    Object.assign(q,starter.patch);
+    if(starter.terms.length)q.filters.push({...rule(q.source),fields:starter.column?[starter.column]:[],terms:starter.terms.join('\n')});
+    if(starter.compare&&!starter.stat)q.stats=[{source:quick.lane,name:'',field:'',kind:'number'}];
+  }else if(['compare','impact'].includes(mode))addStat();
   snapshot=false;result=null;edit();
 }
 function matchByPerson(){
@@ -79,7 +83,15 @@ const paths={
   star:'M12 3l3 6 7 1-5 5 1 6-6-3-6 3 1-6-5-5 7-1z'
 };
 const icon=k=>'<svg class="ri-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+paths[k]+'"/></svg>';
-const navigation=[['home','New research'],['office','Back Office'],['saved','Library'],['types','Coaching types'],['classic','Advanced tools']];
+paths.activity=paths.chart;
+paths.modules='M3 4h6v6H3z M15 14h6v6h-6z M9 7h6v7 M3 17h7 M6.5 13.5v7';
+function openStudy(seed){
+ const ticket=++version,view=scope();resetNavigation();
+ frame('<section id="study-lab"></section>','','modules');
+ return window.AllStarStudyView.mount($('#study-lab'),{heads,mapping,sources,rows:I.rows,visible:allStarGlobalScopeMatcher(),upload:button('upload','Update Data'),
+   current:()=>ticket===version&&scope()===view&&modal.classList.contains('open')},seed);
+}
+const navigation=[['home','New research'],['modules','Study Builder'],['activity','Coachings & correctives'],['office','Back Office'],['saved','Library'],['types','Coaching types'],['classic','Advanced tools']];
 const history=[],advancedSelection=new Set();
 let office;
 function openOffice(restore=false){
@@ -179,8 +191,51 @@ function enterLibrary(filter='all'){
   libraryFilter=filter;libraryQuery='';libraryLimit=24;library();
 }
 function classic(){enterLibrary('advanced')}
+const Quick=window.AllStarQuick;
+const quick={intent:'impact',lane:'weeklyRetail',metric:'cash',group:'coach',weeks:3,terms:[]};
+function quickPlan(){
+  return Quick.plan(quick,{headers:heads,exact:I.exact});
+}
+function quickPicker(label,key,values){
+  return '<label>'+label+'<select data-quick="'+key+'">'+options(values,quick[key])+'</select></label>';
+}
+function quickStart(){
+  if(!Quick)return '';
+  if(!heads(quick.lane).length&&heads('weeklyReferral').length)quick.lane='weeklyReferral';
+  const spec=quickPlan(),choices=Quick.plans,committed=quick.terms;
+  const metrics=Object.entries(Quick.fields).map(([key,[title]])=>[key,title]);
+  const terms=committed.map((term,i)=>'<button class="rq-tag" data-act="fastRemove" data-i="'+i+'" aria-label="Remove '+html(term)+'">'+html(term)+' ×</button>').join('');
+  const formula=spec.stat?(spec.math+(spec.stat.numerator?' × 100':' · reported rate')):'';
+  const sentence=spec.compare?'Match each person to their first session. Compare up to '+quick.weeks+' week'+(quick.weeks===1?'':'s')+' on each side, excluding the coaching week. Each person counts once.':
+     quick.intent==='volume'?'Count matching coaching sessions in each reporting week.':'Count matching coaching sessions in the current data view.';
+  return '<section id="ri-quick" aria-label="Quick research">'+
+    '<div class="rq-heading"><div><small>ALL-STAR RESEARCH</small><h1>What would you like to know?</h1></div>'+button('office','Open Back Office')+'</div>'+
+    '<div class="rq-choices">'+choices.map(([key,label,note],i)=>'<button type="button" data-act="fastQuestion" data-i="'+key+'" aria-pressed="'+(quick.intent===key)+'">'+icon(['chart','star','clock','search'][i])+'<span><strong>'+label+'</strong><small>'+note+'</small></span></button>').join('')+'</div>'+
+    '<div class="rq-work"><div class="rq-inputs"><div class="rq-fields">'+
+      (spec.compare?quickPicker('Weekly stats','lane',[['weeklyRetail','Retail'],['weeklyReferral','Referral']])+quickPicker('Measure','metric',metrics)+quickPicker('Weeks each side','weeks',[1,2,3,4,6,8,12]):'')+
+      (['volume','frequency'].includes(quick.intent)?'':quickPicker('Show by','group',[['coach','Coach'],['rep','Associate'],['overall','Overall']]))+
+    '</div><label for="rq-terms">Coaching descriptions · match any phrase</label>'+
+    '<div class="rq-terms">'+terms+'<input type="text" id="rq-terms" maxlength="150" autocomplete="off" placeholder="'+(terms?'Another phrase…':'Leave blank for all coaching')+'">'+button('fastAdd','Add')+'</div>'+
+    '<div class="rq-try"><small>Try</small>'+['Qualtrics','wipers','Save the Sale','call review'].filter(term=>!committed.some(t=>t.toLowerCase()===term.toLowerCase())).map(term=>button('fastAdd',term,'',term)).join('')+(terms?button('fastClear','Clear all'):'')+'</div></div>'+
+    '<aside class="rq-plan"><strong>'+html(spec.patch.title)+'</strong>'+
+    '<p>'+html(sentence)+'</p>'+(formula?'<div>'+html(formula)+'</div>':'')+
+    '<small>'+html([spec.who,spec.when,spec.terms.length&&spec.column].filter(Boolean).join(' · '))+'</small>'+
+    (spec.errors.length?'<p class="rq-warn">'+html(spec.errors.join('. '))+'.</p>':'')+
+    '<div class="rq-actions">'+(spec.errors.length?button('upload','Update Data','primary'):button('fastRun','Run now','primary'))+button('fastEdit','Review setup')+'</div></aside></div></section>';
+}
+function updateQuick(focus=false){
+  const block=$('#ri-quick');
+  if(!block)return;
+  block.outerHTML=quickStart();
+  if(focus)$('#rq-terms')?.focus();
+}
+function captureTerms(value){
+  const items=[value||'',$('#rq-terms')?.value||''].flatMap(s=>s.split(/[|\n,]/)).map(t=>t.trim()).filter(Boolean);
+  for(const term of items)if(!quick.terms.some(t=>t.toLowerCase()===term.toLowerCase()))quick.terms.push(term);
+}
 function home(){
-  version++;resetNavigation();frame('<div class="ri-hero"><small>ALL-STAR &nbsp; / &nbsp; RESEARCH</small><h1>Build a study</h1><p>Choose your data, match people and pick a chart. Start with All-Star data or add your own workbook.</p><button data-act="office">Open Back Office · Build rules and run reports</button></div>'+draftButtons()+'<div class="ri-cards">'+modes.map(([k,t,d],i)=>'<button data-act="start" data-i="'+k+'"><b>'+['#','◎','↗','∿','⇄','⋯'][i]+'</b><strong>'+t+'</strong><span>'+d+'</span></button>').join('')+'</div><h2>Recent studies</h2>'+recent(),button('types','Manage coaching types'),'home');
+  version++;resetNavigation();
+  frame(quickStart()+'<div class="ca-launch">'+icon('modules')+'<div><b>Build your own study</b><p>Connect two sources by person, ID or week. Compare any coaching counts or add an undated roster.</p></div>'+button('modules','Open Study Builder →')+'</div><div class="ca-launch">'+icon('chart')+'<div><b>How often do correctives follow coaching?</b><p>Compare sessions, weekly trends and warnings per 100 coachings by coach.</p></div>'+button('activity','Compare coaches →')+'</div>'+draftButtons()+'<h2>Build a study</h2><p>Choose any source, add a workbook, or open the advanced tools.</p><div class="ri-cards">'+modes.map(([k,t,d],i)=>'<button data-act="start" data-i="'+k+'"><b>'+['#','◎','↗','∿','⇄','⋯'][i]+'</b><strong>'+t+'</strong><span>'+d+'</span></button>').join('')+'</div><h2>Recent studies</h2>'+recent(),button('types','Manage coaching types'),'home');
 }
 function dimensions(){
   return [['overall','All people'],['rep',q.personMode==='user'&&!q.peopleName?'Username':'Representative'],['entry','Individual row'],['coach','Most recent coach'],['manager','Manager'],['org','Organization'],['group','Research group'],['type',scoring()?'Phrase':'Matched coaching type'],['date','Date'],['week','Reporting week'],['month','Month'],
@@ -1180,7 +1235,7 @@ async function performanceIndex(s,pause,stop,people){
   if(!points.length)throw Error('No usable rows in '+I.label(src)+'. Check the person column, the people list and the statistic date. For a sheet without dates, choose Same person.');
   if(!points.some(p=>finite(p.value)))throw Error('No numeric values for '+s.name+' in '+I.label(src)+'. Check the selected columns and any zero denominators.');
   if(q.timing==='person')return allDatesIndex(points);
-  return E.index(points,q.timing==='day'?E.DAY:E.WEEK);
+  return E.index(points,q.timing==='day'?E.DAY:E.WEEK,q.weekday);
 }
 
 async function run(){
@@ -1190,18 +1245,26 @@ async function run(){
   preparePeople();setupDates();rememberDraft();let token=keyOf(q);
   if(result&&!snapshot&&lastKey===token)return present();
   setBusy(true);$('#ri-feedback').hidden=true;notice('Checking your data…');
-  const counts={};
+  const counts={},unavailable=new Map(),dataNotes=[];
   try{
     await pause();
     const h=heads(q.source),comp=q.stats.length>0;
     for(const src of studySheets(q)){
-      notice('Reading '+I.label(src)+'…');await I.prepare(src,q,pause);
+      notice('Reading '+I.label(src)+'…');
+      try{await I.prepare(src,q,pause)}catch(error){
+        if(error.name==='AbortError'||src===q.source||src===q.peopleSource||!q.stats.some(s=>s.source===src))throw error;
+        for(const s of q.stats)if(s.source===src)unavailable.set(s,error.message);
+      }
     }
     for(const f of q.variableFilters||[])validateVariable(f);
     for(const owner of [q,...q.stats]){
       const cols=heads(owner.source);
       if((owner.personField||comp||q.peopleSource||q.personFilter||q.roster||q.teamFilter&&!q.coachField||q.variableFilters?.some(f=>f.level==='rep')||q.count==='people')&&!cols.includes(owner.personField))
-        throw Error('Choose the '+(owner.personMode==='user'?'username':'representative')+' column in '+I.label(owner.source)+'.');
+      {
+        const problem='Choose the '+(owner.personMode==='user'?'username':'representative')+' column in '+I.label(owner.source)+'.';
+        if(owner===q)throw Error(problem);
+        unavailable.set(owner,problem);
+      }
     }
     if(q.peopleSource&&[q.peopleName,q.peopleUser].some(f=>f&&!heads(q.peopleSource).includes(f)))throw Error('Review the columns on the people sheet.');
     const people=await I.matching(q,pause);
@@ -1223,7 +1286,8 @@ async function run(){
     const config=isDatedStatsSource(q.source)?datedStatsConfig(q.source):null;
     const identity=identityResolver(q,q.activityDate,people),records=I.rows(q.source),dateNeeded=!!(comp&&q.timing!=='person'||q.start||q.end||['last','days','weeks'].includes(q.count));
     if(dateNeeded&&!h.includes(q.activityDate))throw Error('Choose the '+(q.source==='documented_coaching'?'coaching':'activity')+' date column for '+I.label(q.source)+' in step 2.');
-    for(const s of q.stats)if((q.timing!=='person'||s.aggregate==='latest')&&!heads(s.source).includes(s.dateColumn))throw Error('Choose the statistic date column for '+I.label(s.source)+' in step 3.');
+    for(const s of q.stats)if((q.timing!=='person'||s.aggregate==='latest')&&!heads(s.source).includes(s.dateColumn))
+      unavailable.set(s,'No usable date field in '+I.label(s.source)+'. Same person can use undated sources.');
     if(!records.length)throw Error('No rows in the selected data view.');
     if(q.grain==='one'&&(!Number.isInteger(q.oneRow)||q.oneRow<1))throw Error('Select a row number.');
     await window.ResearchNameReview.apply(q,people,host,view,pause,stop,notice);
@@ -1241,6 +1305,7 @@ async function run(){
     Object.assign(counts,{'source rows':records.length,'rows for selected people':0,'in date range':0,'matched activity':0});
     for(const r of records){
       if(++i%1500===0){notice('Checking activity '+i.toLocaleString()+' / '+records.length.toLocaleString());await pause()}
+      if(!r||typeof r!=='object'){unknown++;continue}
       const rowNumber=r._riRow??i;
       if(q.grain==='one'&&rowNumber!==Number(q.oneRow))continue;
       const e=identity(r),d=E.date(e.t),staffId=staffField&&String(r[staffField]??'').trim();
@@ -1296,7 +1361,8 @@ async function run(){
       }
       exceptions=skipped.concat(exceptions);
     }
-    if(q.controls&&comp&&unknown)throw Error('Some records lack dates or identities. Correct the mapping or turn off the no-match comparison.');
+    const skipControl=!!(q.controls&&comp&&unknown);
+    if(skipControl)dataNotes.push('Uncoached comparison omitted because '+unknown+' activity rows lack a date or identity. Matched activity remains available.');
     if(!counts['rows for selected people'])throw Error(q.grain==='one'?'No usable data on row '+q.oneRow+'. Choose a data row below the headings.':people.ambiguous?'The people sheet links a username or name to different people. Resolve the conflicting entries and run again.':membership.active?'No rows matched these All-Star orgs, teams or managers. Check the assigned coaches or clear the selection.':'No people matched. Check the person columns, selected list and current MyOne view.');
     if(!counts['in date range'])throw Error('No activities fall in the selected dates. Check the date column or clear the From and Through dates.');
     if(!counts['matched activity']&&(comp||scoring()))throw Error('No activity matched the selected phrases or coaching types. Check which columns you are searching or remove a filter.');
@@ -1322,19 +1388,30 @@ async function run(){
     for(const s of q.stats){
       notice('Preparing '+s.name+'…');await pause();
       const key=JSON.stringify([s,signature(q),q.timing,q.weekday,q.personMode,q.stats[0]?.source,q.peopleSource,q.peopleName,q.peopleUser,q.peopleCoach,q.peopleOnly,q.personFilter,q.sheetRows,q.across,q.maxDifference,q.nameDecisions]);
-      if(!cache.has(key)){
-        const data=await performanceIndex(s,pause,stop,people);await pause();
-        if(cache.size>=4)cache.delete(cache.keys().next().value);cache.set(key,data);
+      if(!cache.has(key)&&!unavailable.has(s)){
+        try{
+          const data=await performanceIndex(s,pause,stop,people);await pause();
+          if(cache.size>=4)cache.delete(cache.keys().next().value);cache.set(key,data);
+        }catch(error){
+          if(error.name==='AbortError'||stop())throw error;
+          unavailable.set(s,error.message);
+        }
       }
-      series.push(cache.get(key));
+      if(unavailable.has(s)){
+        dataNotes.push((s.name||I.label(s.source))+' skipped. '+unavailable.get(s));
+        series.push({first:(3+Number(q.weekday||0))*E.DAY,size:q.timing==='day'?E.DAY:E.WEEK,people:new Map(),missing:true});
+      }else{
+        const data=cache.get(key);series.push(data);
+        if(data.normalized)dataNotes.push((s.name||I.label(s.source))+' included dates on different weekdays. Aligned to the selected reporting week.');
+      }
     }
     notice('Matching representatives and periods…');await pause();
     membership.excluded=conflicts;
-    const out=await E.analyze(q,events,series,pause,p=>conflicts.has(p.id)?null:membership.assign(p));
+    const out=await E.analyze(skipControl?{...q,controls:false}:q,events,series,pause,p=>conflicts.has(p.id)?null:membership.assign(p));
     if(q.variableFilters?.length)out.variableValues=await calculateVariables(people,membership,events,pause,stop);
     if(stop()||token!==keyOf(q))throw Error('The selection or data changed. Run again.');
     out.excluded=exceptions.concat(out.excluded);
-    result={...out,staffConflicts:conflicts.size,duplicates,scope:view,stamp:signature(q),at:new Date().toISOString()};
+    result={...out,dataNotes,staffConflicts:conflicts.size,duplicates,scope:view,stamp:signature(q),at:new Date().toISOString()};
     snapshot=false;lastKey=token;search='';page=0;collapsed.clear();sortBy=-1;
     if(comp&&!out.anchors.some(e=>e.w.some(w=>!w.issue))){
       const matched=out.anchors.filter(e=>e.w.some(w=>w.issue!=='No matching performance history')).length;
@@ -1343,8 +1420,9 @@ async function run(){
         q.timing==='around'?'Check for valid weeks before and after the activity or lower the minimum weeks.':
         q.timing==='day'?'No statistic on the exact activity date. For weekly data, try Same reporting week.':
         'Check the statistic dates, reporting week and selected columns.';
-      lastKey='';return explain('0 representatives with valid data. '+reason,counts,true);
+      lastKey='';return explain('0 representatives with valid data. '+[...dataNotes,reason].join(' '),counts,true);
     }
+    if(series[q.focus||0]?.missing&&series.some(s=>!s.missing))q.focus=series.findIndex(s=>!s.missing);
     present();
    }catch(e){if(ticket===version){lastKey='';if(e.name==='AbortError')notice('Returned to your study without changing matches.');else explain(e.message,counts)}}
   finally{if(ticket===version)setBusy(false)}
@@ -1819,8 +1897,12 @@ function present(){
   if(!chartTypes.some(a=>a[0]===q.chart))q.chart='bar';
   frame('<h1>'+html(q.title||m?.name||I.label(q.source))+'</h1><p>'+html(description())+'</p>'+
    '<div class="ri-metrics">'+cards.map(([k,v])=>'<button data-act="detail" data-i="all"><small>'+k+'</small><strong>'+v+'</strong></button>').join('')+'</div>'+
+   (result.dataNotes?.length?'<div class="rq-caution"><strong>Available results</strong><span>'+html(result.dataNotes.join(' '))+'</span></div>':'')+
    (result.staffConflicts?'<p>Names excluded for multiple staff IDs: '+result.staffConflicts+'. Open Exclusions to review them.</p>':'')+
-   '<p id="ri-finding">'+html(summary)+'</p>'+button('copy','Copy finding')+button('exclusions','Exclusions ('+result.excluded.length+')')+
+   (s&&d&&s.partial?'<div class="rq-caution"><strong>Check the available weeks</strong><span>'+s.partial+' comparison'+(s.partial===1?' uses':'s use')+' less than the full window. The change includes any comparison meeting your minimum of '+q.min+' period'+(q.min===1?'':'s')+' on each side. Tighten that minimum in the study settings to require complete windows.</span></div>':'')+
+   '<p id="ri-finding">'+html(summary)+'</p>'+
+   (s&&d&&finite(s.r)&&s.n>=5?'<p class="rq-question">Coaching frequency and change · r = '+s.r.toFixed(2)+' across '+s.n+' eligible associates. '+(Math.abs(s.r)<.20?'No clear linear relationship.':s.r>0?'More sessions coincided with larger gains or smaller declines.':'More sessions coincided with smaller gains or larger declines.')+' Timing, team mix and starting levels can also affect these results.</p>':'')+
+   button('copy','Copy finding')+button('exclusions','Exclusions ('+result.excluded.length+')')+
    (c?button('detail','Inspect comparison group','','control'):'')+
    '<section class="ri-step">'+(q.reportSource?select('Chart a report column','reportField',(q.reportColumns||heads(q.source)).filter(k=>!['Representative','Coach','Winner'].includes(k)),q.field):'')+breakdown()+resultFilters()+'<div class="ri-row">'+select('View','display',displayModes,q.display)+(hasPlot()?select('Chart','chart',chartTypes,q.chart):'')+(q.stats.length>1?select('Featured statistic','focus',q.stats.map((t,j)=>[j,t.name]),q.focus):'')+(s?select('Average by','weight',weights.filter(([k])=>!['volume','combined'].includes(k)||q.stats.every(a=>a.denominator)),q.weight):select('Extra columns','columns',heads(q.source),q.columns,true))+'</div></section>'+
     (hasPlot()?plotShell():'')+
@@ -2125,6 +2207,7 @@ async function exportStudy(a){
   return ResearchFiles.report(a,name,description()+' '+$('#ri-finding').textContent,visual,['cards','plot'].includes(a)||q.display==='cards'&&a!=='tableImage'?[]:tableData(true),scope);
 }
 function change(el){
+  if(el.dataset.quick){captureTerms();quick[el.dataset.quick]=el.dataset.quick==='weeks'?+el.value:el.value;return updateQuick()}
   if(el.dataset.file!==undefined)return addFiles(el);
   if(el.dataset.across){
     const key=el.dataset.across,src=selectedSource(key);
@@ -2244,6 +2327,26 @@ async function action(a,i,fromHistory=false){
     case 'browsePeople':return browsePeople();
     case 'resetNames':delete q.nameDecisions;lastKey='';cache.clear();return edit();
     case 'resume':q=clone(drafts().find(d=>d.q.id===i).q);result=null;lastKey='';return edit();
+    case 'modules':captureTerms();return openStudy({terms:quick.terms.join(', ')});
+    case 'activity':{
+      const ticket=++version,view=scope();
+      resetNavigation();
+      frame('<section id="ca"></section>','','activity');
+      return window.AllStarCoachingActivity.mount($('#ca'),{heads,mapping,rows:I.rows,openStudy,upload:button('upload','Update Data'),
+        current:()=>ticket===version&&scope()===view&&modal.classList.contains('open')});
+    }
+    case 'fastQuestion':captureTerms();quick.intent=i;return updateQuick();
+    case 'fastAdd':captureTerms(i);return updateQuick(true);
+    case 'fastRemove':quick.terms.splice(+i,1);captureTerms();return updateQuick(true);
+    case 'fastClear':quick.terms=[];return updateQuick(true);
+    case 'fastRun':case 'fastEdit':{
+      captureTerms();
+      const plan=quickPlan();
+      start(plan.compare?'impact':'coach',null,null,plan);
+      if(plan.errors.length)return notice(plan.errors.join('. ')+'.');
+      if(a==='fastRun')return run();
+      return;
+    }
     case 'start':return start(i);
     case 'home':return home();
     case 'office':return openOffice();
@@ -2477,6 +2580,7 @@ host.addEventListener('input',guard(e=>{
 host.addEventListener('focusin',e=>{if(e.target.dataset.find!==undefined)suggest(e.target)});
 host.addEventListener('focusout',e=>{const find=e.target.closest('.ri-find');if(find&&!find.contains(e.relatedTarget))setTimeout(()=>{if(!find.contains(document.activeElement))find.querySelector('.ri-options').hidden=true},150)});
 host.addEventListener('keydown',e=>{
+  if(e.target.id==='rq-terms' && e.key==='Enter'){e.preventDefault();captureTerms();updateQuick(true);return}
   const find=e.target.closest('.ri-find');if(!find)return;
   const box=find.querySelector('.ri-options'),buttons=[...box.querySelectorAll('button')],i=buttons.indexOf(e.target);
   if(e.key==='Escape'){e.stopPropagation();box.hidden=true}
@@ -2512,6 +2616,17 @@ new MutationObserver(()=>{
   editor.classList.toggle('ri-edit',active);
   editor.querySelector('[data-close="researchEditorModal"]').textContent=active?(pageName()==='saved'?'← Back to library':'← Back to research'):'Close';
 }).observe(editor,{attributes:true,attributeFilter:['class']});
+window.addEventListener('message',async e=>{
+  if(parent===window||e.source!==parent||e.data?.type!=='coachtools:open-view')return;
+  const page=e.data.page;
+  const routes={study:'nth','study-week':'same','study-profile':'profile','study-prior':'prior'};
+  if(!Object.hasOwn(routes,page)&&!['activity','research'].includes(page))return;
+  try{if(typeof startAllStar==='function')await startAllStar()}catch(_){}
+  if(modal.classList.contains('open')&&pageName()!=='home')return;
+  if(Object.hasOwn(routes,page))return openStudy({mode:routes[page]});
+  home();
+  if(page==='activity')host.querySelector('[data-act=activity]')?.click();
+});
 window.AllStarStudio={home,classic,syncAdvanced,advancedEditor,storeChart,resolveChart};
 new MutationObserver(syncStatus).observe($('#researchCanvasStatus'),{childList:true,characterData:true,subtree:true});
 })();

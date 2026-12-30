@@ -296,6 +296,8 @@
     const dialog = $('cleanUploadStep');
     const confirm = $('cleanUploadStepOkay');
     const showFiles = Boolean(directory);
+    confirm.textContent = showFiles ? 'Choose report files →' : 'Choose folder →';
+    dialog.setAttribute('data-step', showFiles ? 'files' : 'folder');
     $('cleanUploadStepTitle').textContent = showFiles
       ? 'Step 2 of 2 · Select the report files'
       : 'Step 1 of 2 · Select the Storage folder';
@@ -401,6 +403,9 @@
     const fileElement = $('importCurrentFile');
     const countElement = $('importCount');
     const summaryElement = $('importSummary');
+    const title = $('importTitle');
+    if (title && updateRunning) title.textContent = 'Refresh saved reports';
+    if ($('hzFixImport')) $('hzFixImport').hidden = true;
     if (panel) panel.hidden = false;
     if (close) close.hidden = true;
     if (review) review.hidden = true;
@@ -427,6 +432,10 @@
   function finishProgress(summary, options) {
     const status = options?.cancelled ? 'Cancelled' : options?.warning ? 'Review needed' : 'Ready';
     setProgress(100, status, '', options?.count || '', summary);
+    const title = $('importTitle');
+    if (title) title.textContent = options?.cancelled ? 'Update cancelled' : options?.warning ? 'Check your sources' : 'Update complete';
+    const retry = $('hzFixImport');
+    if (retry) retry.hidden = !options?.needsBaseline;
     const close = $('importClose');
     if (close) close.hidden = false;
   }
@@ -601,7 +610,7 @@
       const rememberedNames = readJson(SOURCE_NAMES_KEY, {});
       if (!baseline?.scope || !Array.isArray(baseline.datasetTypes) || !baseline.datasetTypes.length
           || !candidateTemplates(baseline, rememberedNames).length) {
-        finishProgress('Run Clean Upload to choose the reports that Update Data should refresh.', { warning: true });
+        finishProgress('Run Clean Upload to choose the reports that Update Data should refresh. Your current data stays in place while you choose files.', { warning: true, needsBaseline: true });
         return;
       }
 

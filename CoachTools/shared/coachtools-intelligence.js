@@ -51,10 +51,26 @@
     if(typeof value==='number' && value>1e11) return new Date(value);
     const raw=clean(value); if(!raw) return null; const date=new Date(raw); return Number.isNaN(date.getTime())?null:date;
   }
+  let lastRow,fields;
+  const schemaCache=new Map();
+  function schemaFor(row){
+    if(row===lastRow && fields) return fields;
+    lastRow=row;
+    const names=Object.keys(row||{}),id=names.join('\u001f');
+    if(!schemaCache.has(id)){
+      if(schemaCache.size>=64)schemaCache.clear();
+      schemaCache.set(id,{keys:new Map(names.map(key=>[norm(key),key])),selections:new Map(),
+        metrics:names.filter(key=>!IDENTITY_HEADERS.has(norm(key))).map(key=>[key,metricForHeader(key)]).filter(pair=>pair[1])});
+    }
+    return fields=schemaCache.get(id);
+  }
   function pick(row,candidates){
-    const map=new Map(Object.keys(row||{}).map(key=>[norm(key),key]));
-    for(const candidate of candidates){ const key=map.get(norm(candidate)); if(key!=null) return row[key]; }
-    return undefined;
+    const schema=schemaFor(row),id=candidates.join('\u001f');
+    if(!schema.selections.has(id)){
+      schema.selections.set(id,candidates.map(c=>schema.keys.get(norm(c))).find(k=>k!=null));
+    }
+    const key=schema.selections.get(id);
+    return key==null?undefined:row[key];
   }
   function rowsFromAoa(aoa){
     if(!Array.isArray(aoa)) return [];
@@ -101,7 +117,11 @@
         const key=normalizeName(value); if(key && !exact.has(key)) exact.set(key,person.personId);
       }
     }
-    return value=>exact.get(normalizeName(value))||'';
+    const ids=new Map();
+    return value=>{
+      if(!ids.has(value))ids.set(value,exact.get(normalizeName(value))||'');
+      return ids.get(value);
+    };
   }
   function splitTopics(value){ return clean(value).split(/[,;|]+/).map(clean).filter(Boolean); }
 
@@ -162,10 +182,8 @@
       const rep=pick(row,['Representative','Associate Name','Agent Name','AgentName','Employee','Name']);
       const coach=pick(row,['Job Coach','Coach Assigned','Coach','Sheet','Team']);
       const personId=rep?resolve(rep):resolve(coach); if(!personId) continue;
-      for(const [header,raw] of Object.entries(row)){
-        if(IDENTITY_HEADERS.has(norm(header))) continue;
-        const metric=metricForHeader(header); if(!metric) continue;
-        let value=parseNumber(raw); if(!Number.isFinite(value)) continue;
+      for(const [header,metric] of schemaFor(row).metrics){
+        let value=parseNumber(row[header]); if(!Number.isFinite(value)) continue;
         if(metric.percent && Math.abs(value)>1.5) value/=100;
         observations.push({personId,role:rep?'representative':'coach',metric,value,date,datasetType:type});
       }
@@ -236,7 +254,7 @@
       for(const record of [...(histories[type]||[]),records&&records[type]].filter(Boolean)){
         const id=record.id||record.fingerprint||`${type}:${record.periodSort||record.importedAt||''}`;
         if(seen.has(id)) continue; seen.add(id);
-        context.performance.push(...canonicalizePerformance(record,resolve,type));
+        for(const observation of canonicalizePerformance(record,resolve,type))context.performance.push(observation);
       }
     }
     context.asOf=root.CoachToolsCoachingAlignment&&root.CoachToolsCoachingAlignment.reportingCutoff?root.CoachToolsCoachingAlignment.reportingCutoff(context):new Date();

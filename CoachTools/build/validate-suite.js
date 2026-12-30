@@ -158,7 +158,18 @@ if (manifest) {
       if (/getByCompatibilityKey|listCompatibilityKeys|CoachToolsStorage\.(?:getRetail|getReferral|getQA|getCoaching|getChecklist)|\.dock\./.test(html)) fail(`${app.id}: still contains a legacy compatibility-dock reader.`);
     }
     if ((app.data || []).length) {
-      if (!html.includes('CoachToolsAppData')) fail(`${app.id}: declares shared datasets but does not use CoachToolsAppData.`);
+      // Look through scripts owned by the app. The shared adapter itself
+      // cannot serve as evidence that the workspace actually consumes it.
+      const usesAdapter = html.includes('CoachToolsAppData') || sources.some(source => {
+        const folder = path.dirname(source.filePath);
+        for (const tag of source.html.matchAll(/<script\b[^>]*?\bsrc=["']([^"']+)["'][^>]*>/gi)) {
+          const script = path.resolve(folder, tag[1].split(/[?#]/)[0]);
+          if (!script.startsWith(folder + path.sep) || !/\.js$/i.test(script) || !fs.existsSync(script)) continue;
+          if (/\bCoachToolsAppData\b/.test(fs.readFileSync(script, 'utf8'))) return true;
+        }
+        return false;
+      });
+      if (!usesAdapter) fail(`${app.id}: declares shared datasets but does not use CoachToolsAppData.`);
       for (const datasetType of app.data) if (!html.includes(datasetType)) fail(`${app.id}: manifest requires ${datasetType}, but the app does not declare it to the shared adapter.`);
     }
     for (const source of sources) {

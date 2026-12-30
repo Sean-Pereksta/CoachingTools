@@ -71,3 +71,51 @@
 @media(max-width:720px){.ss-main .ss-count{margin:0}.ss-main .ss-top{gap:16px}.ss-main .ss-card:not(.ss-memo){padding:14px}}
 @media print{.ss-main .ss-top .ss-line,.ss-main .ss-feature button,.ss-main .ss-edit,.ss-main .ss-msg,.ss-main .ss-controls{display:none}.ss-main .ss-grid{display:block}.ss-main .ss-feature,.ss-main .ss-table{print-color-adjust:exact;-webkit-print-color-adjust:exact}.ss-main tr,.ss-main .ss-memo{break-inside:avoid}.ss-main .ss-table{overflow:visible}}
 
+
+/* Evidence and memo layout share the rest of Signal Room's reading order. */
+.ss-main,.ss-dialog{--ss-ink:#0e2548;--ss-green:#1054bb;--ss-soft:#4c6382;--ss-line:#d8e3f2;font-size:14px}
+.ss-main h2{font-size:23px}
+.ss-main h3,.ss-dialog h3{font-size:18px}
+.ss-main .ss-top{margin:0 0 10px}
+.ss-main .ss-card:not(.ss-memo){padding:18px;border-radius:13px}
+.ss-main .ss-card{border-color:var(--ss-line);box-shadow:0 2px 10px #192e4807}
+.ss-main .ss-controls{margin-bottom:14px}
+.ss-main .ss-primary,.ss-dialog .ss-primary{background:#125bd6;border-color:#1055c8;color:white}
+.ss-main .ss-count{background:#deebff;color:#0e4caa;font-weight:600}
+.ss-main .ss-feature{border:none;background:radial-gradient(ellipse at 96% 15%,#1055b7 0,transparent 64%),linear-gradient(110deg,#091a36,#0b2b5a);color:#eff7ff;padding:19px 22px}
+.ss-main .ss-feature .ss-eye{color:#b1d4ff;font-size:11px}
+.ss-main .ss-feature h3{font:650 clamp(19px,2vw,25px)/1.22 'Segoe UI',sans-serif;color:white;letter-spacing:-.6px;margin-bottom:11px}
+.ss-main .ss-feature p{color:#e0edff;font-size:13px;line-height:1.5;max-width:85ch;margin:7px 0}
+.ss-main .ss-feature b{color:white}
+.ss-main .ss-feature .ss-line{margin-top:9px}
+.ss-main .ss-feature .ss-line button{background:#ffffff0d;color:white;border-color:#ffffff4a;font-size:13px;min-height:33px;padding:6px 12px}
+.ss-main .ss-feature .ss-line button:first-child{background:#fff;color:#0b4192}
+.ss-main .ss-facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(195px,100%),1fr));gap:10px}
+.ss-main .ss-facts button.ss-fact{display:grid;gap:3px 8px;grid-template-columns:1fr auto;align-items:center;padding:9px 13px;background:#ffffff0b;border:1px solid #ffffff45;border-radius:11px;min-width:0;text-align:left;color:white;position:relative;overflow:hidden}
+.ss-main .ss-facts button.ss-fact:hover{background:#ffffff20;filter:none}
+.ss-main .ss-facts button.ss-fact b{color:white;font-size:23px;grid-row:1/3;grid-column:2}
+.ss-main .ss-facts button.ss-fact small{font-weight:400;color:#d5e6ff;font-size:12px}
+.ss-main .ss-facts button.ss-fact i{position:absolute;bottom:0;left:0;width:100%;height:3px;background:#ffffff0a}
+.ss-main .ss-facts button.ss-fact em{display:block;height:100%;background:#7fbfff}
+.ss-main .ss-body{display:grid;grid-template-columns:1fr 1fr;gap:23px;margin-top:6px}
+.ss-main .ss-body>div+div{border-left:1px solid #ffffff33;padding-left:20px}
+.ss-main .ss-table th{color:#324e72;background:#f0f5fc;font-weight:600}
+.ss-main .ss-table tbody th{background:white}
+.ss-main .ss-table tbody tr.ss-band th{color:#0b4faa}
+.ss-main .ss-cell.ss-high{background:#114fb1;color:#fff}
+.ss-main .ss-cell.ss-mid{background:#a1c9ff;color:#0a305e}
+.ss-main .ss-cell.ss-low{background:#d8eaff;color:#0d3569}
+.ss-main .ss-cell.ss-faint{background:#f1f6ff;color:#384e70}
+.ss-main .ss-cell.ss-neg{background:#ffe8d7;color:#8b3f0d}
+.ss-main .ss-cell.ss-thin{background:repeating-linear-gradient(135deg,#f3f6fa 0 6px,#e7edf6 6px 8px);color:#556988}
+.ss-main .ss-table .ss-cell{min-height:50px;padding:5px}
+.ss-main .ss-leaders>div{background:#f4f8ff}
+.ss-main button.ss-ob-link{padding:4px 0;border:0;font-size:13px;text-align:left;color:#0e51bf;background:none}
+.ss-main .ss-ob-link:hover{text-decoration:underline}
+.ss-main .ss-summary .ss-table{max-height:495px;overflow:auto}
+.ss-main .ss-summary thead th{position:sticky;top:0;z-index:1}
+.ss-main .ss-rel{margin:12px 0}
+.ss-main .ss-rel summary{color:#0b4fac;cursor:pointer;font-weight:650;line-height:1.4}
+.ss-main #ss-objection{scroll-margin-top:10px}
+@media(max-width:950px){.ss-main .ss-body{grid-template-columns:1fr;gap:0}.ss-main .ss-body>div+div{border-left:0;padding-left:0}}
+@media print{.ss-main .ss-summary .ss-table{overflow:visible;max-height:none}.ss-main .ss-feature .ss-facts button{display:grid}.ss-main .ss-feature{print-color-adjust:exact}}

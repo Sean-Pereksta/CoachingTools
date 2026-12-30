@@ -1,5 +1,7 @@
 # CoachTools
 
+See the [MyOne 3.0 guide to Signal Room and All-Star Research](docs/Signal-and-Research.md) for the portable workflow, coaching comparisons, weekly matching, usage, trends and director reports.
+
 CoachTools is a portable coaching-intelligence desktop. Every application remains a separate tool under `apps/`, while the desktop keeps opened tools alive in retained iframe sessions so they can be minimized and restored without losing in-session work.
 
 ## Recommended automatic workflow

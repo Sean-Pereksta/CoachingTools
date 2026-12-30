@@ -1,0 +1,108 @@
+/* Quiet motion over the existing Horizon artwork, using composited layers. */
+.hz-sky{position:fixed;inset:0;z-index:1;pointer-events:none;overflow:hidden;contain:strict}
+.hz-sky i{position:absolute;display:block;pointer-events:none}
+.hz-sky i:first-child{left:-12%;top:-24%;width:110%;height:84%;background:radial-gradient(ellipse at 34% 38%,#32b9dd35,transparent 47%),radial-gradient(ellipse at 89% 28%,#1e77ce40,transparent 56%);animation:hzDawn 22s ease-in-out infinite alternate}
+.hz-sky i:nth-child(2){width:84%;height:50%;right:-11%;bottom:6%;background:radial-gradient(ellipse at 52% 48%,#ffbd5c39,transparent 48%);animation:hzGlow 13s ease-in-out infinite alternate}
+.hz-sky i:last-child{top:-5%;left:-12%;width:130%;height:60%;background-image:radial-gradient(circle,#b7eefecc 0.9px,transparent 1.4px),radial-gradient(circle,#7ed9ed99 .6px,transparent 1.2px),radial-gradient(circle,#ffd7a6dd .85px,transparent 1.2px);background-size:287px 179px,149px 121px,371px 253px;background-position:32px 61px,16px 32px,91px 42px;mask-image:linear-gradient(black,transparent);animation:hzStars 45s linear infinite alternate}
+@keyframes hzDawn{0%{transform:translate3d(0,0,0) rotate(-8deg);opacity:.7}100%{transform:translate3d(12%,11%,0) rotate(4deg);opacity:1}}
+@keyframes hzGlow{from{opacity:.4;transform:scale(.88)}to{opacity:.96;transform:scale(1.15)}}
+@keyframes hzStars{from{opacity:.55;transform:translate3d(-1%,-1%,0)}to{opacity:.95;transform:translate3d(5%,6%,0)}}
+.hz-quiet .hz-sky i,.hz-suspended .hz-sky i{animation-play-state:paused}
+@media (prefers-reduced-motion:reduce){.hz-sky i{animation:none!important}}
+#hzMotion{padding:0 0 0 9px;border:0;border-left:1px solid #9bb7c552;margin-left:6px;font:inherit;color:#c7d9e4;background:none;cursor:pointer}
+#hzMotion:hover{color:white;text-decoration:underline}
+#hzMotion:disabled{opacity:.8;cursor:auto}
+.favorites-heading .hz-shortcuts{margin-left:auto;display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.favorites-heading .hz-shortcuts button{display:flex;align-items:center;gap:5px;font-size:11px;font-weight:650;border:1px solid #a1d6ef40;padding:6px 10px;border-radius:9px;color:#d6f1fe;text-decoration:none;background:#1a4050}
+.favorites-heading .hz-shortcuts button:hover{background:#225772}
+.hz-shortcuts svg{width:15px;height:15px;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;fill:none}
+#scopeCoachFilter[hidden],#uploadHelpDialog [hidden]{display:none!important}
+#scopeCoachFilter{display:flex;justify-content:space-between;gap:13px;align-items:center;flex-wrap:wrap;margin:10px 0;padding:12px 15px;border-radius:12px;background:#183b49;color:#fff}
+#scopeCoachFilter strong{font-size:13px}
+#scopeCoachFilter small{display:block;margin-top:4px;color:#c8e0ee;font-size:11px}
+#scopeCoachFilter label{display:flex;align-items:center;gap:7px;cursor:pointer;white-space:nowrap;color:white;font-size:12px;font-weight:600}
+#scopeCoachFilter input{width:17px;height:17px;accent-color:#1977cf}
+.scope-picker .scope-coach-bulk-actions{color:#b3ccce}
+#uploadHelpDialog{max-height:88vh;overflow-y:auto}
+#uploadHelpDialog h2{margin-bottom:14px}
+.hz-guide{margin:14px 0 18px;text-align:left;color:#e8f4fc}
+.hz-guide label{font-size:13px;font-weight:600}
+#hzQuestion{display:block;background:#fff;color:#12253a;margin:9px 0;width:100%;padding:13px;border-radius:10px;border:1px solid #c2d0dd}
+#hzTopics{display:flex;flex-wrap:wrap;gap:6px;margin:11px 0 13px}
+.hz-guide button{font-size:12px;padding:7px 11px;border-radius:8px;background:#224958;color:#e5f7ff;border:1px solid #98ccde55;cursor:pointer}
+.hz-guide button:hover{background:#285a71}
+#hzAnswers article{padding:14px 16px;margin:8px 0;border-radius:12px;background:#ffffff0c;border:1px solid #bbddff30}
+#hzAnswers article h3{font-size:15px;margin:0;color:#fff}
+#hzAnswers article p{font-size:13px;line-height:1.55;margin:6px 0 10px;color:#d2e5ed}
+#hzAnswers article button{background:#cce7ff;color:#113456;font-weight:650}
+#hzUploadTitle{color:#fff;margin-bottom:12px}
+@media(max-width:860px){.favorites-heading{flex-wrap:wrap}.favorites-heading .hz-shortcuts{order:3;width:100%}#hzMotion{font-size:10px}}
+
+
+.hz-sky i:first-child{width:146%;left:-28%;height:102%;mask-image:radial-gradient(ellipse,black 35%,transparent 72%)}
+#scopePicker #scopeCoachFilter{margin:4px 22px 6px}
+#scopePicker #scopeCoachBulkActions{padding:6px 23px 11px}
+#scopePicker #scopeResults{max-height:min(340px,calc(100vh - 560px));min-height:135px}
+#scopePicker #scopeResultCount{padding:10px 24px;color:#b9d0cc}
+#scopePicker .scope-picker-actions{padding-block:12px}
+.favorites-card .favorite-tools{max-height:90px}
+#desktopHint,#hzMotion{font-size:11px}
+.favorites-card .favorites-heading h2{font-size:13px}
+#editFavorites{font-size:11px}
+@media (max-width:640px){#scopePicker #scopeCoachFilter{margin-inline:14px}#scopePicker #scopeCoachBulkActions{padding-inline:15px}}
+
+/* Match the existing desktop palette and make the next upload action clear. */
+#cleanUploadStep,#importProgress .import-card{border:1px solid #54799285;background:linear-gradient(130deg,#122d3c,#0a1728 75%);color:#ebf5ff;box-shadow:0 26px 95px #0006;border-radius:21px;max-height:92vh;overflow:auto;scrollbar-width:thin}
+#cleanUploadStep{padding:24px;width:min(640px,95vw)}
+#cleanUploadStep [hidden],#importProgress [hidden]{display:none!important}
+#cleanUploadStep .hz-upload-head{display:flex;align-items:center;gap:11px;margin:0 0 16px;font-size:12px;color:#b7d4e5}
+#cleanUploadStep .hz-upload-head img{width:53px;height:53px}
+#cleanUploadStep .hz-upload-head .eyebrow{font-size:12px;margin:0 0 4px;color:#eed3a3}
+#cleanUploadStep .hz-wizard{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:20px;font-size:12px;font-weight:650}
+#cleanUploadStep .hz-wizard span{padding:11px 12px;border-radius:9px;border:1px solid #aec4dc55;color:#a6c2d5}
+#cleanUploadStep[data-step=files] .hz-wizard span:last-child,#cleanUploadStep[data-step=folder] .hz-wizard span:first-child{color:#e7f6ff;border-color:#57b5f7;background:#1b4c73}
+#cleanUploadStep .hz-upload-note{font-size:12px;color:#b6d1e3;line-height:1.6;margin-right:auto}
+#cleanUploadStep .clean-upload-example{background:#102437;border-radius:14px;color:#e2f4ff}
+#cleanUploadStep .clean-upload-file-list td{border-radius:6px;padding:10px 12px}
+#cleanUploadStep .clean-upload-file-list td small{float:right;display:block;color:#9ec6dc;margin:0 0 0 8px;font-size:11px}
+#cleanUploadStep .clean-upload-file-list tr:last-child td{background:#164775;color:#e1f4ff}
+#cleanUploadStep .panel-actions{margin-top:16px;align-items:center}
+#cleanUploadStepOkay,#hzFixImport,#smartImportSelectedBtn{background:#9cd8ff;color:#082338;border:1px solid #bae1fc;border-radius:10px;font-weight:700;padding:11px 16px;cursor:pointer}
+#cleanUploadStepOkay:hover,#hzFixImport:hover,#smartImportSelectedBtn:hover{background:#ccedff}
+#smartImportSelectedBtn:disabled{opacity:.5}
+#importProgress .import-card{padding:23px}
+#importProgress .import-card.smart-import-active{width:min(1080px,96vw);max-width:96vw;max-height:94vh}
+#importProgress .import-summary{font-size:13px;color:#c2d9e7}
+#importProgress .progress-track{height:7px;background:#2d465a}
+#importProgress #importProgressFill{background:linear-gradient(90deg,#337ddd,#75dbfb);transition:width .15s ease-out}
+#importProgress .progress-meta{font-size:12px;color:#c5e1f4}
+#importProgress .progress-meta #importCurrentSource{color:#f6fbff}
+#importProgress .progress-file:empty,#importProgress .progress-steps:empty{display:none}
+#importProgress .smart-import-active .progress-steps{display:flex;flex-wrap:wrap;margin-block:8px;padding:0;gap:8px}
+#importProgress .smart-import-active .progress-step{font-size:11px;padding:6px 11px;border-radius:8px;color:#bcd9d9;background:#27505360}
+#importProgress .smart-import-active .smart-import-chooser{margin-top:12px;border-color:#a9cdec3d}
+#smartImportChooser .smart-import-heading strong{font-size:18px}
+#smartImportChooser .smart-import-heading span{color:#b5cbd9;font-size:12px}
+#smartImportAll{color:#f3dcae;background:#4638214a;border:1px solid #d6af67aa}
+#smartImportChooser .coachtools-specific-coach-callout{animation:none;box-shadow:none;background:none;border:0;padding:0;margin:12px 0 10px;color:white}
+#smartImportChooser .coachtools-specific-coach-callout b{display:none}
+#smartImportChooser .coachtools-specific-coach-callout strong{display:none}
+#smartImportChooser .coachtools-specific-coach-callout span{color:#c3ddeb;font-size:12px}
+#smartImportChooser .smart-import-search.coachtools-specific-coach-focus{padding:0;background:none;box-shadow:none;border:0}
+#smartImportChooser .smart-import-controls label span{font-size:11px;color:#aad2ee}
+#smartImportChooser .smart-import-controls :is(input:not([type=file]),select){background:#0b2034;color:#f4f8fc;border:1px solid #577498;font-size:13px;border-radius:9px;min-height:39px}
+#smartImportChooser .smart-import-controls input::placeholder{color:#94adc3}
+#smartImportChooser #smartImportSelected{padding:8px 10px;background:#08192980}
+#smartImportChooser .smart-import-chip strong,#smartImportChooser .smart-import-option strong{font-size:12px}
+#smartImportChooser .smart-import-chip small,#smartImportChooser .smart-import-option small{font-size:10px;color:#c2d4e2}
+#smartImportChooser #statsManagerPicker{padding:9px 12px!important;border-color:#3b5770!important;color:#c6dfef;background:#222f4438}
+#smartImportChooser #statsManagerPicker p{margin:4px 0 0!important;color:#b3cbdc}
+#smartImportChooser .smart-import-option:has(input:checked){background:#1b4b77;box-shadow:inset 0 0 0 1px #74b9f6}
+#smartImportChooser .smart-import-option{padding:9px 10px;border-radius:8px;cursor:pointer}
+#smartImportChooser .smart-import-option input{accent-color:#a4dcff}
+#smartImportChooser .smart-import-source-heading strong{font-size:13px}
+#smartImportChooser .smart-import-source-heading span{font-size:10px}
+#smartImportChooser .smart-import-actions{position:sticky;bottom:-23px;padding:13px 0 9px;background:#0f2030;z-index:4}
+#smartImportChooser #smartImportSelectionSummary{font-size:12px;color:#dfedfa}
+#importProgress .panel-actions:has(> #hzFixImport[hidden]):has(> #importReview[hidden]){display:none}
+@media(max-width:670px){#cleanUploadStep .clean-upload-file-list td small{float:none;margin:5px 0}#importProgress .import-card{padding:16px}#smartImportChooser .smart-import-actions{bottom:-16px;flex-wrap:wrap}#cleanUploadStep .hz-wizard span{font-size:11px}}

@@ -549,21 +549,31 @@
   async function refreshGlobalScope() {
     if (!elements.globalScopeSelect) return;
     const identity = root.CoachToolsIdentity;
+    const token = state.scopeRequest = (state.scopeRequest || 0) + 1;
     let people = [];
-    try { if (identity) { await identity.ready(); people = await identity.getAllPeople(); } } catch (_) {}
+    try {
+      if (identity) {
+        await identity.ready();
+        people = await (identity.getDirectory ? identity.getDirectory() : identity.getAllPeople());
+      }
+    } catch (_) {}
+    if (token !== state.scopeRequest) return;
     const options = [{ value: 'all:', label: 'All people', scope: { mode: 'all', label: 'All people' } }];
     const addNamed = (mode, values, prefix) => values.filter(Boolean).sort((a, b) => a.localeCompare(b)).forEach(value => options.push({ value: `${mode}:${encodeURIComponent(value)}`, label: `${prefix}: ${value}`, scope: { mode, [mode]: value, label: value } }));
     addNamed('department', Array.from(new Set(people.map(person => person.department))), 'Department');
     addNamed('team', Array.from(new Set(people.map(person => person.currentTeam || person.team))), 'Team');
     addNamed('coordinator', Array.from(new Set(people.map(person => person.coordinator))), 'Coordinator');
     for (const role of ['coach', 'representative']) for (const person of people.filter(candidate => candidate.role === role).sort((a, b) => a.displayName.localeCompare(b.displayName))) {
-      options.push({ value: `${role}:${person.personId}`, label: `${role === 'coach' ? 'Coach' : 'Representative'}: ${person.displayName}`, scope: { mode: role, personId: person.personId, label: person.displayName, department: person.department || '', team: person.currentTeam || person.team || '', coaches: role === 'coach' ? [person.displayName] : [], representatives: role === 'representative' ? [person.displayName] : [] } });
+      options.push({ aliases: role === 'coach' ? person.aliases : null, value: `${role}:${person.personId}`, label: `${role === 'coach' ? 'Coach' : 'Representative'}: ${person.displayName}`, scope: { mode: role, personId: person.personId, label: person.displayName, department: person.department || '', team: person.currentTeam || person.team || '', coaches: role === 'coach' ? [person.displayName] : [], representatives: role === 'representative' ? [person.displayName] : [] } });
     }
     const savedScope = storage && storage.getScope ? storage.getScope() : null;
     const savedValue = scopeValue(savedScope);
     if (savedScope && savedScope.mode !== 'all' && !options.some(option => option.value === savedValue)) options.push({value:savedValue,label:`Saved ${savedScope.mode}: ${scopeText(savedScope)}`,scope:savedScope});
+    const signature = JSON.stringify(options);
+    if (state.lastDirectory === signature) return;
+    state.lastDirectory = signature;
     state.scopeOptions = new Map(options.map(option => [option.value, option.scope]));
-    elements.globalScopeSelect.replaceChildren(...options.map(option => { const element = document.createElement('option'); element.value = option.value; element.textContent = option.label; element.dataset.personId = option.scope.personId || ''; return element; }));
+    elements.globalScopeSelect.replaceChildren(...options.map(option => { const element = document.createElement('option'); element.value = option.value; element.textContent = option.label; element.dataset.personId = option.scope.personId || ''; if(option.aliases?.length)element.dataset.aliases=JSON.stringify(option.aliases); return element; }));
     const current = scopeValue(storage && storage.getScope ? storage.getScope() : null);
     elements.globalScopeSelect.value = state.scopeOptions.has(current) ? current : 'all:';
   }
@@ -610,7 +620,13 @@
     elements.storageAvailability.textContent = state.storageCheckLabel || (location.protocol === 'file:'
       ? 'Automatic storage-folder loading is available when CoachTools is started with START COACHTOOLS. Manual Data Manager import remains available.'
       : 'Storage scanning is available from the local CoachTools launcher.');
-    renderApps();
+    // Storage progress and identity notifications can arrive in bursts. Keep
+    // open folders and focused tiles intact when their readiness did not change.
+    const readiness = JSON.stringify(statuses.map(item => [item.datasetType||item.id, item.ready]));
+    if (state.lastTileReadiness !== readiness) {
+      state.lastTileReadiness = readiness;
+      renderApps();
+    }
   }
 
   function requirementNotice(app) {
@@ -2075,7 +2091,21 @@
     runStartupSequence();
   }
 
-  root.CoachToolsDesktop = Object.freeze({ scanStorage });
+  // Quick actions use the same window lifecycle as clicking a tile, including
+  // restoring a minimized app and waiting for its first ready document.
+  function launchTool(id, page) {
+    const app = byId.get(id);
+    if (!app || app.enabled === false) return;
+    openApp(app);
+    const win = openWindows.get(id);
+    if (!win || !page || !['signal-tool','allstar'].includes(id)) return;
+    const serial = win.shortcutSerial = (win.shortcutSerial || 0) + 1;
+    Promise.resolve(win.readyPromise).then(() => {
+      if (win.shortcutSerial !== serial || openWindows.get(id) !== win || win.closeRequested) return;
+      win.iframe?.contentWindow?.postMessage({ type: 'coachtools:open-view', page }, location.protocol === 'file:' || location.origin === 'null' ? '*' : location.origin);
+    });
+  }
+  root.CoachToolsDesktop = Object.freeze({ scanStorage, launchTool });
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init, { once: true });
   else init();
 })(window);

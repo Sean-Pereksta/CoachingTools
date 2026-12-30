@@ -13,11 +13,13 @@
   <link rel="stylesheet" href="shared/coachtools-desktop-polish.css">
   <link rel="stylesheet" href="shared/coachtools-horizon.css">
   <link rel="stylesheet" href="shared/horizon-feedback.css">
+  <link rel="stylesheet" href="shared/horizon-guide.css">
   <script src="shared/coachtools-dependencies.js" defer></script>
   <script src="shared/coachtools-performance.js" defer></script>
   <script src="shared/coachtools-sync.js" defer></script>
   <script src="shared/coachtools-data-recovery.js" defer></script>
   <script src="shared/coachtools-storage.js" defer></script>
+  <script src="shared/coachtools-recent-teams.js" defer></script>
   <script src="shared/coachtools-identity.js" defer></script>
   <script src="shared/coachtools-monthly.js" defer></script>
   <script src="shared/coachtools-monthly-review.js" defer></script>
@@ -36,6 +38,7 @@
   <script src="shared/coachtools-desktop-polish.js" defer></script>
   <script src="shared/coachtools-horizon.js" defer></script>
   <script src="shared/horizon-feedback.js" defer></script>
+  <script src="shared/horizon-guide.js" defer></script>
 </head>
 <body>
   <section id="startupSplash" class="startup-splash" role="status" aria-live="polite" aria-label="Starting CoachTools">
@@ -50,6 +53,7 @@
   <div id="wallpaper" class="desktop-wallpaper" aria-hidden="true"></div>
   <div class="desktop-shade" aria-hidden="true"></div>
 
+  <div class="hz-sky" aria-hidden="true"><i></i><i></i><i></i></div>
   <main id="desktop" class="desktop-shell">
     <header class="command-bar">
       <button class="suite-mark horizon-logo-button" type="button" data-action="about" aria-label="About Horizon"><img class="horizon-brand-image" src="graphics/horizon-logo.png" alt="Horizon — MyOne 3.0"></button>
@@ -67,7 +71,7 @@
       <div class="horizon-data-actions" aria-label="Import and update data">
         <button class="command-button horizon-update" type="button" data-action="update-data" title="Refresh your saved data sources"><img src="icons/horizon/update-data.png" alt="" aria-hidden="true"><strong>Update Data</strong></button>
         <button class="command-button horizon-clean" type="button" data-action="clean-upload-data" title="Start a fresh upload"><img src="icons/horizon/clean-upload.png" alt="" aria-hidden="true"><strong>Clean Upload</strong></button>
-        <button class="command-button horizon-upload-help" type="button" data-action="upload-help" aria-haspopup="dialog" aria-controls="uploadHelpDialog" title="When to use Quick Update or Clean Upload"><img src="icons/horizon/upload-help.png" alt="" aria-hidden="true"><strong>Help</strong></button>
+        <button class="command-button horizon-upload-help" type="button" data-action="upload-help" aria-haspopup="dialog" aria-controls="uploadHelpDialog" title="Search help, find tools or compare upload options"><img src="icons/horizon/upload-help.png" alt="" aria-hidden="true"><strong>Help</strong></button>
       </div>
     </header>
 
@@ -80,10 +84,13 @@
         <button id="changeScope" class="scope-change" type="button" aria-label="Change data view"><img src="icons/horizon/settings.png" alt="" aria-hidden="true"><span>Change</span></button>
         <label class="sr-only" for="globalScopeSelect">Global CoachTools scope</label><select id="globalScopeSelect" class="sr-only" aria-label="Global CoachTools scope" tabindex="-1"><option value="all:">All people</option></select>
       </section>
-      <section id="favoritesSection" class="favorites-card" aria-labelledby="favoritesHeading"><div class="favorites-heading"><h2 id="favoritesHeading">Favorites</h2><button id="editFavorites" type="button">Edit favorites</button></div><div id="favoriteTools" class="favorite-tools"></div><p id="favoritesEmpty" hidden>Keep your most-used tools here. Choose Edit favorites to get started.</p></section>
+      <section id="favoritesSection" class="favorites-card" aria-labelledby="favoritesHeading"><div class="favorites-heading"><h2 id="favoritesHeading">Favorites</h2><div class="hz-shortcuts">
+        <button id="hzResearch" type="button" title="Open All-Star Research"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m16 16 5 5M7 12l3-4 3 3"/></svg>Research</button>
+        <button id="hzImpact" type="button" title="See coaching outcomes in Qualtrics Usage"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17l6-7 4 4L21 5M14 5h7v7"/></svg>Did this help?</button>
+      </div><button id="editFavorites" type="button">Edit favorites</button></div><div id="favoriteTools" class="favorite-tools"></div><p id="favoritesEmpty" hidden>Keep your most-used tools here. Choose Edit favorites to get started.</p></section>
       </div>
       <div class="desktop-label">
-        <div><h1 id="desktopTitle">Your tools</h1><p id="desktopHint">Click a tool or folder to open</p></div>
+        <div><h1 id="desktopTitle">Your tools</h1><p id="desktopHint">Click a tool or folder to open <button id="hzMotion" type="button" aria-pressed="true">Pause sky</button></p></div>
         <nav id="categoryFilters" class="category-filters" aria-label="Application filters"></nav>
       </div>
       <div id="appGrid" class="app-grid" role="listbox" aria-label="CoachTools applications" aria-live="polite"></div>
@@ -116,7 +123,11 @@
   <dialog id="scopePicker" class="scope-picker" aria-labelledby="scopePickerTitle">
     <header><div><p class="eyebrow">FOCUS YOUR WORKSPACE</p><h2 id="scopePickerTitle">Whose team are you coaching?</h2><p>Check one or more coaches, then apply your selection. You can also select a team or person. Connected reports follow this data view.</p></div><button id="closeScopePicker" type="button" aria-label="Close data view picker">×</button></header>
     <div class="scope-picker-search"><label class="sr-only" for="scopeSearch">Search coaches, teams, or representatives</label><input id="scopeSearch" type="search" placeholder="Search a name or team…" autocomplete="off"><label class="sr-only" for="scopeType">Type of data view</label><select id="scopeType"><option value="coach">Coaches</option><option value="all">All types</option><option value="team">Teams</option><option value="representative">Representatives</option><option value="department">Departments</option><option value="coordinator">Coordinators</option></select></div>
-    <div id="scopeCoachBulkActions" class="scope-coach-bulk-actions"><span>All available coaches, including those hidden by search</span><div><button id="scopeSelectAllCoaches" type="button">Select all</button><button id="scopeUnselectAllCoaches" type="button">Unselect all</button></div></div>
+    <div id="scopeCoachFilter" class="scope-recent" hidden>
+      <div><strong id="scopeRecentTitle">Teams with 5+ people</strong><small id="scopeRecentDetail" role="status">Checking the latest weekly upload…</small></div>
+      <label><input id="scopeShowEveryone" type="checkbox"> Show all coaches</label>
+    </div>
+    <div id="scopeCoachBulkActions" class="scope-coach-bulk-actions"><span id="scopeBulkNote">All available coaches, including those hidden by search</span><div><button id="scopeSelectAllCoaches" type="button">Select all</button><button id="scopeUnselectAllCoaches" type="button">Unselect all</button></div></div>
     <button id="scopeAllPeople" class="scope-all-people" type="button"><strong>All people</strong><span>View all available teams and representatives</span></button>
     <div id="scopeResults" class="scope-results" role="list" aria-label="Available data views"></div>
     <p id="scopeResultCount" class="scope-result-count" role="status"></p>
@@ -168,19 +179,26 @@
 
   <section id="importProgress" class="import-progress" hidden role="dialog" aria-modal="true" aria-labelledby="importTitle">
     <div class="import-card">
-      <div class="import-heading"><div><p class="eyebrow">CoachTools storage</p><h2 id="importTitle">Preparing shared data</h2></div><button id="importClose" type="button" data-action="dismiss-import" aria-label="Close" hidden>×</button></div>
-      <p id="importSummary" class="import-summary">Scanning storage…</p>
+      <div class="import-heading"><div><p class="eyebrow">MyOne &nbsp; / &nbsp; Shared data</p><h2 id="importTitle">Preparing shared data</h2></div><button id="importClose" type="button" data-action="dismiss-import" aria-label="Close" hidden>×</button></div>
+      <p id="importSummary" class="import-summary" role="status">Scanning storage…</p>
       <div class="progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><span id="importProgressFill"></span></div>
       <div class="progress-meta"><strong id="importCurrentSource">Scanning storage</strong><span id="importCount">0 of 8</span></div>
       <p id="importCurrentFile" class="progress-file"></p>
       <ol id="importSteps" class="progress-steps"></ol>
-      <div class="panel-actions"><button id="importReview" class="command-button" type="button" data-action="review-staged-files" hidden>Review in Data Manager</button></div>
+      <div class="panel-actions"><button id="hzFixImport" class="command-button" type="button" hidden>Start Clean Upload</button><button id="importReview" class="command-button" type="button" data-action="review-staged-files" hidden>Review in Data Manager</button></div>
     </div>
   </section>
 
   <dialog id="uploadHelpDialog" class="suite-dialog upload-help-dialog" aria-labelledby="uploadHelpTitle">
     <form method="dialog"><button class="dialog-close" aria-label="Close upload help" autofocus>×</button></form>
-    <h2 id="uploadHelpTitle">Which upload should I use?</h2>
+    <h2 id="uploadHelpTitle">How can I help?</h2>
+    <div class="hz-guide">
+      <label for="hzQuestion">Find instructions and open the right tool</label>
+      <input id="hzQuestion" type="search" autocomplete="off" placeholder="How do I link a coach to Cash?">
+      <div id="hzTopics"></div>
+      <div id="hzAnswers" aria-live="polite"></div>
+    </div>
+    <h3 id="hzUploadTitle">Which upload should I use?</h3>
     <div class="upload-help-options">
       <section class="upload-help-card" aria-labelledby="quickUpdateHelpTitle">
         <img src="graphics/quick-update-help.jpg" alt="" width="740" height="370" loading="lazy" decoding="async">
@@ -202,12 +220,15 @@
   </dialog>
 
   <dialog id="cleanUploadStep" class="suite-dialog" aria-labelledby="cleanUploadStepTitle">
-    <p class="eyebrow">Clean Upload</p>
+    <form method="dialog"><button class="dialog-close" aria-label="Cancel clean upload">×</button></form>
+    <div class="hz-upload-head"><img src="icons/horizon/clean-upload.png" alt=""><div><p class="eyebrow">Clean Upload</p>
+    <span>Set the sources for future updates</span></div></div>
+    <div class="hz-wizard" aria-hidden="true"><span>1 &nbsp; Storage folder</span><span>2 &nbsp; Report files</span></div>
     <h2 id="cleanUploadStepTitle"></h2>
     <div id="cleanUploadStepFolder">
       <ol id="cleanUploadFolderDirections" class="clean-upload-directions">
-        <li>After clicking OK, select the <strong>Storage</strong> folder itself. Leave all files unselected.</li>
-        <li>Click <strong>Select Folder</strong> at the bottom of the picker window. The next notice will show which files to select.</li>
+        <li>Select the <strong>Storage</strong> folder that contains the reports. Leave the files unselected.</li>
+        <li>Choose <strong>Select Folder</strong>. You’ll pick the individual reports next.</li>
       </ol>
       <figure class="clean-upload-example" aria-hidden="true">
         <figcaption>Folder picker example</figcaption>
@@ -217,22 +238,24 @@
     </div>
     <div id="cleanUploadStepFiles" hidden>
       <ol id="cleanUploadFileDirections" class="clean-upload-directions">
-        <li>After clicking OK, the picker opens in <strong id="cleanUploadStepDirectory"></strong>. Hold <kbd>Ctrl</kbd> and click each of the four files in your team's column.</li>
-        <li>Click <strong>Open</strong> at the bottom of the picker window.</li>
+        <li>In <strong id="cleanUploadStepDirectory"></strong>, hold <kbd>Ctrl</kbd> to select the files you want together.</li>
+        <li>Choose <strong>Open</strong>, then review which coaches and sources to include.</li>
       </ol>
+      <p class="hz-upload-note">Use your team’s column as a guide. Select both weekly files to compare Retail and Referral in Signal Room.</p>
       <table class="clean-upload-file-list">
         <thead>
           <tr><th scope="col">Referral</th><th scope="col">Retail</th></tr>
         </thead>
         <tbody>
-          <tr><td>All Evaluations</td><td>All Evaluations</td></tr>
-          <tr><td>All Items</td><td>All Items</td></tr>
-          <tr><td>MyOne2view</td><td>MyOne2view</td></tr>
+          <tr><td>All Evaluations <small>QA</small></td><td>All Evaluations <small>QA</small></td></tr>
+          <tr><td>All Items <small>Checklist</small></td><td>All Items <small>Checklist</small></td></tr>
+          <tr><td>MyOne2view <small>Documented Coaching</small></td><td>MyOne2view <small>Documented Coaching</small></td></tr>
           <tr><td><strong>Referral Weekly</strong></td><td><strong>Retail Weekly</strong></td></tr>
         </tbody>
       </table>
     </div>
     <div class="panel-actions">
+      <span class="hz-upload-note">You can cancel before importing.</span>
       <button id="cleanUploadStepOkay" class="command-button" type="button" autofocus>OK</button>
     </div>
   </dialog>

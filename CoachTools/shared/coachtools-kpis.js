@@ -295,7 +295,9 @@
   }
 
   function buildFieldMap(sampleRows){
-    const keys = Array.from(new Set(sampleRows.flatMap(r => Object.keys(r || {}))));
+    const headers = new Set();
+    for (const row of sampleRows) for (const name of Object.keys(row || {})) headers.add(name);
+    const keys = Array.from(headers);
     const map = {};
     map.consumerApps = pickField(keys, [/^Consumer[_\s-]*Appointments?$/i, /consumer.*appointments?/i]);
     map.consumerOpps = pickField(keys, [/^Consumer[_\s-]*Opportunit/i, /consumer.*opportunit/i]);

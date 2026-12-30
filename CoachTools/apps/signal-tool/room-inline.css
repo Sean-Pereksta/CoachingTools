@@ -1,0 +1,58 @@
+html.sr-integrated .sidebar,html.sr-integrated #mobileNav,html.sr-integrated #srNavShade{display:none!important}
+html.sr-integrated body .main-shell{margin:0!important;padding-left:0!important;width:100%!important;max-width:none}
+html.sr-integrated body .topbar{margin:0!important;padding:10px 22px!important;min-height:54px;height:auto;gap:8px;background:white;border-bottom:1px solid #d8e2f0}
+html.sr-integrated .top-right{flex-wrap:wrap;gap:8px;justify-content:flex-end}
+html.sr-integrated body{--bg:#f3f6fb;--green:#1458bd;--line:#dce4f1;--ink:#101c31;--muted:#57687f;background:#f3f6fb;color:#101c31}
+html.sr-integrated .btn.primary{background:#1059d2;border-color:#1059d2;color:white}
+html.sr-integrated #page{padding-top:20px}
+@media(max-width:850px){html.sr-integrated #breadcrumb{display:none}html.sr-integrated .top-right{justify-content:start}}
+
+
+/* The same director controls also work in the standalone report room. */
+#reportSetupPanel .rs-grouping .sa-config{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr));gap:14px}
+#reportSetupPanel .rs-grouping .sa-config label{margin:0;min-width:0}
+#reportSetupPanel .rs-audience-wrap:has(.rs-region:empty){grid-template-columns:minmax(0,1fr)}
+#reportSetupPanel .sa-controls,.sa-suggestion,.sa-review{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+#reportSetupPanel .sa-controls{padding:4px 0 10px}
+#reportSetupPanel input#rsGroupSearch{flex:1 1 190px;width:auto;min-width:100px;margin:0;min-height:33px;height:35px}
+#reportSetupPanel .sa-action{border:1px solid #c9d8ec;background:#fff;border-radius:8px;padding:8px 12px;font:inherit;font-weight:650;font-size:12px;line-height:1.2;color:#164eaa;cursor:pointer}
+#reportSetupPanel .sa-action:hover{background:#e7efff;border-color:#98bcfc}
+#reportSetupPanel .sa-action:disabled{opacity:.45;cursor:default}
+#reportSetupPanel .rs-group-list{padding:0;margin:0;border:0}
+#reportSetupPanel .rs-group-list summary{font-size:13px;color:#1a3457;margin:6px 0}
+#reportSetupPanel #rsGroupCount,.sa-suggestion span{font-size:12px;color:#335d96}
+#reportSetupPanel .rs-group-list .detected-groups{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(235px,100%),1fr));gap:8px;max-height:265px;overflow:auto;padding:2px}
+#reportSetupPanel .sa-action[hidden],#reportSetupPanel .sa-person[hidden]{display:none!important}
+.sa-person{border-radius:11px;display:flex;align-items:stretch;gap:3px;min-width:0;padding:5px;border:1px solid #d4dfed;background:white}
+.sa-person.sa-picked{background:#edf4ff;border-color:#a3c4ff}
+.sa-person:focus-within{outline:2px solid #2458bb;outline-offset:-2px}
+#reportSetupPanel .rs-group-list .sa-person label.group-chip{background:transparent;border:0;display:grid;align-items:center;gap:2px 9px;grid-template-columns:20px minmax(0,1fr);padding:4px 5px;flex:1;min-width:0;margin:0;color:#142845;cursor:pointer;font-size:13px}
+#reportSetupPanel .sa-person label.group-chip input{width:17px;height:17px;grid-row:1 / 3;accent-color:#165bd4;margin:0}
+#reportSetupPanel .sa-person label.group-chip span{font-weight:650;overflow-wrap:anywhere;white-space:normal}
+#reportSetupPanel .sa-person label.group-chip small{font-size:11px;color:#566c8c;grid-column:2}
+#reportSetupPanel .sa-person button{align-self:center;padding:6px 9px;border:1px solid #c5d8f8}
+#reportSetupPanel #rsAudienceSummary{padding:0;margin:2px 0;color:#425975;overflow-wrap:anywhere}
+#reportSetupPanel #rsAudienceSummary.sa-warning{color:#963d0d}
+#reportSetupPanel .sa-suggestion{background:#eef5ff;border-radius:7px;padding:8px}
+.sa-review{align-items:flex-end;margin:0 24px 12px;padding:12px;background:#eff5ff;border-radius:12px}
+.sa-review label{flex:1;min-width:min(230px,100%);color:#16437d;font-size:12px;font-weight:600}
+.sa-review select{display:block;width:100%;min-height:35px;margin-top:5px}
+.sa-review .btn{min-height:35px}
+html.sr-integrated :is(#reportSetupPanel,.panel){border-radius:16px;border-color:#d6e1ef;box-shadow:0 4px 18px #20376308}
+html.sr-integrated :is(#reportSetupPanel,.panel,.topbar) :is(select,input:not([type=checkbox],[type=radio]),textarea){border-color:#c9d7eb;border-radius:8px;color:#132d52}
+html.sr-integrated :is(#reportSetupPanel .rs-build,#reportSetupPanel .rs-range-summary,#activeDatasetContext,.rs-source-strip){background:#eff5ff;border-color:#d5e4fb;color:#20467e}
+html.sr-integrated #reportSetupPanel .rs-compose-heading{background:#0d2345;color:white;padding:18px 25px}
+html.sr-integrated #reportSetupPanel .rs-compose-heading h2{color:white}
+html.sr-integrated #reportSetupPanel .rs-compose-heading .rs-kicker{color:#a5c9ff}
+html.sr-integrated #reportSetupPanel .rs-part h3{color:#0c2953;font-size:16px}
+html.sr-integrated .btn.primary,html.sr-integrated #buildDailyBtn{background:#145bd4;border-color:#145bd4;color:#fff}
+html.sr-integrated #buildDailyBtn:disabled{background:#677791;border-color:#657591}
+html.sr-integrated body :is(.text-btn,a,.rs-group-list summary){color:#1754ac}
+
+html.sr-integrated .rr-matrix thead th{background:#eaf1fc;color:#284c80}
+html.sr-integrated .rr-matrix-current th{background:#eff6ff;border-color:#2165c9}
+html.sr-integrated [data-matrix-open],html.sr-integrated .eyebrow{color:#1453b3}
+html.sr-integrated .sa-controls{margin-bottom:-9px}
+html.sr-integrated .rr-matrix-scroll{border-color:#d9e5f6}
+html.sr-integrated #reportSetupPanel .rs-range{background:#f3f7ff;border-color:#2460c4}
+html.sr-integrated #reportSetupPanel .rs-options summary{color:#163765}

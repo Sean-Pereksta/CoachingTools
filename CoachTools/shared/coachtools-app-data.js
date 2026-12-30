@@ -39,10 +39,10 @@
     panel.setAttribute('role', 'status');
     panel.setAttribute('aria-live', 'polite');
     Object.assign(panel.style, prominent ? {
-      position: 'fixed', top: '50%', left: '50%', transform: 'translate(-50%, -50%)', zIndex: '2147483000',
-      width: 'min(460px, calc(100vw - 32px))', padding: '18px 18px 16px',
+      position: 'fixed', bottom: '16px', right: '16px', pointerEvents: 'none', zIndex: '2147483000',
+      width: 'min(330px, calc(100vw - 32px))', padding: '13px 16px',
       border: '1px solid rgba(114, 156, 190, .38)', borderRadius: '16px',
-      background: 'rgba(9, 20, 34, .97)', boxShadow: '0 0 0 100vmax rgba(2, 6, 23, .34), 0 24px 70px rgba(0, 0, 0, .42)',
+      background: 'rgba(9, 20, 34, .97)', boxShadow: '0 12px 36px rgba(0, 0, 0, .22)',
       color: '#eef8ff', font: '12px/1.4 Inter, ui-sans-serif, system-ui, sans-serif', backdropFilter: 'blur(12px)',
       transition: 'opacity .2s ease, transform .2s ease'
     } : {
@@ -120,7 +120,7 @@
         setOverall(100, 'Ready', prominent ? 'Coaching Gaps is ready.' : '');
         root.setTimeout(() => {
           panel.style.opacity = '0';
-          panel.style.transform = prominent ? 'translate(-50%, calc(-50% - 4px))' : 'translateY(-4px)';
+          panel.style.transform = 'translateY(-4px)';
           root.setTimeout(() => panel.remove(), 220);
         }, delay == null ? (prominent ? 420 : 180) : delay);
       }
@@ -152,15 +152,27 @@
     return state;
   }
 
-  async function mergeSortedPair(left, right, sortKey, signal) {
+  // Yield on elapsed work rather than asking for an idle frame at every
+  // merge. The same checkpoint is shared by all pairs in one operation.
+  function timeSlice() {
+    const now = () => root.performance?.now?.() ?? Date.now();
+    let start = now();
+    return async () => {
+      if (now() - start < 9) return;
+      if (root.scheduler?.yield) await root.scheduler.yield();
+      else await new Promise(resolve => root.setTimeout(resolve, 0));
+      start = now();
+    };
+  }
+  async function mergeSortedPair(left, right, sortKey, signal, pause) {
     const merged = new Array(left.length + right.length);
     let li = 0;
     let ri = 0;
     let out = 0;
     while (li < left.length || ri < right.length) {
-      if ((out & 2047) === 0) {
+      if (out && (out & 2047) === 0) {
         throwIfAborted(signal);
-        await yieldToBrowser('low');
+        await pause();
       }
       if (li >= left.length) merged[out++] = right[ri++];
       else if (ri >= right.length) merged[out++] = left[li++];
@@ -174,6 +186,7 @@
   }
 
   async function mergeSortedChunks(chunks, sortKey, signal) {
+    const pause = timeSlice();
     let level = chunks.filter(chunk => chunk && chunk.length);
     if (!level.length) return [];
     while (level.length > 1) {
@@ -181,10 +194,10 @@
       for (let i = 0; i < level.length; i += 2) {
         throwIfAborted(signal);
         if (!level[i + 1]) next.push(level[i]);
-        else next.push(await mergeSortedPair(level[i], level[i + 1], sortKey, signal));
+        else next.push(await mergeSortedPair(level[i], level[i + 1], sortKey, signal, pause));
+        await pause();
       }
       level = next;
-      await yieldToBrowser('low');
     }
     return level[0];
   }
@@ -200,6 +213,7 @@
     const chunkSize = Math.max(200, Number(options && options.chunkSize) || 600);
     const chunks = [];
     let processed = 0;
+    const pause = timeSlice();
 
     if (!totalRows) {
       state.cache.set(dockObj, []);
@@ -221,10 +235,10 @@
         if (partial && partial.length) chunks.push(partial);
         processed += slice.length;
         if (options && typeof options.onProgress === 'function') options.onProgress(Math.min(1, processed / totalRows), processed, totalRows);
-        await yieldToBrowser('low');
+        await pause();
       }
     }
-
+    throwIfAborted(options && options.signal);
     let result;
     if (definition.sortKey) result = await mergeSortedChunks(chunks, definition.sortKey, options && options.signal);
     else result = chunks.flat();

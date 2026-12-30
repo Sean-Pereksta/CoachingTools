@@ -263,7 +263,8 @@
     const db = await openDatabase();
     try {
       const tx = db.transaction(storeName, 'readwrite'), store = tx.objectStore(storeName);
-      for (const value of values) store.put(clone(value));
+      // IndexedDB takes a structured clone synchronously on put.
+      for (const value of values) store.put(value);
       await transactionDone(tx);
     } finally { db.close(); }
     if (storeName === PEOPLE_STORE) {
@@ -580,7 +581,7 @@
       const values = Array.isArray(rows[0]) ? rowsFromAoa(rows) : rows;
       const key = `${sheet}|${values.length}|${Object.keys(values[0] || {}).join('|')}`;
       if (!values.length || seen.has(key)) return;
-      seen.add(key); result.push(...values.map(row => ({ ...row, __sheet: sheet || '' })));
+      seen.add(key); for (const row of values) result.push({ ...row, __sheet: sheet || '' });
     }
     function walk(node, sheet) {
       if (node == null) return;
@@ -600,12 +601,33 @@
     return '';
   }
 
+  // Resolve header positions once per block. Project only the two identity cells
+  // in the streaming path, leaving the full imported data untouched.
+  function personFields(source, headers, array) {
+    const keys = new Map(headers.map((name,i) => [normalizedHeader(name), array ? i : name]));
+    const field = list => list.map(name => keys.get(name)).find(key => key !== undefined);
+    const weekly = /^weekly(Retail|Referral)$/.test(source);
+    const owner = field(['jobcoach','coachassigned','coach','supervisor','manager']);
+    const representative = field(['associatename','representative','representativename','agentname','csrssrname','employee']);
+    const otherOwner = weekly ? keys.get('sheet') : source === 'qa' ? keys.get('team') : undefined;
+    const otherRep = weekly || /^monthly(Retail|Referral)$/.test(source) ? keys.get('name') : undefined;
+    return row => {
+      const coach = row[owner] || row[otherOwner];
+      const rep = row[representative] || row[otherRep];
+      return {coach, rep};
+    };
+  }
+
   async function ingestRows(datasetType, rows, metadata) {
     const source = String(datasetType || 'unknown'), department = departmentFor(source);
-    const coachFields = ['Job Coach', 'Coach Assigned', 'Coach', 'Supervisor', 'Manager'];
-    const repFields = ['Associate Name', 'Representative', 'Agent Name', 'AgentName', 'CSR/SSR Name', 'Employee'];
     await ensurePeopleMemory();
-    const people = Array.from(memoryPeople.values()), changed = new Map(), stagedIdsByKey = new Map(), reviews = [];
+    const people = Array.from(memoryPeople.values()), changed = new Map(), stagedIdsByKey = new Map(), reviews = new Map();
+    const memo = metadata?.memo || {};
+    if (memo.version !== identityVersion) {
+      memo.byName = { coach: new Map(), representative: new Map() };
+      memo.byId = new Map();
+    }
+    const schemas = new Map();
     const matchesFor = key => {
       const ids = new Set([...(peopleByNormalizedName.get(key) || []), ...(peopleByAlias.get(key) || []), ...(stagedIdsByKey.get(key) || [])]);
       return peopleForIds(ids).map(person => changed.get(person.personId) || person).concat(Array.from(ids).filter(id => !memoryPeople.has(id)).map(id => changed.get(id)).filter(Boolean));
@@ -619,22 +641,23 @@
       }
       return person;
     };
-    const observe = (rawName, options) => {
+    const addReview = review => reviews.set(review.id, review);
+    const processName = (rawName, options) => {
       const original = cleanDisplay(rawName), normalized = normalizeName(original);
       if (!normalized) return null;
       const matches = matchesFor(normalized), words = normalized.split(' ').filter(Boolean);
       const role = normalizedRole(options.role);
       if (matches.length === 1 && role !== 'unknown' && matches[0].role !== 'unknown' && matches[0].role !== role) {
-        reviews.push({ id: `review_${stableHash(`${source}|${normalized}|${role}|role`)}`, type: 'role-conflict', status: 'open', createdAt: nowIso(), rawName: original, normalizedName: normalized, source, observedRole: role, candidates: [matches[0].personId] });
+        addReview({ id: `review_${stableHash(`${source}|${normalized}|${role}|role`)}`, type: 'role-conflict', status: 'open', createdAt: nowIso(), rawName: original, normalizedName: normalized, source, observedRole: role, candidates: [matches[0].personId] });
         return null;
       }
       if (matches.length > 1) {
-        reviews.push({ id: `review_${stableHash(`${source}|${normalized}|duplicate`)}`, type: 'duplicate-exact-match', status: 'open', createdAt: nowIso(), rawName: original, normalizedName: normalized, source, candidates: matches.map(person => person.personId) });
+        addReview({ id: `review_${stableHash(`${source}|${normalized}|duplicate`)}`, type: 'duplicate-exact-match', status: 'open', createdAt: nowIso(), rawName: original, normalizedName: normalized, source, candidates: matches.map(person => person.personId) });
         return null;
       }
       if (!matches.length && words.length < 2) {
         const candidates = people.filter(person => person.normalizedName.split(' ').includes(normalized)).map(person => person.personId).slice(0, 12);
-        reviews.push({ id: `review_${stableHash(`${source}|${normalized}|partial`)}`, type: 'uncertain-name', status: 'open', createdAt: nowIso(), rawName: original, normalizedName: normalized, source, candidates });
+        addReview({ id: `review_${stableHash(`${source}|${normalized}|partial`)}`, type: 'uncertain-name', status: 'open', createdAt: nowIso(), rawName: original, normalizedName: normalized, source, candidates });
         return null;
       }
       const current = matches[0] || sanitizePerson({ displayName: original, normalizedName: normalized, role: options.role, department: options.department });
@@ -659,19 +682,39 @@
       if (!matches.length) people.push(person);
       return remember(person);
     };
+    // Memoize only the most recent relationship per person. An A → B → A
+    // transfer, including a differently spelled alias, must still update history.
+    const observe = (rawName, options) => {
+      const byName = memo.byName[options.role];
+      const last = byName.get(rawName);
+      if (last && last.currentCoachId === options.currentCoachId && last.team === options.team &&
+          last.department === options.department && (!last.person || memo.byId.get(last.person.personId) === last)) {
+        return last.person;
+      }
+      const person = processName(rawName, options);
+      const entry = { ...options, person };
+      byName.set(rawName, entry);
+      if (person) memo.byId.set(person.personId, entry);
+      return person;
+    };
     let observed = 0;
     for (const row of rows) {
-      let coachRaw = pick(row, coachFields), repRaw = pick(row, repFields);
-      if (!coachRaw && ['weeklyRetail', 'weeklyReferral'].includes(source)) coachRaw = pick(row, ['Sheet']);
-      if (!coachRaw && source === 'qa') coachRaw = pick(row, ['Team']);
-      if (!repRaw && ['monthlyRetail', 'monthlyReferral'].includes(source)) repRaw = pick(row, ['Name']);
+      if (!row) continue;
+      let pair = row;
+      if (!metadata?.projected) {
+        const keys = Object.keys(row), schema = keys.join('\u001f');
+        if (!schemas.has(schema)) schemas.set(schema, personFields(source, keys, false));
+        pair = schemas.get(schema)(row);
+      }
+      const coachRaw = pair.coach, repRaw = pair.rep;
       const coach = coachRaw ? observe(coachRaw, { role: 'coach', department }) : null;
       const rep = repRaw ? observe(repRaw, { role: 'representative', department: department || coach && coach.department, currentCoachId: coach && coach.personId, team: coach && (coach.currentTeam || coach.team) }) : null;
       if (coach) observed += 1;
       if (rep) observed += 1;
     }
     await putMany(PEOPLE_STORE, Array.from(changed.values()));
-    await putMany(REVIEW_STORE, reviews);
+    await putMany(REVIEW_STORE, Array.from(reviews.values()));
+    memo.version = identityVersion;
     if (!(metadata && metadata.deferCompletion)) {
       try {
         const ingested = JSON.parse(root.localStorage.getItem(IMPORT_META_KEY) || '{}') || {};
@@ -687,16 +730,16 @@
     return ingestRows(datasetType, extractRows(dataset), metadata);
   }
 
-  function objectsFromStreamChunk(chunk) {
+  function objectsFromStreamChunk(chunk, datasetType) {
     const header = Array.isArray(chunk && chunk.header) ? chunk.header.map(cleanDisplay) : [];
     if (!header.some(Boolean)) return [];
-    const rows = [];
+    const rows = [], read = personFields(datasetType, header, true);
     for (let offset = 0; offset < (chunk.rows || []).length; offset += 1) {
       const absoluteRow = Number(chunk.rowStart || 0) + offset;
       if (absoluteRow <= Number(chunk.headerRow)) continue;
       const values = Array.isArray(chunk.rows[offset]) ? chunk.rows[offset] : [];
       if (!values.some(value => cleanDisplay(value))) continue;
-      rows.push({ ...Object.fromEntries(header.map((name, index) => [name, values[index]]).filter(([name]) => name)), __sheet: chunk.sheetName || '' });
+      rows.push(datasetType ? read(values) : { ...Object.fromEntries(header.map((name, index) => [name, values[index]]).filter(([name]) => name)), __sheet: chunk.sheetName || '' });
     }
     return rows;
   }
@@ -707,20 +750,23 @@
       const record = data && await data.getCurrent(datasetType, { includeRecord: true });
       return record ? ingestDataset(datasetType, record.data, descriptor) : { datasetType, observed: 0, rows: 0 };
     }
+    const memo = {}, roster = root.CoachToolsRecentTeams?.capture?.(datasetType, descriptor);
     let observed = 0, rows = 0;
     for await (const chunk of data.streamRows(datasetType, { datasetId: descriptor && descriptor.datasetId })) {
-      const objects = objectsFromStreamChunk(chunk);
+      roster?.append(chunk);
+      const objects = objectsFromStreamChunk(chunk, datasetType);
       if (!objects.length) continue;
-      const result = await ingestRows(datasetType, objects, { ...(descriptor || {}), deferCompletion: true });
+      const result = await ingestRows(datasetType, objects, { ...(descriptor || {}), deferCompletion: true, projected: true, memo });
       observed += Number(result.observed) || 0;
       rows += Number(result.rows) || 0;
       await new Promise(resolve => root.setTimeout(resolve, 0));
     }
     try {
       const ingested = JSON.parse(root.localStorage.getItem(IMPORT_META_KEY) || '{}') || {};
-      ingested[datasetType] = { fingerprint: descriptor && descriptor.fingerprint || '', ingestedAt: nowIso(), rows };
+      ingested[datasetType] = { datasetId: descriptor?.datasetId || '', fingerprint: descriptor && descriptor.fingerprint || '', ingestedAt: nowIso(), rows };
       root.localStorage.setItem(IMPORT_META_KEY, JSON.stringify(ingested));
     } catch (_) {}
+    roster?.save();
     if (!(descriptor && descriptor.deferEvent)) emit({ reason: 'dataset-ingested', datasetType, observed, rows });
     return { datasetType, observed, rows };
   }
@@ -922,7 +968,9 @@
         try { ingested = JSON.parse(root.localStorage.getItem(IMPORT_META_KEY) || '{}') || {}; } catch (_) {}
         for (const type of data.DATASET_TYPES || []) {
           const version = data.getDatasetVersion(type);
-          if (!version || ingested[type] && ingested[type].fingerprint && ingested[type].fingerprint === version.fingerprint) continue;
+          const previous = ingested[type];
+          if (!version || (previous?.fingerprint ? previous.fingerprint === version.fingerprint :
+            previous?.datasetId && previous.datasetId === version.datasetId)) continue;
           queueDatasetIngestion(type, { datasetId: version.datasetId, fingerprint: version.fingerprint, source: 'identity-startup-sync' });
         }
       } catch (error) { console.warn('[CoachToolsIdentity] Existing dataset learning could not be queued.', error); }
@@ -960,6 +1008,12 @@
     find, resolve, resolveName: resolve, getPerson, getPeopleByIds, getAllPeople,
     getCoach: async personId => { const person = await getPerson(personId); return person && person.role === 'coach' ? person : null; },
     getCoaches,
+    // Return only the picker fields, avoiding clones of each relationship and source history.
+    getDirectory: async () => {
+      await ensurePeopleMemory();
+      return sortedPeople().map(({ personId, displayName, role, department, team, currentTeam, coordinator, aliases }) =>
+        ({ personId, displayName, role, department, team, currentTeam, coordinator, aliases: role === 'coach' ? aliases.slice() : [] }));
+    },
     getRepresentatives,
     getCoachesByDepartment: department => getIndexedPeople(coachesByDepartment, normalizeName(department)),
     getCoachesByTeam: team => getIndexedPeople(coachesByTeam, normalizeName(team)),
