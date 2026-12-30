@@ -33,6 +33,34 @@
       "enabled": true
     },
     {
+      "id": "signal-tool",
+      "name": "Signal Tool",
+      "description": "Connect Qualtrics activity and coaching to Cash, Wipers, strategy and weekly trends.",
+      "file": "apps/signal-tool/index.html",
+      "icon": "icons/horizon/coach-analytics-tools.png",
+      "initials": "ST",
+      "category": "Coaching",
+      "keywords": [
+        "signal room",
+        "qualtrics",
+        "research",
+        "coaching",
+        "trends",
+        "strategies",
+        "correlations"
+      ],
+      "data": [
+        "weeklyRetail",
+        "documentedCoaching"
+      ],
+      "favorite": true,
+      "featured": true,
+      "preload": false,
+      "order": 11,
+      "version": "1.0",
+      "enabled": true
+    },
+    {
       "id": "verification-all-star",
       "name": "Verification All Star",
       "description": "Find monthly Verification All Stars across five lanes using VAPH, Wipers, Call Quality, attendance, and correctives.",

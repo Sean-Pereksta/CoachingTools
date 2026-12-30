@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="coachtools-id" content="signal-tool">
+<meta name="coachtools-name" content="Signal Tool">
+<meta name="coachtools-icon" content="icons/horizon/coach-analytics-tools.png">
+<meta name="coachtools-description" content="Connect Qualtrics activity and coaching to Cash, Wipers, strategy and weekly trends.">
+<meta name="coachtools-category" content="Coaching">
+<meta name="coachtools-keywords" content="signal room,qualtrics,research,coaching,trends,strategies,correlations">
+<meta name="coachtools-data" content="weeklyRetail,documentedCoaching">
+<meta name="coachtools-initials" content="ST">
+<meta name="coachtools-featured" content="true">
+<meta name="coachtools-favorite" content="true">
+<meta name="coachtools-order" content="11">
+<title>Signal Tool · MyOne</title>
+<link rel="stylesheet" href="shell.css">
+<link rel="stylesheet" href="usage.css"><link rel="stylesheet" href="trends.css"><link rel="stylesheet" href="strategy.css">
+<script src="../../vendor/lz-string.min.js"></script><script src="../../vendor/xlsx.full.min.js"></script>
+<script src="../../shared/coachtools-storage.js"></script><script src="../../shared/coachtools-app-data.js"></script>
+<script src="../../shared/coachtools-kpis.js"></script>
+</head><body>
+<div id="workspace">
+<aside id="rail">
+<div class="logo"><svg width="38" height="38" viewBox="0 0 38 38"><rect width="38" height="38" rx="11" fill="#efbd77"/><path d="M6 22H12L16 11L22 28L26 16L29 22H33" stroke="#102d2b" stroke-width="2.5" fill="none" stroke-linejoin="round"/></svg><div>Signal Tool<small>MYONE &nbsp; / &nbsp; 3.0</small></div></div>
+<nav id="nav"></nav>
+<div class="railFoot"><b id="connection">Reading MyOne…</b><div id="sourceStats"></div><button id="refresh">Refresh shared data</button><button id="demo">Try sample data</button></div>
+</aside>
+<main id="stage">
+<div class="bar"><button id="collapse" title="Toggle sidebar" aria-label="Toggle sidebar">☰</button><strong id="currentView"></strong><span id="mode"></span><div class="seg"><button data-kpi="Cash">Cash</button><button data-kpi="Wipers">Wipers</button></div></div>
+<div id="feedback" role="status" hidden></div>
+<div id="usage" class="pane" hidden></div>
+<div id="research" class="pane" hidden></div>
+<div id="analytics" class="pane" hidden><div class="legacyLink"><button data-go="correlations">Original Correlations ↗</button><button data-go="library">Signal Room datasets ↗</button></div><div id="analysisMount"></div></div>
+<div id="tracking" class="pane" hidden></div>
+<div id="strategy" class="pane" hidden></div>
+<div id="room" class="pane" hidden><iframe title="Signal Room offline workspace" id="original"></iframe></div>
+</main>
+</div>
+<script src="usage.js"></script><script src="trends.js"></script><script src="strategy.js"></script>
+<script src="engine.js"></script><script src="impact.js"></script><script src="research.js"></script><script src="demo.js"></script>
+<script src="shell.js"></script></body></html>
