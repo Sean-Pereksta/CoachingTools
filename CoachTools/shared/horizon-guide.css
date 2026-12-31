@@ -1,17 +1,28 @@
-/* Quiet motion over the existing Horizon artwork, using composited layers. */
+/* The desk stays still. Only the transparent sky layers move, behind the controls. */
 .hz-sky{position:fixed;inset:0;z-index:1;pointer-events:none;overflow:hidden;contain:strict}
 .hz-sky i{position:absolute;display:block;pointer-events:none}
-.hz-sky i:first-child{left:-12%;top:-24%;width:110%;height:84%;background:radial-gradient(ellipse at 34% 38%,#32b9dd35,transparent 47%),radial-gradient(ellipse at 89% 28%,#1e77ce40,transparent 56%);animation:hzDawn 22s ease-in-out infinite alternate}
-.hz-sky i:nth-child(2){width:84%;height:50%;right:-11%;bottom:6%;background:radial-gradient(ellipse at 52% 48%,#ffbd5c39,transparent 48%);animation:hzGlow 13s ease-in-out infinite alternate}
-.hz-sky i:last-child{top:-5%;left:-12%;width:130%;height:60%;background-image:radial-gradient(circle,#b7eefecc 0.9px,transparent 1.4px),radial-gradient(circle,#7ed9ed99 .6px,transparent 1.2px),radial-gradient(circle,#ffd7a6dd .85px,transparent 1.2px);background-size:287px 179px,149px 121px,371px 253px;background-position:32px 61px,16px 32px,91px 42px;mask-image:linear-gradient(black,transparent);animation:hzStars 45s linear infinite alternate}
-@keyframes hzDawn{0%{transform:translate3d(0,0,0) rotate(-8deg);opacity:.7}100%{transform:translate3d(12%,11%,0) rotate(4deg);opacity:1}}
-@keyframes hzGlow{from{opacity:.4;transform:scale(.88)}to{opacity:.96;transform:scale(1.15)}}
-@keyframes hzStars{from{opacity:.55;transform:translate3d(-1%,-1%,0)}to{opacity:.95;transform:translate3d(5%,6%,0)}}
+.hz-dawn{left:-19%;top:-23%;width:128%;height:82%;background:radial-gradient(ellipse 40% 40% at 35% 48%,#24bfdf69,transparent),radial-gradient(ellipse 30% 50% at 76% 42%,#247bbe57,transparent);animation:hzDawn 8s ease-in-out infinite alternate}
+.hz-sun{width:57%;height:48%;left:39.5%;top:46%;background:radial-gradient(ellipse at center,#ffe3a5a8,#ffac4466 14%,#ffb4562e 39%,transparent 68%);animation:hzGlow 8s ease-in-out infinite alternate-reverse}
+.hz-stars{top:-6%;left:-14%;width:126%;height:62%;background-image:radial-gradient(circle,#d1f8ff 1px,transparent 1.55px),radial-gradient(circle,#7ed9edb8 .8px,transparent 1.4px),radial-gradient(circle,#ffdfa9ed 1px,transparent 1.55px);background-size:241px 149px,149px 99px,327px 215px;background-position:32px 61px,16px 32px,91px 62px;mask-image:linear-gradient(black 21%,transparent);animation:hzStars 8s ease-in-out infinite alternate}
+.hz-ribbon{left:-36%;width:128%;height:34%;top:2%;background:radial-gradient(ellipse 48% 63% at 48% 24%,transparent 53%,#2ed1c919 74%,#5ee5f74d 84%,#5bebd924 88%,transparent 98%);animation:hzRibbon 8s ease-in-out infinite alternate}
+.hz-haze{left:22%;width:92%;height:17%;top:70%;background:radial-gradient(ellipse 29% 16% at 31% 20%,#ffd68d54,transparent),radial-gradient(ellipse 33% 19% at 64% 46%,#83d9fa47,transparent),radial-gradient(ellipse 26% 13% at 48% 56%,#ffce9947,transparent);animation:hzMist 8s ease-in-out infinite alternate}
+.hz-spark{opacity:0;top:clamp(105px,12vh,122px);left:28%;width:clamp(60px,8vw,150px);height:2px;border-radius:100%;background:linear-gradient(90deg,transparent,#81d7ff77 65%,#fff2cc);animation:hzPassing 16s linear infinite}
+.hz-spark:after{content:"";position:absolute;right:-1px;top:-1px;width:4px;height:4px;border-radius:50%;background:#fffde5;box-shadow:0 0 5px 2px #d8f9ff,0 0 16px 6px #6ce8ff88}
+.hz-distant{top:34%;left:5%;width:5vw;animation-delay:-8s}
+@keyframes hzDawn{from{transform:translate3d(-5%,-2%,0);opacity:.67}to{transform:translate3d(11%,12%,0);opacity:1}}
+@keyframes hzGlow{from{opacity:.3;transform:scale(.78)}to{opacity:1;transform:scale(1.18)}}
+@keyframes hzStars{from{opacity:.63;transform:translate3d(0,0,0)}to{opacity:1;transform:translate3d(3%,4%,0)}}
+@keyframes hzRibbon{from{transform:translate3d(0,-14%,0) rotate(-7deg);opacity:.55}to{transform:translate3d(33%,8%,0) rotate(6deg);opacity:.94}}
+@keyframes hzMist{from{transform:translate3d(-9%,13%,0);opacity:.33}to{transform:translate3d(13%,-12%,0);opacity:1}}
+@keyframes hzPassing{0%,3%{opacity:0;transform:translate3d(-12vw,-9px,0) rotate(3deg) scaleX(.25)}6%{opacity:.95}11%{opacity:.8}16%,100%{opacity:0;transform:translate3d(48vw,34px,0) rotate(3deg) scaleX(1)}}
 .hz-quiet .hz-sky i,.hz-suspended .hz-sky i{animation-play-state:paused}
 @media (prefers-reduced-motion:reduce){.hz-sky i{animation:none!important}}
-#hzMotion{padding:0 0 0 9px;border:0;border-left:1px solid #9bb7c552;margin-left:6px;font:inherit;color:#c7d9e4;background:none;cursor:pointer}
-#hzMotion:hover{color:white;text-decoration:underline}
+#hzMotion{display:inline-flex;align-items:center;gap:6px;margin-left:7px;font:inherit;font-weight:600;color:#ddf6ff;background:#0c3646cc;border:1px solid #79b5c96b;cursor:pointer;padding:4px 9px;border-radius:16px;vertical-align:middle}
+#hzMotion:before{content:"";box-sizing:border-box;display:inline-block;width:7px;height:9px;border-inline:2px solid #82ebe5}
+#hzMotion[aria-pressed="false"]:before{width:0;height:0;border:5px solid transparent;border-right:0;border-left:8px solid #82ebe5}
+#hzMotion:hover:not(:disabled){background:#1d5264;border-color:#92d6e2}
 #hzMotion:disabled{opacity:.8;cursor:auto}
+#hzMotion:disabled:before{display:none}
 .favorites-heading .hz-shortcuts{margin-left:auto;display:flex;align-items:center;gap:7px;flex-wrap:wrap}
 .favorites-heading .hz-shortcuts button{display:flex;align-items:center;gap:5px;font-size:11px;font-weight:650;border:1px solid #a1d6ef40;padding:6px 10px;border-radius:9px;color:#d6f1fe;text-decoration:none;background:#1a4050}
 .favorites-heading .hz-shortcuts button:hover{background:#225772}
@@ -39,7 +50,6 @@
 @media(max-width:860px){.favorites-heading{flex-wrap:wrap}.favorites-heading .hz-shortcuts{order:3;width:100%}#hzMotion{font-size:10px}}
 
 
-.hz-sky i:first-child{width:146%;left:-28%;height:102%;mask-image:radial-gradient(ellipse,black 35%,transparent 72%)}
 #scopePicker #scopeCoachFilter{margin:4px 22px 6px}
 #scopePicker #scopeCoachBulkActions{padding:6px 23px 11px}
 #scopePicker #scopeResults{max-height:min(340px,calc(100vh - 560px));min-height:135px}

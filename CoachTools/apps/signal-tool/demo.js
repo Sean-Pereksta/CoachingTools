@@ -22,7 +22,8 @@ window.signalSample=()=>{
    }
    for(let r=0;r<6;r++){
     const rep='Associate '+(i*6+r+1),o=25+rnd(56),j=12+rnd(40);
-    const cash=.31+Math.min(calls,32)*.005+rnd(8)*.01+t*.0018;
+    // Show both directions of change in the fictional coaching walkthrough.
+    const cash=.31+Math.min(calls,32)*.005+rnd(8)*.01+t*.0018+([2,7].includes(i)?(.075-t*.010):0);
     stats.push({Date:date,Sheet:coach,Name:rep,'Consumer Appointments':Math.round(o*cash),'Consumer Opportunities':o,'Wiper Count':Math.round(j*(.16+(i%4)*.035+rnd(12)*.01)),'Wiper Jobs':j});
     if(rnd(10)<7)events.push({'Coaching Date':shift(date,rnd(7)),'Associate Name':rep,'Job Coach':name,'Coaching Type':r%2?'Call Quality':'Appt Rate',Description:rnd(34)<calls&&r!==5?'Reviewed a Qualtrics call and practiced a clarifying question.':r%3?'Role play on price objections and discounts.':'Discussed wipers and the appointment close.'});
    }

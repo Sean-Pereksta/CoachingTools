@@ -3,14 +3,14 @@
 'use strict';
 const titles={
  usage:'Qualtrics Usage',research:'Qualtrics Usage · Detailed study',history:'Usage trends',
- analytics:'Trends & Analytics',tracking:'Trend Tracking',strategy:'Most Successful Strategies',
+ tracking:'Trend Tracking',strategy:'Most Successful Strategies',
  library:'Dataset Library',data:'Data & sources',atlas:'Atlas','map-library':'Map Library',daily:'Build report',combo:'Combined reports',
  correlations:'Correlations',causes:'Causes',solutions:'Solutions',settings:'Settings',importRules:'File import rules',
  columnRules:'Column priorities',templates:'Saved report setups',backup:'Backup & restore',audit:'Alignment audit'
 };
 const legacy=new Set(['library','data','atlas','map-library','daily','combo','correlations','causes','solutions','settings','importRules','columnRules','templates','backup','audit']);
 const sections=[
- ['Analytics',['analytics','correlations','history','tracking','strategy','causes','solutions']],
+ ['Analytics',['correlations','history','tracking','strategy','causes','solutions']],
  ['Reports',['daily','combo','templates']],
  ['Data & maps',['library','data','atlas','map-library']],
  ['Settings',['settings','importRules','columnRules','backup']]
@@ -32,7 +32,7 @@ const svg={
  templates:'M4 3H20V21H4Z M4 9H20 M10 9V21',
  backup:'M3 9A9 9 0 1 1 4 17 M3 3V9H9 M12 7V12L16 15'
 };
-const icons={usage:'qualtrics-usage',analytics:'trends-analytics',tracking:'trend-tracking',strategy:'successful-strategies'};
+const icons={usage:'qualtrics-usage',correlations:'trends-analytics',tracking:'trend-tracking',strategy:'successful-strategies'};
 const icon=k=>icons[k]?`<img src="${icons[k]}.png" alt="">`:`<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="${svg[k]||svg.daily}"/></svg>`;
 const $=id=>document.getElementById(id);
 const button=id=>`<button data-go="${id}">${icon(id)}${titles[id]}</button>`;
@@ -46,6 +46,7 @@ function init(){
  });
 }
 function show(id){
+ if(id==='analytics')id='correlations';
  const item=id==='research'?'usage':id;
  for(const b of $('nav').querySelectorAll('button')){
   const on=b.dataset.go===item;b.classList.toggle('is-on',on);
@@ -59,7 +60,7 @@ function show(id){
 function find(){
  const d=document.createElement('dialog');d.className='sb-dialog';
  d.innerHTML='<div class="sb-line"><h2>Find a tool</h2><button aria-label="Close">×</button></div><input type="search" aria-label="Search Signal Room" placeholder="Try cash, coaching, import, maps…" autofocus><div class="sr-results"></div>';
- const extra={usage:'match names logins calls before after cash coaching teams',research:'search descriptions sessions improvement',daily:'report compare',analytics:'compare charts graphs relationships',tracking:'workbook excel dates holidays calendar',library:'datasets charts',data:'files upload import',correlations:'correlations rank graph',history:'qualtrics graphs activity pages',strategy:'rapport banter rapport sales insurance repair'};
+ const extra={usage:'match names logins calls before after cash coaching teams',research:'search descriptions sessions improvement',daily:'report compare',tracking:'workbook excel dates holidays calendar',library:'datasets charts',data:'files upload import',correlations:'trends & analytics compare charts graphs relationships rank pairs association impact saved data cash',history:'qualtrics graphs activity pages',strategy:'rapport banter rapport sales insurance repair'};
  const results=()=>{
   const terms=d.querySelector('input').value.toLowerCase().split(/\s+/);
   d.querySelector('.sr-results').innerHTML=Object.keys(titles).filter(k=>k!=='audit'&&terms.every(t=>(titles[k]+' '+(extra[k]||'')).toLowerCase().includes(t))).map(button).join('')||'<p>No matches. Try a shorter search.</p>';

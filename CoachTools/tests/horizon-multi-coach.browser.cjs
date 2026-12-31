@@ -30,6 +30,11 @@ const server=http.createServer((request,response)=>{
     });
     await page.waitForFunction(()=>document.querySelectorAll('#globalScopeSelect option[value^="coach:"]').length===3);
     await page.locator('#changeScope').click();
+    // Each fixture has only one associate. Keep the five-person default and
+    // exercise the same opt-in that makes smaller teams selectable.
+    assert.equal(await page.locator('#scopeShowEveryone').isChecked(),false);
+    assert.equal(await page.locator('.scope-coach-checkbox').count(),0);
+    await page.check('#scopeShowEveryone');
     await page.getByRole('checkbox',{name:'Coach: Coach Alpha',exact:true}).check();
     await page.locator('#scopeSearch').fill('Beta');
     await page.getByRole('checkbox',{name:'Coach: Coach Beta',exact:true}).check();
@@ -47,6 +52,7 @@ const server=http.createServer((request,response)=>{
     await page.reload();
     await page.waitForFunction(()=>document.querySelectorAll('#globalScopeSelect option[value^="coach:"]').length===3);
     await page.locator('#changeScope').click();
+    await page.check('#scopeShowEveryone');
     assert.equal(await page.locator('.scope-coach-checkbox:checked').count(),2,'Reload restores both saved coach identities.');
     assert.equal(await page.getByRole('checkbox',{name:'Coach: Coach Gamma',exact:true}).isChecked(),false);
     if(process.env.SCOPE_SCREENSHOT)await page.screenshot({path:process.env.SCOPE_SCREENSHOT});

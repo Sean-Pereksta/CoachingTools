@@ -37,9 +37,33 @@ const mime={'.svg':'image/svg+xml','.css':'text/css','.js':'text/javascript','.h
  }
  })
  await page.reload();await page.waitForFunction(()=>document.getElementById('startupSplash').hidden);await page.waitForTimeout(850)
+ const sky=()=>page.locator('.hz-sky').evaluate(el=>el.getAnimations({subtree:true}).map(a=>a.playState));
+ await page.emulateMedia({reducedMotion:'no-preference'});
+ const moving=await sky();assert.ok(moving.length>=3&&moving.every(x=>x==='running'));
+ await page.click('#hzMotion');
+ assert.ok((await sky()).every(x=>x==='paused'));
+ await page.reload();await page.waitForFunction(()=>document.getElementById('startupSplash').hidden);
+ assert.equal(await page.locator('#hzMotion').innerText(),'Play sky');
+ await page.click('#hzMotion');await page.emulateMedia({reducedMotion:'reduce'});
+ await page.waitForFunction(()=>document.querySelector('#hzMotion').disabled);assert.deepEqual(await sky(),[]);
+ await page.emulateMedia({reducedMotion:'no-preference'});await page.waitForFunction(()=>!document.querySelector('#hzMotion').disabled);
  await page.click('#hzResearch');
  const f=page.frameLocator('iframe').first();
- await f.locator('#ri [data-act=modules]').first().click()
+ const rail=f.locator('#ri > aside'),view=x=>f.locator('[data-cw-mode="'+x+'"]');
+ await rail.locator('[data-act=activity]').click();
+ assert.equal(await rail.locator('[data-act=modules]').count(),0);
+ assert.ok((await sky()).every(x=>x==='paused'),'Background pauses inside apps');
+ await f.locator('#ca .ca-chart').waitFor();
+ const ca=k=>f.locator('#ca [data-ca="'+k+'"]');
+ const save=async name=>{
+  const form=f.locator('.cw-dialog');
+  await form.locator('[name=titleText]').fill(name);
+  await form.locator('[name=collection]').fill('Quality research');
+  await form.locator('[type=submit]').click();
+  await form.waitFor({state:'detached'});
+  await f.locator('#cw-message [data-cw=locate]').waitFor();
+ };
+ await view('builder').click();
  const lab=f.locator('#study-lab'),key=s=>lab.locator('[data-sl-key="'+s+'"]'),btn=(s,v)=>lab.locator('[data-sl="'+s+'"]'+(v?'[data-v="'+v+'"]':''))
  await key('counts').waitFor()
  const run=async pattern=>{
@@ -74,8 +98,7 @@ const mime={'.svg':'image/svg+xml','.css':'text/css','.js':'text/javascript','.h
  await btn('mode','same').click();
  await key('b.source').selectOption('weeklyRetail');
  await run(/203 measured/);
- page.once('dialog',d=>d.accept('Reporting weeks'));
- await btn('save').click();
+ await btn('save').click();await save('Reporting weeks');
  await key('reuse').locator('option').filter({hasText:'Reporting weeks'}).waitFor({state:'attached'});
  await btn('mode','profile').click();
  await lab.locator('[data-sl-files]').setInputFiles({name:'Roster.csv',mimeType:'text/csv',buffer:Buffer.from('Name,Group\nRep AC,New\nRep AD,New\nRep BD,North')})
@@ -90,6 +113,72 @@ const mime={'.svg':'image/svg+xml','.css':'text/css','.js':'text/javascript','.h
  await btn('run').click();
  await lab.getByText('Available records',{exact:true}).waitFor();
  assert.match(await lab.locator('#sl-output').innerText(),/filtered rows/);
+ await view('overview').click();
+ await ca('terms').fill('Qualtrics');
+ await ca('weeks').selectOption('3');
+ await ca('level').selectOption('Written');
+ await ca('days').selectOption('14');
+ await f.locator('#ca [data-ca-action=save]').click();await save('Warnings per coach');
+ await view('builder').click();
+ assert.equal(await key('b.source').inputValue(),'weeklyReferral','Switching views keeps the edited draft');
+ await view('overview').click();assert.equal(await ca('terms').inputValue(),'Qualtrics');
+ await f.locator('#cw-message').waitFor({state:'hidden'});
+ await f.locator('#cw [data-cw=library]').click();
+ const shelf=f.locator('#ri-shelf'),card=kind=>shelf.locator('[data-coaching="'+kind+'"]').first();
+ await card('overview').waitFor();
+ assert.equal(await shelf.locator('[data-coaching]').count(),2);
+ assert.equal(await f.locator('#ri-filters [data-i=coaching]').getAttribute('aria-pressed'),'true');
+ assert.match(await shelf.innerText(),/Reporting weeks/);assert.match(await shelf.innerText(),/Warnings per coach/);
+ await card('builder').locator('[data-act=coachingStar]').click();
+ await f.locator('#ri-filters [data-i=favorites]').click();
+ assert.equal(await shelf.locator('[data-coaching]').count(),1);
+ await f.locator('#ri-filters [data-i=study]').click();
+ await f.locator('#ri-library').fill('Quality research');assert.equal(await shelf.locator('[data-coaching]').count(),2);
+ await card('builder').locator('[data-act=coachingRun]').click();
+ await lab.locator('.sl-results').waitFor();
+ assert.match(await lab.locator('.sl-results').innerText(),/203 measured/);
+ await f.locator('.ri-back').click();
+ assert.equal(await f.locator('#ri-library').inputValue(),'Quality research');
+ await card('overview').locator('[data-act=coachingOpen]').click();await f.locator('#ca .ca-chart').waitFor();
+ assert.equal(await ca('level').inputValue(),'Written');assert.equal(await ca('weeks').inputValue(),'3');
+ assert.equal(await ca('terms').inputValue(),'Qualtrics');assert.equal(await ca('days').inputValue(),'14');
+ await view('builder').click();
+ assert.equal(await key('a.filters.0.value').inputValue(),'Qualtrics');assert.equal(await key('after').inputValue(),'14');
+ assert.equal(await key('b.warning').inputValue(),'Written');
+ await rail.locator('[data-act=home]').click();
+ assert.equal(await f.locator('.ri-shelf [data-coaching]').count(),2);
+ await page.evaluate(()=>{
+  const key='allStar.modular.studies.1', saved=JSON.parse(localStorage.getItem(key));
+  localStorage.setItem(key,JSON.stringify([{name:'Older setup',config:saved[0].config},null,{invalid:true},...saved]));
+ });
+ await rail.locator('[data-act=saved]').click();
+ assert.equal(await shelf.locator('[data-coaching]').count(),3);
+ await f.locator('#ri-library').fill('Older setup');
+ await card('builder').locator('[data-act=coachingRun]').click();await lab.locator('.sl-results').waitFor();
+ assert.match(await lab.locator('.sl-results').innerText(),/203 measured/);
+ await btn('save').click();await save('Renamed older setup');
+ await f.locator('#cw-message [data-cw=locate]').click();
+ assert.equal(await shelf.locator('.ri-just-saved').count(),1);
+ assert.match(await shelf.locator('.ri-just-saved').innerText(),/Renamed older setup/);
+ assert.equal(await shelf.locator('[data-coaching]').count(),3);
+ await f.locator('#ri-library').fill('Renamed older setup');
+ await card('builder').locator('summary').click();
+ page.once('dialog',d=>d.accept());
+ await card('builder').locator('[data-act=coachingRemove]').click();
+ await f.locator('#ri-library').fill('');
+ assert.equal(await shelf.locator('[data-coaching]').count(),2);
+ await page.click('[data-action=minimize-app]');
+ await page.waitForFunction(()=>!document.querySelector('#desktop').hidden);
+ assert.ok((await sky()).every(x=>x==='running'),'Sky resumes when the desktop returns');
+ await page.reload();await page.waitForFunction(()=>document.getElementById('startupSplash').hidden);
+ if(await page.locator('#desktop').isHidden())await page.click('[data-action=minimize-app]');
+ await page.click('[data-action=upload-help]');await page.fill('#hzQuestion','Where are my saved coaching studies?');
+ await page.locator('#hzAnswers button').first().click();
+ await f.locator('#ri-shelf [data-coaching]').first().waitFor();
+ assert.equal(await shelf.locator('[data-coaching]').count(),2);
+ await card('overview').locator('[data-act=coachingRun]').click();await f.locator('#ca .ca-chart').waitFor();
+ assert.equal(await ca('terms').inputValue(),'Qualtrics');
+ console.log('PASS shared Library, recent studies, favorite, search, folders, saved overview, preserved drafts, re-run, legacy setups and scoped navigation');
  assert.deepEqual(errors,[]);
  console.log('PASS scoped fields, editable milestones, every session, date windows, reporting weeks, undated roster, partial input, saved studies and detail records');
  }finally{await browser.close()}

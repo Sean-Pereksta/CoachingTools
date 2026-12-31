@@ -130,9 +130,14 @@ function calc(p,ids,timed=false){
  return m;
 }
 let host;
+function boardScope(){
+ const limited=s.view==='dash'&&active()&&board&&(board.state.out||board.state.showPins);
+ const selected=limited?[...board.view().ids]:selection().map(u=>u.email);
+ return {selected,filtered:!!(limited||s.team||s.coach||s.by==='teams'||norm(s.q))};
+}
 function data(){
  const us=people();
- return {periods:s.periods,teams:s.teams,selected:selection().map(u=>u.email),beforeId:s.beforeId,afterId:s.afterId,
+ return {periods:s.periods,teams:s.teams,selected:boardScope().selected,beforeId:s.beforeId,afterId:s.afterId,
   resolved:Object.fromEntries(s.teams.map(t=>[t.id,[...members(t,us)]]))};
 }
 function backup(){return {version:2,...data(),aliases:[...s.aliases],...window.SignalModel?.backup()}}
@@ -162,7 +167,7 @@ function choosePeriods(){
 function csv(){
  const rows=board?.view()?.rows||compare().rows;
  const cols=['logins','pages','calls','activity','total','kpi','den','hits','sessions','share'];
- const list=[['Name','Email / Team ID','Before file','Current file','Count mode',...cols.flatMap(k=>['Prior ','Current '].map(z=>z+(({sessions:'All coachings',share:'Match share %'})[k]||labels[k]|| (k==='kpi'?s.kpi+' %':'KPI volume')))),'Activity change','Coaching search','Matching coachings','All coachings','Coaching before %','Coaching after %','Change pp','Improved %','Measured rep-weeks','Pending','Weekly owner','Match method','Source','Metric','Coaching dates from','Coaching dates through','Weekly rate coverage'],...rows.map(r=>[r.name,r.id,get(s.beforeId)?.file,get(s.afterId)?.file,s.mode,...cols.flatMap(k=>[r.b[k],r.a[k]]),r.change,SignalModel.config.include||'All',r.a.cases,r.a.all,r.a.before,r.a.after,r.a.gain,r.a.success,r.a.result?.measured,r.a.result?.pending,SignalModel.links.get(r.id)?.name,SignalModel.links.get(r.id)?.how,SignalModel.source.lane,s.kpi,SignalModel.time.from,SignalModel.time.to,SignalModel.referenceAll?'All weekly dates':'Complete weeks in each board'])];
+ const list=[['Name','Email / Team ID','Before file','Current file','Count mode',...cols.flatMap(k=>['Prior ','Current '].map(z=>z+(({sessions:'All coachings',share:'Match share %'})[k]||labels[k]|| (k==='kpi'?s.kpi+' %':'KPI volume')))),'Activity change','Coaching search','Matching coachings','All coachings','Coaching before %','Coaching after %','Change pp','Improved %','Measured rep-weeks','Pending','Weekly owner','Match method','Source','Metric','Coaching dates from','Coaching dates through','Weekly rate coverage','Logins change','Calls change','Page visits change','Total activity change',s.kpi+' board change pp','Before board users','After board users'],...rows.map(r=>[r.name,r.id,get(s.beforeId)?.file,get(s.afterId)?.file,s.mode,...cols.flatMap(k=>[r.b[k],r.a[k]]),r.change,SignalModel.config.include||'All',r.a.cases,r.a.all,r.a.before,r.a.after,r.a.gain,r.a.success,r.a.result?.measured,r.a.result?.pending,SignalModel.links.get(r.id)?.name,SignalModel.links.get(r.id)?.how,SignalModel.source.lane,s.kpi,SignalModel.time.from,SignalModel.time.to,SignalModel.referenceAll?'All weekly dates':'Complete weeks in each board',r.changes.logins,r.changes.calls,r.changes.pages,r.changes.total,r.changes.kpi,r.b.size,r.a.size])];
  const quote=x=>'"'+(typeof x==='string'&&/^\s*[=+@\-\t\r]/.test(x)?"'":'')+String(x??'').replace(/"/g,'""')+'"';
  download('\uFEFF'+list.map(r=>r.map(quote).join(',')).join('\r\n'),'coach-usage-comparison.csv','text/csv;charset=utf-8')
 }
@@ -227,7 +232,10 @@ function compare(query=s.q,timed=false){
  const peopleAll=people(),visible=selection(query),ids=new Set(visible.map(u=>u.email)),a=active(),b=get(s.beforeId);
  const record=(id,name,subset,rosterSize)=>{
   const x=calc(a,subset,timed),y=calc(b,subset,timed),diff=k=>real(x[k])&&real(y[k])?x[k]-y[k]:null;
-  return {id,name,subset,rosterSize,a:x,b:y,change:diff('activity'),value:s.kind==='change'?diff(s.metric):x[s.metric]};
+  // Usage is compared in the selected units. An all-history reference cannot be a board change.
+  const aligned=b?.end&&a?.start&&b.end<a.start&&(timed||!window.SignalModel?.referenceAll);
+  const changes={logins:diff('logins'),pages:diff('pages'),calls:diff('calls'),activity:diff('activity'),total:diff('total'),kpi:aligned?diff('kpi'):null};
+  return {id,name,subset,rosterSize,a:x,b:y,changes,change:changes.activity,value:s.kind==='change'?diff(s.metric):x[s.metric]};
  };
  const rows=s.by==='teams'?s.teams.filter(t=>(!s.team||t.id===s.team)&&norm(t.name).includes(norm(query))).map(t=>record(t.id,t.name,new Set([...members(t,peopleAll)].filter(x=>ids.has(x))),t.members.length)):visible.map(u=>record(u.email,u.name,new Set([u.email]),1));
  const v=r=>s.sort==='name'?r.name:s.sort==='change'?r.change:r.a[s.sort];
@@ -534,7 +542,7 @@ function mount(root){
  }
  redraw();
 }
-window.SignalUsage={mount,history,click,change,refreshRows,showUsage(){s.view='dash';redraw(false)},openOutcomes(){s.view='dash';board?.outcomes();redraw(false)},getData:data,getBackup:backup,restoreBackup:restore,
+window.SignalUsage={mount,history,click,change,refreshRows,boardScope,showUsage(){s.view='dash';redraw(false)},openOutcomes(){s.view='dash';board?.outcomes();redraw(false)},getData:data,getBackup:backup,restoreBackup:restore,
  loadDemo(periods,teams){restore({periods,teams},true)},
  isDemo(){return !!s.demo},
  exitDemo(){if(s.demo)restore(s.original)},

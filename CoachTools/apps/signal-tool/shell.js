@@ -17,9 +17,57 @@ function progress(key,status,rows){
  line.querySelector('progress').max=4;line.querySelector('progress').value=Math.min(4,n);
  const out=document.querySelector('[data-source-status="'+key+'"]');if(out)out.textContent=status+' · '+rows.toLocaleString();
 }
-function send(page){
- frame.contentWindow.postMessage({action:'signal-route',page},location.protocol==='file:'||location.origin==='null'?'*':location.origin);
+let linkedRoom='',routeParams={},extraOpen=false;
+function send(page,params={}){
+ frame.contentWindow.postMessage({action:'signal-route',page,...params},location.protocol==='file:'||location.origin==='null'?'*':location.origin);
 }
+function requestRoom(page,params={}){
+ requestedRoom=page;routeParams=params;
+ if(!frame.dataset.loaded){
+  frame.dataset.loaded='1';frame.dataset.signalFrame='1';
+  if(window.signalOffline)frame.srcdoc=window.signalOffline();
+  else frame.src='signal-room.html?integrated=1';
+ }else if(ready){send(page,params);if(pendingHelp){send('roomHelp');pendingHelp=false}}
+}
+function extras(on,navigate=true){
+ extraOpen=on;
+ $('corrExtras').hidden=!on;
+ $('room').hidden=!on;
+ document.querySelector('[data-corr="extra"]')?.setAttribute('aria-expanded',String(on));
+ if(on){
+  if(navigate)requestRoom('correlations',{id:document.querySelector('#analysisMount [data-key="active"]')?.value==='room'?linkedRoom:''});
+  $('corrExtras').scrollIntoView({block:'start'});
+ }else $('stage').scrollTop=0;
+}
+function roomPicker(items,selected){
+ $('corrPicker')?.close();
+ const d=document.createElement('dialog');
+ d.id='corrPicker';d.className='sb-dialog';d.setAttribute('aria-label','Saved datasets');
+ d.innerHTML=`<div class="sb-line"><h2>Saved datasets</h2><button aria-label="Close" data-close>×</button></div>
+ ${items.length?`<p>Choose a Signal Room dataset to use with the same ranking, pair comparisons and graphs.</p>
+ <label>Dataset<select id="corrSource">${items.map(item=>`<option value="${esc(item.id)}" ${item.id===selected?'selected':''}>${esc(item.name)}</option>`).join('')}</select></label>
+ <label hidden>Group<select id="corrGroup"></select></label><p id="corrMeta"></p>`:'<p>No saved datasets yet. Add one in Dataset Library or load a dated file directly.</p>'}
+ <div class="sb-actions"><button data-go="library">Dataset Library</button>${items.length?'<button class="sb-blue" id="corrRun">Compare measures</button>':''}</div>`;
+ d.onclose=()=>d.remove();document.body.append(d);
+ const refresh=()=>{
+  const item=items.find(x=>x.id===$('corrSource').value);
+  $('corrGroup').parentElement.hidden=item.groups.length<2;
+  $('corrGroup').replaceChildren(...item.groups.map(n=>new Option(n||'Unlabeled',n)));
+  $('corrMeta').textContent=item.count.toLocaleString()+' rows · '+item.metrics+' measures · '+item.period+(item.groups.length>1?' · Choose one group to avoid mixing overlapping dates.':'');
+ };
+ if(items.length){$('corrSource').onchange=refresh;refresh()}
+ d.onclick=e=>{
+  if(e.target.closest('#corrRun')){requestRoom('analyze',{id:$('corrSource').value,group:$('corrGroup').value});d.close()}
+  else if(e.target.closest('button'))d.close();
+ };
+ d.showModal();
+}
+$('analysisMount').addEventListener('click',e=>{
+ const which=e.target.closest('[data-corr]')?.dataset.corr;
+ if(which==='choose')requestRoom('catalog',{id:linkedRoom});
+ if(which==='extra')extras(true);
+});
+$('corrReturn').onclick=()=>{extras(false);document.querySelector('[data-corr="extra"]')?.focus({preventScroll:true})};
 function present(){
  if(current==='research')SignalResearch.show();
  if(['analytics','tracking'].includes(current)){SignalResearch.graphs();SignalTrends.show(current)}
@@ -29,22 +77,22 @@ function present(){
  }
 }
 function goto(id){
+ // Keep both bookmark names, with a single entry and one set of ranked results.
+ if(id==='correlations')id='analytics';
  if(id==='categories')id='causes';
  if(id==='roomHelp'){
   pendingHelp=true;
   if(ready&&N.legacy.has(current)){send('roomHelp');pendingHelp=false;return}
   id='library';
  }
- if(!Object.hasOwn(N.titles,id))return;
- const room=N.legacy.has(id);
- if(room){
-  requestedRoom=id;
-  if(!frame.dataset.loaded){
-   frame.dataset.loaded='1';frame.dataset.signalFrame='1';
-   if(window.signalOffline)frame.srcdoc=window.signalOffline();
-   else frame.src='signal-room.html?integrated=1';
-  }else if(ready){send(id);if(pendingHelp){send('roomHelp');pendingHelp=false}}
+ if(id!=='analytics'&&!Object.hasOwn(N.titles,id))return;
+ if(current==='usage'&&['research','history','analytics','tracking'].includes(id)){
+  SignalResearch.syncSelection(SignalUsage.boardScope(),id==='research');
  }
+ const room=N.legacy.has(id);
+ extraOpen=false;$('corrExtras').hidden=true;
+ if(room)requestRoom(id);
+ else if(!ready)requestedRoom='';
  document.querySelectorAll('#stage>.pane').forEach(p=>p.hidden=p.id!==(room?'room':id));
  if(current!==id)$('stage').scrollTop=0;
  current=id;N.show(id);present();
@@ -54,16 +102,28 @@ window.addEventListener('message',e=>{
  if(e.source!==frame.contentWindow||!e.data)return;
  const {action,page,dataset}=e.data;
  if(action==='signal-ready'){
-  ready=true;send(requestedRoom);if(pendingHelp){send('roomHelp');pendingHelp=false}
+  ready=true;if(requestedRoom)send(requestedRoom,routeParams);if(pendingHelp){send('roomHelp');pendingHelp=false}
  }
  if(action==='signal-error')note('The report workspace could not open. Your usage boards remain available.');
- if(action==='signal-current'&&ready&&N.legacy.has(page)&&N.legacy.has(current)){current=page;N.show(page)}
- if(action==='signal-analyze'&&dataset){
-  SignalTrends.setData('room',dataset,true);SignalTrends.select('room','analytics');goto('analytics');
+ if(action==='signal-current'&&ready&&N.legacy.has(page)&&(N.legacy.has(current)||extraOpen)){
+  if(page==='correlations'){
+   if(current!=='analytics'){goto('analytics');extras(true,false)}
+  }else if(extraOpen){
+   extraOpen=false;
+   $('corrExtras').hidden=true;$('analytics').hidden=true;$('stage').scrollTop=0;
+   current=page;N.show(page);
+  }else {current=page;N.show(page)}
+ }
+ if(action==='signal-catalog'&&Array.isArray(e.data.items)&&(current==='analytics'||N.legacy.has(current)))roomPicker(e.data.items,e.data.selected);
+ if(action==='signal-data-note')note(e.data.message);
+ if(action==='signal-analyze'&&dataset&&(current==='analytics'||N.legacy.has(current))){
+  if(!SignalTrends.setData('room',dataset,true)){note('No usable measures for this selection. Check the saved dataset or choose another.');present();return}
+  linkedRoom=e.data.id;
+  SignalTrends.select('room','analytics');goto('correlations');$('stage').scrollTop=0;
  }
  if(action==='signal-tab')goto(page);
 });
-function draw(reset=false,paint=true){
+function draw(reset=false,paint=true,refocus=false){
  $('connection').textContent=sample?'Sample workspace':sourceName;
  $('mode').textContent=sample?'Fictional sample':sourceName;
  $('sourceStats').textContent=`${data.stats.length.toLocaleString()} rep-weeks · ${data.events.length.toLocaleString()} sessions · ${(data.checklist?.length||0).toLocaleString()} checks`;
@@ -74,6 +134,10 @@ function draw(reset=false,paint=true){
  M.refresh(data,usage,kpi,sample);
  SignalUsage.setKpis(M.maps,kpi,paint);
  SignalResearch.setData(M.resolved,SignalUsage.getData(),kpi,sample,reset);
+ if(refocus){
+  if(current==='analytics')SignalResearch.graphs();
+  SignalTrends.focusPerformance(kpi);
+ }
  present();
 }
 window.signalRefreshBoard=()=>draw();
@@ -222,7 +286,7 @@ $('collapse').onclick=()=>$('workspace').classList.toggle(innerWidth<850?'open':
 document.addEventListener('click',e=>{
  const b=e.target.closest('[data-go],[data-kpi]');if(!b)return;
  if(b.dataset.go)goto(b.dataset.go);
- else{kpi=b.dataset.kpi;draw()}
+ else{kpi=b.dataset.kpi;draw(false,true,true)}
 });
 $('lane').onchange=async e=>{
  lane=e.target.value;
@@ -245,7 +309,7 @@ let entry=location.hash.slice(1);
 let opened=false;
 function shortcut(key){
  if(key==='outcomes'){goto('usage');SignalUsage.openOutcomes();return}
- if(Object.hasOwn(N.titles,key))goto(key);
+ if(key==='analytics'||Object.hasOwn(N.titles,key))goto(key);
 }
 window.addEventListener('message',e=>{
  if(e.source!==parent||parent===window||e.data?.type!=='coachtools:open-view')return;

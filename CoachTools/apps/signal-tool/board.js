@@ -9,17 +9,34 @@ function create(ctx){
  const $=sel=>host.querySelector(sel);
  const outliers=SignalOutliers.create({...ctx,dialog:showDialog});
  const percent=n=>real(n)?n.toFixed(1)+'%':'—';
- const pp=n=>real(n)?(n>0?'+':'')+n.toFixed(1)+' pp':'—';
- const color=n=>n>0?'up':n<0?'down':'';
+ const deltaText=(n,places=1)=>{
+  if(!real(n))return '—';
+  if(Math.abs(n)<1e-10)n=0;
+  const abs=Math.abs(n);
+  if(abs&&abs<10**-places)places=Math.min(4,Math.ceil(-Math.log10(abs)));
+  const step=10**-places;
+  return (n>0?'+':n<0?'-':'')+(abs&&abs<step?abs.toExponential(1):abs.toLocaleString('en-US',{minimumFractionDigits:places,maximumFractionDigits:places}));
+ };
+ const pp=n=>real(n)?deltaText(n)+' pp':'—';
+ const color=n=>n>1e-10?'up':n< -1e-10?'down':'';
  const action=(k,t,v='',cls='')=>`<button type="button" class="${cls}" data-board="${k}" data-id="${esc(v)}">${esc(t)}</button>`;
  const stat=(name,value)=>`<div class="sb-stat"><span>${esc(name)}</span><b>${esc(value)}</b></div>`;
  const lane=()=>M.source.lane==='referral'?'Referral':'Retail';
  const sel=(k,options,cur,title)=>`<select aria-label="${esc(title)}" data-board-field="${k}">${options.map(([v,t])=>opt(v,t,cur)).join('')}</select>`;
  const options=()=>({calls:'Calls listened',logins:'Logins',pages:'Pages',activity:'Activity / login',total:'Total activity',cases:'Coachings',kpi:s.kpi,success:'Improved %',gain:'Coaching change'});
- const state={out:false,mode:'summary',edit:'',message:'',undo:null,limit:150,focus:'calls',target:'kpi',basis:'people',showPins:false};
- function clear(){Object.assign(state,{out:false,mode:'summary',edit:'',message:'',undo:null,limit:150,showPins:false})}
+ const state={out:false,mode:'summary',edit:'',message:'',undo:null,limit:150,focus:'calls',target:'kpi',basis:'people',showPins:false,deltaSort:false};
+ function clear(){Object.assign(state,{out:false,mode:'summary',edit:'',message:'',undo:null,limit:150,showPins:false,deltaSort:false})}
  const termText=()=>{const tags=SignalTerms.split(M.config.include);return tags.length?tags[0]+(tags.length>1?' +'+(tags.length-1):''):'All coachings'};
  function dates(p){return p.start&&p.end?p.start.slice(5).replace('-','/')+' – '+p.end.slice(5).replace('-','/')+' · '+p.end.slice(0,4):p.file}
+ function compareNote(p){
+  const b=ctx.get(s.beforeId);
+  if(!b||!p)return '';
+  const notes=[];
+  if(!b.end||!b.start||!p.end||!p.start)notes.push('Some dates are missing. Usage compares the selected files in the order shown.');
+  else if(b.end>=p.start)notes.push(b.start>p.end?'Before is later than After. Check the board order.':'Periods overlap. Usage may include the same activity twice.');
+  if(b.days&&p.days&&b.days!==p.days&&s.mode==='raw')notes.push('Different lengths ('+b.days+' and '+p.days+' days). Use Options to compare per 30 days.');
+  return notes.length?`<div class="sb-message">${notes.join(' ')} ${btn('view','Review dates','periods')}</div>`:'';
+ }
  function main(){
   const p=active(),isVirtual=!s.periods.length,boards=s.periods.map(p=>[p.id,dates(p)+' · '+p.file]);
   const uploadOne=key=>`<label class="sb-add" title="Load ${key} workbook">+<input type="file" data-su-file="${key}" accept=".xlsx" aria-label="Upload ${key} board"></label>`;
@@ -32,6 +49,7 @@ function create(ctx){
   ${action('more','Options ⋯')}</div>
   ${!isVirtual&&(!p.start||!p.end||!E.bounds(p))&&!M.referenceAll?`<div class="sb-message">The After board needs at least one complete Sunday–Saturday week for aligned ${s.kpi}. ${btn('view','Set dates','periods')} ${action('reference','Use all weekly stats','all')}</div>`:''}
   ${!isVirtual&&M.referenceAll?`<div class="sb-message">${M.fallback?'No matching full weeks. ':''}${s.kpi} shows all Weekly ${lane()} dates. Trends still use aligned weeks. ${btn('view','Set dates','periods')} ${action('reference','Align to boards','aligned')}</div>`:''}
+  ${isVirtual?'':compareNote(p)}
   <section class="sb-panes"><div class="sb-paper">
   <div class="sb-tools"><input type="search" aria-label="Search coaches or teams" data-su-query placeholder="${s.by==='teams'?'Find teams':'Search coaches or paste names'}" value="${esc(s.q)}">
   <label><input type="checkbox" data-board-field="out" ${state.out?'checked':''}> Outliers only</label>
@@ -71,6 +89,11 @@ function create(ctx){
   const flag=r=>{const n=measure(r);return list.length<8||!real(n)?'':n<low?'Low':n>high?'High':''};
   const c=s.q?compare():base;
   for(const row of c.rows)row.flag=flag(row);
+  if(!c.b||!Object.hasOwn(c.summary.changes,s.sort)||(s.sort==='kpi'&&M.referenceAll))state.deltaSort=false;
+  if(state.deltaSort)c.rows.sort((x,y)=>{
+   const a=x.changes[s.sort],b=y.changes[s.sort];
+   return !real(a)||!real(b)?Number(!real(a))-Number(!real(b)):(s.asc?1:-1)*(a-b);
+  });
   c.rows=c.rows.filter(r=>(!state.out||r.flag)&&(!state.showPins||s.pin.has(r.id)));
   if(state.out||state.showPins){
    c.ids=new Set(c.rows.flatMap(r=>[...r.subset]));
@@ -84,17 +107,23 @@ function create(ctx){
   if(k==='gain')return pp(v);
   return k==='activity'?v.toFixed(1):fmt(v);
  }
- function cell(r,k){
+ function difference(r,k){
+  const n=r.changes[k];
+  const label=k==='kpi'?pp(n):deltaText(n,k==='activity'?1:s.mode==='rate'?2:0);
+  return `<span class="sb-diff ${color(n)}" data-delta="${k}">${esc(label)}</span>`;
+ }
+ function cell(r,k,c){
   const flag=r.flag&&state.focus===k?`<span class="sb-flag ${r.flag}">${r.flag}</span>`:'';
   const value=r.a[k],old=r.b[k];
-  const title=k==='kpi'&&M.referenceAll?'All available weekly dates':real(old)&&!['before','after','success','gain','cases'].includes(k)?'Before board · '+fmtCell(k,old):'';
+  const comparable=c.b&&Object.hasOwn(r.changes,k)&&!(k==='kpi'&&M.referenceAll);
+  const title=k==='kpi'&&M.referenceAll?'All available weekly dates':!comparable?'':k==='kpi'&&(!c.b.end||!c.a.start||c.b.end>=c.a.start)?'Choose separate boards in date order for a rate change.':'Before '+fmtCell(k,old)+' · After '+fmtCell(k,value)+(real(r.changes[k])?'':' · Both values are required for a change.');
   if(k==='gain')return `<td class="sb-gain">${action('changeDetail',real(value)?pp(value):'Details',r.id,'sb-text '+color(value))}${flag}</td>`;
   if(k==='kpi'&&!real(value)){
    const record=M.maps[active().id]?.[r.id];
    if(s.by==='people'&&!M.virtual&&(!record||M.links.get(r.id)?.eventsOnly))return `<td>${action('match','Match',r.id,'sb-attention')}</td>`;
    return `<td>${action('inspect',record?.reason||'Review',r.id,'sb-attention')}</td>`;
   }
-  return `<td class="${k==='gain'?color(value):''} ${k==='kpi'?'sb-kpi':''}" title="${esc(title)}">${esc(fmtCell(k,value))}${flag}</td>`;
+  return `<td class="${k==='kpi'?'sb-kpi':''}" title="${esc(title)}">${esc(fmtCell(k,value))}${comparable?difference(r,k):''}${flag}</td>`;
  }
  function candidates(id,q=''){
   const entry=M.links.get(id),suggest=new Set(entry?.names);
@@ -119,7 +148,7 @@ function create(ctx){
  function table(c){
   const group=s.by==='teams';
   const cols=[['name',group?'Team':'Coach'],...M.virtual?[]:[['logins','Logins'],['calls','Calls'],['pages','Pages'],['activity','Act./login']],['kpi',s.kpi],['cases','Sessions'],['gain','Change']];
-  const titles={name:group?'Team':'Coach',logins:'Logins',calls:'Calls listened',pages:'Pages visited',activity:'Activity per login',kpi:'Overall '+s.kpi,cases:'Matching coaching sessions',before:s.kpi+' before coaching',after:s.kpi+' after coaching',gain:'Percentage-point change after coaching',success:'Share of measured rep-weeks improved'};
+  const titles={name:group?'Team':'Coach',logins:'Logins',calls:'Calls listened',pages:'Pages visited',activity:'Activity per login',kpi:'Overall '+s.kpi,cases:'Matching coaching sessions',before:s.kpi+' before coaching',after:s.kpi+' after coaching',gain:s.kpi+' percentage-point change after coaching',success:'Share of measured rep-weeks improved'};
   const header=cols.map(([k,n])=>`<th scope="col" aria-sort="${s.sort===k?s.asc?'ascending':'descending':'none'}"><button data-su-action="sort" data-v="${k}" title="${titles[k]}" aria-label="Sort by ${titles[k]}">${n}${s.sort===k?s.asc?' ↑':' ↓':''}</button></th>`).join('');
   const row=r=>{
    const chosen=s.detail===r.id,hasLink=M.links.get(r.id)?.name;
@@ -127,15 +156,17 @@ function create(ctx){
    return `<tr data-account="${esc(r.id)}" class="${chosen?'sb-selected':''}"><td>
    <div class="sb-person"><input type="checkbox" data-su-pin="${esc(r.id)}" aria-label="Pin ${esc(r.name)}" ${s.pin.has(r.id)?'checked':''}>
    <div><button class="sb-name" data-board="inspect" title="${esc(r.name+(group?' · '+r.subset.size+' of '+r.rosterSize:' · '+r.id))}" data-id="${esc(r.id)}">${esc(r.name)}</button>${edit}</div></div></td>
-   ${cols.slice(1).map(([k])=>cell(r,k)).join('')}</tr>
+   ${cols.slice(1).map(([k])=>cell(r,k,c)).join('')}</tr>
    ${chosen&&state.edit===r.id?`<tr><td colspan="${cols.length}">${match(r.id)}</td></tr>`:''}`;
   };
-  const ranges=`<tr class="sb-band"><th colspan="${cols.length-2}">${M.virtual?'Weekly '+lane():'After board'} · ${c.rows.length} ${group?'teams':'coaches'}</th><th colspan="2" title="${dateText()}">Coaching</th></tr>`;
+  const description=M.virtual?'Weekly '+lane():c.b?'After · change vs Before':'After board';
+  const sortToggle=c.b?`<button class="sb-sort-mode" data-board="sortChange" aria-pressed="${state.deltaSort}" title="Toggle sorting by each board column’s value or signed difference">${state.deltaSort?'Sort by value':'Sort by change'}</button>`:'';
+  const ranges=`<tr class="sb-band"><th colspan="${cols.length-2}"><div>${description}${s.mode==='rate'&&!M.virtual?' · / 30 d':''} · ${c.rows.length} ${group?'teams':'coaches'} ${sortToggle}</div></th><th colspan="2" title="${dateText()}">Coaching · ${s.kpi}</th></tr>`;
   const noRows=`<tr><td colspan="${cols.length}" class="sb-nodata">${state.out?'No eligible outliers for this measure.':'No results for these filters.'} ${btn('reset','Clear filters')}</td></tr>`;
-  return `<div class="su-scroll sb-roster"><table class="sb-table" aria-label="Coach usage and coaching outcomes"><thead>${ranges}<tr>${header}</tr></thead>
+  return `<div class="su-scroll sb-roster"><table class="sb-table ${c.b?'sb-paired':''}" aria-label="Coach usage and coaching outcomes"><thead>${ranges}<tr>${header}</tr></thead>
   <tbody>${c.rows.slice(0,state.limit).map(row).join('')||noRows}</tbody></table>
   ${c.rows.length>state.limit?action('moreRows','Show more · '+(c.rows.length-state.limit)+' remaining'):''}</div>
-  <div class="sb-foot"><span>Select Change for before and after rates. Sessions use ${dateText().toLowerCase()}.</span>${action('help','How it works','','sb-text')}</div>`;
+  <div class="sb-foot"><span>${c.b?'Top number is After. Below it, + means up and − means down. ':''}Click Coaching change for ${s.kpi} before and after sessions. ${dateText()}.</span>${action('help','How it works','','sb-text')}</div>`;
  }
  function peers(c,r){
   const single=!!r;
@@ -159,7 +190,7 @@ function create(ctx){
  function summary(c,r){
   const current=r||c.summary,a=current.a,b=current.b;
   const k=s.kpi,entries=a.entries||[],single=!!r;
-  const change=!M.virtual&&!M.referenceAll&&c.b?.end&&c.a.start&&c.b.end<c.a.start&&real(a.kpi)&&real(b.kpi)?a.kpi-b.kpi:null;
+  const change=current.changes.kpi;
   const link=r&&s.by!=='teams'?M.links.get(r.id):null;
   const row=r?M.maps[active().id]?.[r.id]:null;
   const missing=single||M.virtual||s.by==='teams'?[]:c.rows.filter(x=>!M.links.get(x.id)?.name);
@@ -175,7 +206,7 @@ function create(ctx){
   ${explanation?action('sources','Review data','','sb-text'):''}${!M.virtual&&!a.den?action('reference',M.referenceAll?'Align dates':'All weekly dates',M.referenceAll?'aligned':'all','sb-text'):''}</div>`;
   if(state.mode==='outcomes')return head+outcomes(a);
   const keys=['calls','logins','pages','activity'];
-  const usage=M.virtual?'':`<table class="sb-mini"><thead><tr><th>Usage${s.mode==='rate'?' / 30 d':''}</th>${c.b?'<th>Before</th>':''}<th>After</th></tr></thead><tbody>${keys.map(key=>`<tr><td>${labels[key]}</td>${c.b?'<td>'+fmtCell(key,b[key])+'</td>':''}<td>${fmtCell(key,a[key])}</td></tr>`).join('')}</tbody></table>`;
+  const usage=M.virtual?'':`<table class="sb-mini sb-periods" aria-label="Usage change for ${esc(r?.name||'overall')}"><thead><tr><th>Usage${s.mode==='rate'?' / 30 d':''}</th>${c.b?'<th>Before</th>':''}<th>After</th>${c.b?'<th>Change</th>':''}</tr></thead><tbody>${keys.map(key=>`<tr><td>${labels[key]}</td>${c.b?'<td>'+fmtCell(key,b[key])+'</td>':''}<td>${fmtCell(key,a[key])}</td>${c.b?'<td>'+difference(current,key)+'</td>':''}</tr>`).join('')}</tbody></table>${c.b&&b.size!==a.size?`<p>${b.size} accounts before · ${a.size} after. Totals reflect available accounts in each board.</p>`:''}`;
   const evidence=entries.reduce((n,x)=>n+x.items.length,0);
   return head+peers(c,r)+usage+
   stat('Matching sessions',real(a.all)?fmt(a.cases)+' / '+fmt(a.all)+(a.all?' · '+percent(100*a.cases/a.all):''):'—')+
@@ -196,29 +227,71 @@ function create(ctx){
   <p>${v.measured&&v.measured<8?'Small sample. ':''}${v.incomplete?fmt(v.incomplete)+' pairs use partial windows. ':''}Changes may reflect other factors.</p>
   <div class="sb-actions">${action('evidence','View evidence','','sb-blue')}${action('terms','Edit terms')}</div>`;
  }
+ function comparisonRows(c){
+  if(s.by==='teams')return c.rows;
+  const grouped=new Map();
+  for(const r of c.rows){
+   const name=M.links.get(r.id)?.name;if(!name)continue;
+   if(!grouped.has(name))grouped.set(name,[]);
+   grouped.get(name).push(r);
+  }
+  // Most owners have one account. Reuse its measured values and pool only aliases.
+  return [...grouped].map(([name,group])=>{
+   if(group.length===1)return {name,a:group[0].a,changes:group[0].changes};
+   const ids=new Set(group.map(r=>r.id));
+   return c.record(name,name,ids,ids.size);
+  });
+ }
+ let comparingChanges=false;
+ function explore(changes,refresh){
+  const c=refresh||view(),labels=options(),items=comparisonRows(c),categories={},units={};
+  const group=s.by==='teams'?'teams':'linked coaches';
+  const keys=Object.keys(labels);
+  labels.gain='Coaching change (pp)';
+  if(changes)for(const k of ['logins','pages','calls','activity','total','kpi'])labels[k]+=' change'+(k==='kpi'?' (pp)':'');
+  const rows=items.map(r=>{
+   const out={coach:r.name};
+   for(const k of keys){
+    const field=labels[k],delta=changes&&Object.hasOwn(r.changes,k);
+    const n=delta?r.changes[k]:r.a[k];
+    const rate=k==='success'||k==='kpi'&&!delta;
+    if(real(n))out[field]=rate?n/100:n;
+    categories[field]=['gain','success','cases'].includes(k)?'Coaching':k==='kpi'?'Performance':'Usage';
+    units[field]=rate?'%':'';
+   }
+   return out;
+  });
+  const notes=[(changes?'After minus Before · '+dates(c.b)+' → '+dates(c.a):M.virtual?'MyOne weekly totals':'After board · '+dates(c.a))+
+   ' · '+group+' in the filtered table. '+(s.mode==='rate'?'Usage totals per 30 days. ':'')+
+   (M.referenceAll&&!changes?s.kpi+' covers all available weekly dates. ':'')+
+   (s.by==='teams'?'Overlapping teams can share members.':'Accounts linked to the same owner are combined.'),
+   'Coachings, improvement and coaching change use '+dateText().toLowerCase()+' with '+termText()+'. Rate changes are in percentage points.'];
+  if(!SignalTrends.setData('selection',{name:'Qualtrics · '+(changes?'changes for ':'selected ')+group,rows,labelKey:'coach',units,categories,notes},true))
+   return window.signalNotice('No measured rows for this comparison. Check coach links or widen your filters.');
+  comparingChanges=changes;
+  if(refresh)return;
+  SignalTrends.select('selection','analytics',labels[changes?'kpi':state.target]);
+  signalNavigate('correlations');
+ }
  function relationships(c){
   const metrics=options();
   const choices=[['kpi',s.kpi],['cases','Matching sessions'],['success','Improvement rate'],['gain','Coaching change']];
-  let rows=c.rows.map(r=>r.a);
-  if(s.by==='people'){
-   const groups=new Map();
-   for(const r of c.rows){
-    const id=M.links.get(r.id)?.name;if(!id)continue;
-    if(!groups.has(id))groups.set(id,new Set());groups.get(id).add(r.id);
-   }
-   rows=[...groups.values()].map(ids=>ctx.calc(c.a,ids));
-  }
+  const items=comparisonRows(c),rows=items.map(r=>r.a);
   const ranks=Object.keys(metrics).filter(k=>k!==state.target).map(k=>({k,...E.corr(rows,k,state.target)})).filter(t=>real(t.r)&&t.n>=8).sort((a,b)=>Math.abs(b.r)-Math.abs(a.r));
   return `<details class="sb-assoc" ${state.open?'open':''}><summary>What moves together?</summary>
   <div class="sb-line">Compare${sel('target',choices,state.target,'Compare relationships')}</div>
   ${ranks.length?`<table class="sb-mini"><thead><tr><th>Measure</th><th>N</th><th>Pearson r</th></tr></thead><tbody>${ranks.map(t=>`<tr><td>${metrics[t.k]}</td><td>${t.n}</td><td>${t.r>0?'+':''}${t.r.toFixed(2)}</td></tr>`).join('')}</tbody></table>`:'<p>Need eight measured pairs and variation in both measures.</p>'}
   ${M.referenceAll?'<p>The performance rate covers all uploaded weekly dates. Open Usage trends for comparisons by matching dates.</p>':''}
   <p>Positive values move together. Negative values move in opposite directions. Different time ranges, small samples and overlapping groups can mislead. Association does not establish cause.</p>
-  ${action('trends','Explore graphs →','','sb-text')}</details>`;
+  <div class="sb-links">${action('trends','Explore correlations →','','sb-text')}${c.b&&items.some(r=>real(r.changes.kpi))?action('compareChanges','Compare board changes →','','sb-text'):''}</div></details>`;
  }
  function paint(){
   const box=$('[data-su-results]');if(!box||!M.maps||!active())return;
   const c=view();
+  // When changing KPI inside a live graph, refresh its filtered people in place.
+  // Edits on the board itself discard the old comparison until it is reopened.
+  if(root.SignalTrends?.boardActive?.())explore(comparingChanges,c);
+  else root.SignalTrends?.setData('selection',null,true);
   let selected=c.rows.find(r=>r.id===s.detail);
   if(!selected){s.detail='';state.edit=''}
   if(selected)state.limit=Math.max(state.limit,c.rows.indexOf(selected)+1);
@@ -301,9 +374,14 @@ function create(ctx){
    case 'outlierPage':$('#sb-outliers')?.scrollIntoView({block:'start'});return;
    case 'terms':return SignalTerms.edit();
    case 'help':return showDialog('How to read this board',`<h3>Start with overall ${s.kpi}</h3><p>Choose a team and independently select Before and After usage boards. ${s.kpi} pools all linked team counts from complete Sunday–Saturday weeks. Use Options for a separate weekly reference. Select a coach, then Match to correct an owner.</p>
+    <h3>What changed between boards?</h3><p>The top number is After. The small number is After minus Before. A plus means an increase, a minus means a decrease and zero means no change. A dash means a value is missing. Rates use percentage points (pp) and require separate boards in date order. Usage totals include all available accounts for each board. Sort by change, then select any usage or rate heading to rank gains and losses.</p>
     <h3>What changed after coaching?</h3><p>Search terms filters coaching descriptions. Clear the tags to include all sessions. Sessions and Change use coaching dates, separate from the two usage boards. Before and After compare up to three weeks on each side, excluding the session week. Δ pp means percentage points. Improved shows the percentage of measured rep-weeks with a positive change.</p>
-    <h3>Who stands out?</h3><p>Change the measure beside Outliers. Flags compare with all peers in the selected group, even while searching. We use a 1.5 × interquartile range rule with eight or more peers and nonzero spread. Rate flags need 20 opportunities or jobs. Coaching flags need 5 measured pairs. No flags are assigned to missing values.</p>
+    <h3>Who stands out?</h3><p>Change the measure beside Outliers. Flags compare with all peers in the selected group, even while searching. We use a 1.5 × interquartile range rule with eight or more peers. If the middle half is tied, values outside that tie are flagged. Rate flags need 20 opportunities or jobs. Coaching flags need 5 measured pairs. No flags are assigned to missing values.</p>
     <h3>What if Cash is blank?</h3><p>Check the coach link, weekly volume and date coverage. Click Options to change the reference or open Data sources to verify the owner field. A dash is unavailable. A measured 0% has volume.</p>`);
+   case 'sortChange':
+    state.deltaSort=!state.deltaSort;
+    if(!['logins','calls','pages','activity','kpi'].includes(s.sort)||s.sort==='kpi'&&M.referenceAll)s.sort='calls';
+    s.asc=false;paint();$('.sb-roster').scrollTop=0;return;
    case 'changeDetail':s.detail=id;state.edit='';state.message='';state.mode='outcomes';paint();if(innerWidth<970)$('.sb-right')?.scrollIntoView({block:'start'});return;
    case 'inspect':return inspect(id);
    case 'overall':return inspect('');
@@ -321,7 +399,8 @@ function create(ctx){
    case 'reference':M.configure({retail:id});window.signalRefreshBoard();return;
    case 'charts':return signalNavigate('history');
    case 'study':return signalNavigate('research');
-   case 'trends':return signalNavigate('analytics');
+   case 'trends':return explore(false);
+   case 'compareChanges':return explore(true);
    case 'evidence':case 'records':case 'pages':return detail(act);
   }
   paint()
@@ -340,7 +419,7 @@ function create(ctx){
   if(k==='reference'){M.configure({retail:el.value});el.closest('dialog')?.close();window.signalRefreshBoard();return}
   state[k]=el.type==='checkbox'?el.checked:el.value;
   if(k==='target')state.open=true;
-  if(k==='focus'){s.sort=state.focus;s.asc=false;state.out=false;redraw(false);return}
+  if(k==='focus'){state.deltaSort=false;s.sort=state.focus;s.asc=false;state.out=false;redraw(false);return}
   paint()
  }
  host.addEventListener('input',e=>{

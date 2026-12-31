@@ -58,7 +58,7 @@ function renderUsageLinks(maps){
  <button class="accent" data-link="apply">Apply</button>
  <select aria-label="Coaching measure" data-link="metric">${options([['Matching sessions','Matching count'],['Session share','Share of coachings']],linkMeasure)}</select>
  <select aria-label="Compare coaching frequency" data-link="basis">${options([['coaches','Across coaches'],['periods','Across periods'],['changes','Change by coach']],linkBasis)}</select></div>
- <div><strong>${esc(desc)}</strong><p>${config.rule==='all'?'All':'Any'} phrases${config.exclude?' · Excluding '+esc(config.exclude):''}${config.field?' · '+esc(config.field):''}. Edit search rules in Coaching Research.</p></div>
+ <div><strong>${esc(desc)}</strong><p>${config.rule==='all'?'All':'Any'} phrases${config.exclude?' · Excluding '+esc(config.exclude):''}${config.field?' · '+esc(config.field):''}. Choose Review rep outcomes to edit search rules in Detailed study.</p></div>
  <div class="link-grid">${ranked.map(r=>`<div class="${r.key===kpi?'key-outcome':''}"><small>${esc(r.key)}</small><b>${r.r===null?'—':(r.r>0?'+':'')+r.r.toFixed(2)}</b><span>${r.n} pairs</span><i style="width:${Math.abs(r.r||0)*100}%;background:${r.r<0?'#b86a3e':'#17776b'}"></i></div>`).join('')}</div>
  <p>${linkMeasure} vs. each metric, ranked by absolute Pearson correlation. + moves together, − moves apart. At least three varying pairs required. ${linkBasis==='changes'?'Choose non-overlapping Prior and Current periods. ':linkBasis==='periods'?'Uses raw counts across uploads. Overlapping or unequal periods can distort comparisons. ':''}Small samples are exploratory. Association alone does not establish impact.</p>`;
  panel.querySelector('[data-link=metric]').onchange=e=>{linkMeasure=e.target.value;renderUsageLinks(maps)};
@@ -115,11 +115,11 @@ function assemble(){
   return {date:p.start,end:p.end,id:p.id,...row,coaches,matched:matched.size,measured};
  });
  const latest=snapshots.find(p=>p.id===usage.afterId)||snapshots.at(-1);
- const prior=snapshots.find(p=>p.id===usage.beforeId&&p!==latest)||snapshots.filter(p=>p.date<latest?.date).at(-1);
+ const prior=snapshots.find(p=>p.id===usage.beforeId&&p!==latest);
  const previous=new Map((prior?.coaches||[]).map(c=>[c.id,c]));
  const filteredStats=!latest&&E.group(stats,'coach'),filteredEvents=!latest&&E.group(events,'coach');
  const coaches=(latest?.coaches||source.coaches.filter(accept).map(coach=>({coach,...E.measure([],filteredStats.get(coach)||[],filteredEvents.get(coach)||[],test,config.confirm)}))).map(x=>({...x,previous:previous.get(x.id)}));
- const changes=prior&&latest&&prior.end<latest.date?coaches.filter(u=>u.previous).map(u=>({coach:u.coach,...Object.fromEntries([...metrics,kpi].map(m=>[m,diff(u[m],u.previous[m])]))})):[];
+ const changes=prior&&latest&&latest.id===usage.afterId&&prior.end<latest.date?coaches.filter(u=>u.previous).map(u=>({coach:u.coach,...Object.fromEntries([...metrics,kpi].map(m=>[m,diff(u[m],u.previous[m])]))})):[];
  for(const row of coaches){
   const result=SignalModel.active.get(row.coach);
   if(result){
@@ -155,6 +155,17 @@ function syncGraphs(d){
   const simple=rows.map(r=>Object.fromEntries([label,...Object.keys(categories)].map(k=>[k,r[k]])));
   SignalTrends.setData(id,{name,rows:simple,units,categories,...(label==='coach'?{labelKey:label}:{})},true);
  }
+ const deltas=Object.create(null);
+ const deltaRows=d.changes.map(row=>{
+  const item={coach:row.coach};
+  for(const k of [...metrics,kpi]){
+   const rate=pct.includes(k),name=k+' change'+(rate?' (pp)':'');
+   if(Number.isFinite(row[k]))item[name]=row[k]*(rate?100:1);
+   deltas[name]=categories[k];
+  }
+  return item;
+ });
+ SignalTrends.setData('changes',{name:'Usage · change by coach',rows:deltaRows,labelKey:'coach',categories:deltas,notes:['After minus Before for accounts present in both boards. Rate changes are in percentage points.']},true);
  dataPending=false;
 }
 let cached;
@@ -198,7 +209,7 @@ function render(){
  <p>${strong?'Largest observed association • <b>'+strong.key+'</b> (r = '+strong.r.toFixed(2)+', '+strong.n+' pairs).':'Need at least three measured pairs with variation.'} ${config.basis==='changes'?'Uses the chosen non-overlapping Before and After windows.':config.basis==='coaches'&&latest?'Uses the selected After window.':''} Pearson correlations describe association. Small samples, trends and differences in team size can distort ranks.</p>
  <div class="rs-split"><div>${ranks.map(r=>`<button data-focus="${r.key}" class="rs-rank ${focus===r.key?'active':''}"><span>${r.key}</span><i><em style="width:${Math.abs(r.r||0)*100}%;background:${r.r<0?'#ad613b':'#197968'}"></em></i><b>${r.r==null?'—':(r.r>0?'+':'')+r.r.toFixed(2)}</b><small>n ${r.n}</small></button>`).join('')}</div>
  <div><strong>${esc(focus)} × ${kpi}</strong>${scatter(basis,focus,kpi)}</div></div>
- <p>${basis.length<12?'Exploratory • fewer than 12 observations. ':''}The bar shows absolute strength. Select a row to inspect the points.</p><button data-go="analytics">Explore relationships →</button></div>`;
+ <p>${basis.length<12?'Exploratory • fewer than 12 observations. ':''}The bar shows absolute strength. Select a row to inspect the points.</p><button data-rs="correlate">Explore correlations →</button></div>`;
  const isPaired=latest&&prior&&prior.end<latest.date;
  const comparison=`<div class="rs-panel"><h2>Coach comparison</h2><p>${latest?esc(latest.date+' through '+latest.end):'Filtered date range'} · ${isPaired?'Change since '+esc(prior.date)+' through '+esc(prior.end):'Choose two distinct, non-overlapping usage windows for change.'} Select a coach to see matching sessions.</p>
  ${table(['Coach',kpi,'Change',kpi==='Cash'?'Opps':'Jobs','Matching','Share','Calls','Logins','Pages','Activity / login','Link'],people.map(c=>[`<button data-person="${esc(c.coach)}">${esc(c.coach)}</button>`,fmt(c[kpi],kpi),isPaired?sign(diff(c[kpi],c.previous?.[kpi]),kpi):'—',fmt(kpi==='Cash'?c.o:c.j),...[metrics[4],metrics[5],metrics[1],metrics[2],metrics[3],metrics[0]].map(k=>fmt(c[k],k)),esc(c.method||'MyOne')]))}
@@ -240,6 +251,12 @@ function mount(el){
   if(t.dataset.focus){config.focus=t.dataset.focus;render();return}
   if(t.dataset.person!=null){selectedName=t.dataset.person;render();$('#rs-sessions').scrollIntoView({block:'start'});return}
   switch(t.dataset.rs){
+   case 'correlate':{
+    const id=config.basis==='weeks'?'weekly':config.basis;
+    if(!SignalTrends.select(id,'analytics',id==='changes'?kpi+' change (pp)':kpi))
+     return window.signalNotice(id==='changes'?'Choose separate Before and After boards with shared coaches.':'No measured rows for this selection. Widen the filters or choose another source.');
+    return signalNavigate('correlations');
+   }
    case 'history':config.from='';config.to='';update();$('#rs-outcomes').scrollIntoView({block:'start'});break;
    case 'reset':config={...defaults};selectedName='';update();break;
    case 'apply':capture();selectedName='';update();break;
@@ -249,8 +266,20 @@ function mount(el){
   }
  });
 }
-window.SignalResearch={mount,setData(s,u,k,isDemo,reset){
- if(reset){selectedName='';config={...defaults}}
+// Search, pinning and outlier filters redraw the table without reindexing MyOne.
+function syncSelection({selected,filtered},adopt=false){
+ const prior=usage.selected||[];
+ const changed=prior.length!==selected.length||prior.some((id,i)=>id!==selected[i]);
+ usage={...usage,selected};
+ const follow=adopt&&(filtered||config.group==='@selected');
+ if(follow){
+  config.group=filtered?'@selected':'';
+  config.coach='';selectedName='';
+ }
+ if(follow||(changed&&config.group==='@selected')){cached=null;dataPending=true}
+}
+window.SignalResearch={mount,syncSelection,setData(s,u,k,isDemo,reset){
+ if(reset){selectedName='';config={...defaults};SignalTrends.setData('selection',null,true)}
  source=s;usage=u;kpi=k;demo=isDemo;
  aliases=SignalModel.ownerOverrides();
  const {include,rule,exclude,field,confirm}=SignalModel.config;

@@ -466,7 +466,28 @@ function analytics(d,rows){
 
 const roots={},states={tracking:blank(),analytics:blank()};
 function choose(key){view=key;host=roots[key];state=states[key]}
-function reset(key,id){let d=stores.get(id),s=states[key]={...blank(),active:id};let cash=d?.fields.findIndex(f=>/cash|consumer appointment/i.test(f.name));if(cash>=0)s.target=String(cash);if(key===view)state=s}
+const myOneSources=new Set(['weekly','periods','coaches','changes','selection']);
+let preferredKpi='Cash';
+function rateField(d,kpi){
+ return d.fields.findIndex(f=>kpi==='Wipers'?/^wipers(?: change \(pp\))?$/i.test(f.name):/^cash(?: change \(pp\))?$/i.test(f.name));
+}
+function reset(key,id){
+ const d=stores.get(id),s=states[key]={...blank(),active:id};
+ const target=d?(myOneSources.has(id)?rateField(d,preferredKpi):d.fields.findIndex(f=>/cash|consumer appointment/i.test(f.name))):-1;
+ if(target>=0)s.target=String(target);
+ if(key===view)state=s;
+}
+function focusPerformance(kpi){
+ preferredKpi=kpi;
+ const s=states.analytics,d=stores.get(s.active);
+ if(!d||!myOneSources.has(d.id))return;
+ const target=rateField(d,kpi);
+ s.target=target<0?'*':String(target);
+ s.note=target<0?kpi+' is unavailable in this selection. Showing all measured pairs.':'';
+ s.exclude=s.exclude.filter(i=>i!==target);
+ if(s.control===s.target)s.control='';
+ s.pin='';s.branch='';s.filter='';
+}
 function getRows(d,s){
  return d.rows.filter(r=>(!d.weekly||(!s.from||r.t>=toDay(s.from))&&(!s.to||r.t<=toDay(s.to))&&(s.incl||!r.partial)))
 }
@@ -476,8 +497,10 @@ function render(key){
  if(!options.some(d=>d.id===state.active))reset(key,options[0]?.id||'');
  let s=state,d=stores.get(s.active);
  let out=flex((d?sel(options.map(d=>[d.id,d.name]),'active',s.active,'Source'):'')+
+ (key==='analytics'?'<button type="button" data-corr="choose">Saved datasets</button>':'')+
  '<label class="st-upload">Load dated files<input data-key="load" type="file" multiple accept=".xlsx,.xls,.csv"></label>'+
- (d?btn('Download data','dataCSV'):'')+(d?.id==='file'?btn('Remove workbook','remove'):''));
+ (d?btn('Download data','dataCSV'):'')+(d?.id==='file'?btn('Remove workbook','remove'):'')+
+ (key==='analytics'?'<button type="button" data-corr="extra" aria-controls="corrExtras room" aria-expanded="'+!document.getElementById('corrExtras')?.hidden+'">Weekday &amp; group analysis ↓</button>':''));
  if(s.note)out+=note(s.note);
  if(reading&&key===pendingFor)out+='<progress aria-label="Reading workbook"></progress> '+btn('Cancel','cancel');
  else if(pending.length&&key===pendingFor)out+=mapping();
@@ -638,7 +661,7 @@ function act(key,k,v){
  if(k==='field'){s.metric=v;if(s.compare===v)s.compare=''}
  if(k==='go'){
  reset('analytics',s.active);Object.assign(states.analytics,{from:s.from,to:s.to,metric:s.metric,target:String(+s.metric||0),incl:s.incl});
- render('analytics');window.signalNavigate?.('analytics');return
+ render('analytics');window.signalNavigate?.('correlations');return
  }
  if(k==='dataCSV'){csv([['Source',d.name],...d.sources.map(v=>['Sheet',v]),['Observation','Partial',...d.fields.map(f=>f.name+(f.u?' ('+f.u+')':''))],...getRows(d,s).map(r=>[r.label,r.partial,...d.fields.map((_,i)=>r.v[i])])],'Signal-observations');return}
  if(k==='group'){let ids=d.fields.map((f,i)=>f.g===v?i:-1).filter(i=>i!==-1);s.exclude=ids.every(i=>s.exclude.includes(i))?s.exclude.filter(i=>!ids.includes(i)):uniq([...s.exclude,...ids]);s.open=true}
@@ -756,14 +779,26 @@ function mount(trackingRoot,analyticsRoot){
  }
  repaint()
 }
-window.SignalTrends={mount,loadDemo:file=>load([file],'tracking',true),show:render,setData(id,data,defer=false){
+window.SignalTrends={mount,focusPerformance,
+ boardActive:()=>states.analytics.active==='selection'&&stores.has('selection')&&!!roots.analytics&&!roots.analytics.closest('[hidden]'),
+ loadDemo:file=>load([file],'tracking',true),show:render,setData(id,data,defer=false){
  let old=stores.get(id);setData(id,data);
  let d=stores.get(id);if(old&&(!d||old.fields.map(f=>f.name).join('|')!==d.fields.map(f=>f.name).join('|'))){
   for(let k of ['tracking','analytics'])if(states[k].active===id)reset(k,d?id:'');
  }
  if(activeRun?.data===old&&old&&old!==d)stopRun();
  if(lastRun.d?.id===id)lastRun={};
- if(!defer)repaint()
-},select(id,key='analytics'){if(stores.has(id)&&['analytics','tracking'].includes(key)){reset(key,id);render(key)}}};
+ if(!defer)repaint();
+  return !!d;
+ },select(id,key='analytics',field){
+  const d=stores.get(id);if(!d||!['analytics','tracking'].includes(key))return false;
+  reset(key,id);
+  if(field&&key==='analytics'){
+   const target=d.fields.findIndex(f=>f.name===field);
+   states[key].target=target<0?'*':String(target);
+   if(target<0)states[key].note=field+' is unavailable in this selection. Showing all measured pairs.';
+  }
+  render(key);return true;
+ }};
 })();
 

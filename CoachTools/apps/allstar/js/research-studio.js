@@ -85,13 +85,25 @@ const paths={
 const icon=k=>'<svg class="ri-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+paths[k]+'"/></svg>';
 paths.activity=paths.chart;
 paths.modules='M3 4h6v6H3z M15 14h6v6h-6z M9 7h6v7 M3 17h7 M6.5 13.5v7';
-function openStudy(seed){
- const ticket=++version,view=scope();resetNavigation();
- frame('<section id="study-lab"></section>','','modules');
- return window.AllStarStudyView.mount($('#study-lab'),{heads,mapping,sources,rows:I.rows,visible:allStarGlobalScopeMatcher(),upload:button('upload','Update Data'),
-   current:()=>ticket===version&&scope()===view&&modal.classList.contains('open')},seed);
+const coaching=window.AllStarCoachingStudies;
+function openStudy(seed){return openCoaching('builder',seed)}
+function openCoaching(mode='overview',seed={}){
+ const ticket=++version,view=scope();
+ if(pageName()==='saved'){remember();api()?.embed?.(null)}
+ else resetNavigation();
+ frame(`<section id="cw" aria-label="Coachings &amp; Correctives">
+ <div class="cw-heading"><h1>Coachings &amp; Correctives</h1>
+ <div class="cw-switch" role="group" aria-label="Coaching research tools">
+ <button type="button" data-cw-mode="overview" aria-controls="ca">${icon('chart')}Compare coaches</button>
+ <button type="button" data-cw-mode="builder" aria-controls="study-lab">${icon('modules')}Study Builder</button>
+ </div><button type="button" data-cw="library">${icon('saved')}Saved studies <span></span></button></div>
+ <div id="cw-message" role="status" hidden></div>
+ <section id="ca" hidden></section><section id="study-lab" hidden></section></section>`,'','activity');
+ return coaching.mount($('#cw'),{heads,mapping,sources,rows:I.rows,visible:allStarGlobalScopeMatcher(),upload:button('upload','Update Data'),
+  library:key=>key?action('locateStudy',key):enterLibrary('coaching'),
+  current:()=>ticket===version&&scope()===view&&modal.classList.contains('open')},mode,seed);
 }
-const navigation=[['home','New research'],['modules','Study Builder'],['activity','Coachings & correctives'],['office','Back Office'],['saved','Library'],['types','Coaching types'],['classic','Advanced tools']];
+const navigation=[['home','New research'],['activity','Coachings & Correctives'],['office','Back Office'],['saved','Library'],['types','Coaching types'],['classic','Advanced tools']];
 const history=[],advancedSelection=new Set();
 let office;
 function openOffice(restore=false){
@@ -235,7 +247,7 @@ function captureTerms(value){
 }
 function home(){
   version++;resetNavigation();
-  frame(quickStart()+'<div class="ca-launch">'+icon('modules')+'<div><b>Build your own study</b><p>Connect two sources by person, ID or week. Compare any coaching counts or add an undated roster.</p></div>'+button('modules','Open Study Builder →')+'</div><div class="ca-launch">'+icon('chart')+'<div><b>How often do correctives follow coaching?</b><p>Compare sessions, weekly trends and warnings per 100 coachings by coach.</p></div>'+button('activity','Compare coaches →')+'</div>'+draftButtons()+'<h2>Build a study</h2><p>Choose any source, add a workbook, or open the advanced tools.</p><div class="ri-cards">'+modes.map(([k,t,d],i)=>'<button data-act="start" data-i="'+k+'"><b>'+['#','◎','↗','∿','⇄','⋯'][i]+'</b><strong>'+t+'</strong><span>'+d+'</span></button>').join('')+'</div><h2>Recent studies</h2>'+recent(),button('types','Manage coaching types'),'home');
+  frame(quickStart()+'<div class="ca-launch">'+icon('chart')+'<div><b>Coachings &amp; Correctives</b><p>Compare weekly activity and warnings by coach. Open Study Builder to test milestones, match by week or add an undated roster.</p></div>'+button('activity','Compare coaches →')+button('modules','Study Builder')+'</div>'+draftButtons()+'<h2>Guided questions</h2><p>Choose any source, add a workbook, or open the advanced tools.</p><div class="ri-cards">'+modes.map(([k,t,d],i)=>'<button data-act="start" data-i="'+k+'"><b>'+['#','◎','↗','∿','⇄','⋯'][i]+'</b><strong>'+t+'</strong><span>'+d+'</span></button>').join('')+'</div><h2>Recent studies</h2>'+recent(),button('types','Manage coaching types'),'home');
 }
 function dimensions(){
   return [['overall','All people'],['rep',q.personMode==='user'&&!q.peopleName?'Username':'Representative'],['entry','Individual row'],['coach','Most recent coach'],['manager','Manager'],['org','Organization'],['group','Research group'],['type',scoring()?'Phrase':'Matched coaching type'],['date','Date'],['week','Reporting week'],['month','Month'],
@@ -2074,9 +2086,32 @@ function savedEntries(){
   const favorites=new Set(read('advancedStars'));
   const studies=read('items').map(item=>({item,kind:'study',id:item.id,title:item.q.title,folder:item.q.folder||'General',source:I.label(item.q.source),star:item.star,updated:item.updated}));
   const advanced=(state.researchItems||[]).map(item=>({item,kind:'advanced',id:item.id,title:item.title||'Untitled research',folder:item.questionKind||item.outputType||'Analysis',source:I.label(item.source),star:favorites.has(item.id),updated:Date.parse(item.renderedResult?.renderedAt)||0}));
-  return [...studies,...advanced];
+  const joint=(coaching?.list()||[]).map(item=>{
+    const c=item.config;
+    const source=item.kind==='builder'?[c.a.source,c.b.source,c.lookup.enabled&&c.lookup.source].filter(Boolean).map(s=>{
+     try{return I.label(s)||s}catch{return String(s)}
+    }).join(' → '):'Documented Coaching + Checklist';
+    return {item,kind:'study',coaching:true,id:item.id,title:item.name,folder:item.folder,source,star:item.star,updated:item.updated,
+      tags:'Coachings Correctives '+item.description+' '+(item.kind==='builder'?'Study Builder '+(c.counts||''):[c.opts.terms,c.opts.incident,c.opts.level].join(' '))};
+  });
+  return [...studies,...joint,...advanced];
+}
+function coachingCard(entry){
+ const {item,id:key,title,source,folder,star}=entry;
+ const stamped=item.updated?'Saved '+savedTime(item.updated):'Saved setup';
+ const type=item.kind==='builder'?'Study Builder':'Coach comparison';
+ return `<article class="ri-study" data-study="${html(key)}" data-kind="study" data-coaching="${item.kind}">
+   <div class="ri-card-top"><span>${icon(item.kind==='builder'?'modules':'chart')}${type}</span>
+    <button type="button" class="ri-star" data-act="coachingStar" data-i="${html(key)}" aria-pressed="${star}" aria-label="${star?'Unfavorite ':'Favorite '}${html(title)}">${icon('star')}</button></div>
+   <h3>${html(title)}</h3><p>${html(source)} · ${html(folder)}</p>
+   <div class="ri-run-info"><span>${item.kind==='builder'?html(item.description):'Current data view'}</span><small>${icon('clock')}${html(stamped)}</small></div>
+   <div class="ri-actions">${button('coachingRun','Run','primary',key)}${button('coachingOpen',item.kind==='builder'?'Edit':'Open study','',key)}</div>
+   <details><summary>Study options</summary><div class="ri-options-list"><p>Uses the current MyOne data view. Reattach any external sheets before running.</p>
+    ${button('coachingCopy','Use as template','',key)}${button('coachingRemove','Delete','ri-delete',key)}</div></details>
+  </article>`;
 }
 function studyCard(entry){
+  if(entry.coaching)return coachingCard(entry);
   const {kind,item,id:key,star,title,source,folder}=entry,advanced=kind==='advanced';
   const runs=advanced?[]:item.runs.filter(r=>r.scope===scope()),latest=advanced?null:currentRun(item);
   const saved=advanced?item.renderedResult:latest;
@@ -2102,14 +2137,16 @@ function recent(){
 }
 function refreshShelf(){
   const target=$('#ri-shelf');if(!target||pageName()!=='saved')return;
+  const marked=target.querySelector('.ri-just-saved')?.dataset.study;
   const all=savedEntries(),query=E.fold(libraryQuery).split(' ');
-  const matches=all.filter(r=>query.every(word=>E.fold([r.title,r.source,r.folder,r.kind].join(' ')).includes(word)));
-  const fits=(r,k)=>k==='all'||k===r.kind||k==='favorites'&&r.star;
+  const matches=all.filter(r=>query.every(word=>E.fold([r.title,r.source,r.folder,r.kind,r.tags].join(' ')).includes(word)));
+  const fits=(r,k)=>k==='all'||k===r.kind||k==='coaching'&&r.coaching||k==='favorites'&&r.star;
   const shown=matches.filter(r=>fits(r,libraryFilter)).sort((a,b)=>Number(!!b.star)-Number(!!a.star)||b.updated-a.updated);
-  $('#ri-filters').innerHTML=[['all','All'],['study','Studies'],['advanced','Advanced'],['favorites','Favorites']].map(([k,l])=>
+  $('#ri-filters').innerHTML=[['all','All'],['study','Studies'],['coaching','Coachings & Correctives'],['advanced','Advanced'],['favorites','Favorites']].map(([k,l])=>
     '<button type="button" data-act="filter" data-i="'+k+'" aria-pressed="'+(libraryFilter===k)+'">'+l+' <span>'+matches.filter(r=>fits(r,k)).length+'</span></button>').join('');
   target.innerHTML=shown.slice(0,libraryLimit).map(studyCard).join('')||
     '<div class="ri-empty">'+icon('saved')+'<h3>'+(libraryQuery?'No matches':libraryFilter==='favorites'?'No favorites yet':'Nothing saved here yet')+'</h3><p>'+(libraryQuery?'Try a different name, folder or source.':libraryFilter==='favorites'?'Use the star on any card to pin it here.':'Create a study or use the advanced editor above.')+'</p>'+button(libraryQuery?'resetSearch':'home',libraryQuery?'Clear search':'New research')+'</div>';
+  if(marked)for(const card of target.querySelectorAll('[data-study]'))if(card.dataset.study===marked)card.classList.add('ri-just-saved');
   $('#ri-more').innerHTML=shown.length>libraryLimit?button('moreStudies','Show more · '+(shown.length-libraryLimit)+' remaining'):'';
   for(const key of advancedSelection)if(!all.some(r=>r.kind==='advanced'&&r.id===key))advancedSelection.delete(key);
   $('#ri-advanced-tools').hidden=!['all','advanced'].includes(libraryFilter);
@@ -2328,13 +2365,18 @@ async function action(a,i,fromHistory=false){
     case 'resetNames':delete q.nameDecisions;lastKey='';cache.clear();return edit();
     case 'resume':q=clone(drafts().find(d=>d.q.id===i).q);result=null;lastKey='';return edit();
     case 'modules':captureTerms();return openStudy({terms:quick.terms.join(', ')});
-    case 'activity':{
-      const ticket=++version,view=scope();
-      resetNavigation();
-      frame('<section id="ca"></section>','','activity');
-      return window.AllStarCoachingActivity.mount($('#ca'),{heads,mapping,rows:I.rows,openStudy,upload:button('upload','Update Data'),
-        current:()=>ticket===version&&scope()===view&&modal.classList.contains('open')});
+    case 'activity':
+      if(pageName()==='activity')return $('#cw [data-cw-mode=overview]')?.click();
+      if(pageName()==='home')captureTerms();
+      return openCoaching('overview',{terms:pageName()==='home'?quick.terms.join(', '):''});
+    case 'coachingOpen':case 'coachingRun':case 'coachingCopy':{
+      const entry=coaching.find(i);
+      if(!entry)return notice('This saved setup is no longer available.');
+      return openCoaching(entry.kind,{entry,run:a==='coachingRun',copy:a==='coachingCopy'});
     }
+    case 'coachingStar':case 'coachingRemove':
+      if(coaching.edit(i,a==='coachingStar'?'star':'remove'))return pageName()==='home'?home():refreshShelf();
+      return;
     case 'fastQuestion':captureTerms();quick.intent=i;return updateQuick();
     case 'fastAdd':captureTerms(i);return updateQuick(true);
     case 'fastRemove':quick.terms.splice(+i,1);captureTerms();return updateQuick(true);
@@ -2403,7 +2445,7 @@ async function action(a,i,fromHistory=false){
     case 'save':return save();
     case 'locateStudy':{
       enterLibrary('study');
-      libraryLimit=Math.max(libraryLimit,items.length);refreshShelf();
+      libraryLimit=Math.max(libraryLimit,savedEntries().length);refreshShelf();
       const card=[...host.querySelectorAll('#ri-shelf [data-study]')].find(el=>el.dataset.study===i);
       if(card){
         card.classList.add('ri-just-saved');card.scrollIntoView({block:'center'});
@@ -2620,11 +2662,12 @@ window.addEventListener('message',async e=>{
   if(parent===window||e.source!==parent||e.data?.type!=='coachtools:open-view')return;
   const page=e.data.page;
   const routes={study:'nth','study-week':'same','study-profile':'profile','study-prior':'prior'};
-  if(!Object.hasOwn(routes,page)&&!['activity','research'].includes(page))return;
+  if(!Object.hasOwn(routes,page)&&!['activity','research','study-library'].includes(page))return;
   try{if(typeof startAllStar==='function')await startAllStar()}catch(_){}
   if(modal.classList.contains('open')&&pageName()!=='home')return;
   if(Object.hasOwn(routes,page))return openStudy({mode:routes[page]});
   home();
+  if(page==='study-library')return enterLibrary('study');
   if(page==='activity')host.querySelector('[data-act=activity]')?.click();
 });
 window.AllStarStudio={home,classic,syncAdvanced,advancedEditor,storeChart,resolveChart};

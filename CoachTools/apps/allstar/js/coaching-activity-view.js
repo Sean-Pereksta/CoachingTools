@@ -45,14 +45,27 @@ function exportCSV(title,records){
  const url=URL.createObjectURL(new Blob([output],{type:'text/csv;charset=utf-8'}));
  const a=document.createElement('a');a.href=url;a.download=title+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);
 }
-async function mount(node,api){
+async function mount(node,api,seed={}){
  const find=selector=>node.querySelector(selector),opts={weeks:4,split:'',days:30,linked:false,confirm:false,terms:'',incident:'',level:'',coach:'',links:{}};
+ let selected=seed.copy?'':seed.entry?.id||'',titleText=seed.entry?seed.entry.name+(seed.copy?' copy':''):'';
+ const saved=seed.entry?.config;
+ opts.terms=seed.terms||'';
+ if(saved?.opts){
+  for(const key of ['weeks','split','days','linked','terms','incident','level']){
+   if(Object.hasOwn(saved.opts,key)&&typeof saved.opts[key]===typeof opts[key])opts[key]=saved.opts[key];
+  }
+  if(saved.opts.links&&typeof saved.opts.links==='object')opts.links={...saved.opts.links};
+ }
  let data,current,aggregate,revision=0,measure='sessions',limit=100,sort='sessions',direction=-1,search='',filterList;
  const source={coaching:'documented_coaching',corrective:'checklist'},headers={},cols={},raw={};
  const labels={coaching:'Documented Coaching',corrective:'Checklist'};
  for(const [k,v] of Object.entries(source)){
    headers[k]=api.heads(v);
    cols[k]=A.fields(headers[k],k,api.mapping(v));
+   for(const key of Object.keys(cols[k])){
+    const field=saved?.cols?.[k]?.[key];
+    if(field===''||headers[k].includes(field))cols[k][key]=field;
+   }
    raw[k]=api.rows(v);
  }
  const live=()=>node.isConnected&&api.current();
@@ -66,10 +79,10 @@ async function mount(node,api){
     '<p>A record ID counts once. Without one, matching people, date, owner, type and text count once. Verify coincident sessions in the source.</p><div id="ca-audit"></div></details>';
  }
  function render(){
-  node.innerHTML='<div class="ca-title"><div><small>ALL-STAR RESEARCH</small><h1>Coachings & correctives</h1></div>'+button('export','Export comparison')+'</div>'+
+  node.innerHTML='<div class="ca-title"><div><strong>'+esc(titleText||'Weekly comparison')+'</strong><small>Track coaching volume, warnings and changes by coach.</small></div><div>'+button('save','Save to Library')+button('export','Export comparison')+'</div></div>'+
    '<section class="ca-options">'+
     '<div class="ca-fields">'+select('weeks','Each period',ranges.map(w=>[w,interval(w)]),opts.weeks)+
-    '<label>After starts<input type="date" data-ca="split" value="'+opts.split+'"></label>'+
+    '<label>After starts<input type="date" data-ca="split" value="'+esc(opts.split)+'"></label>'+
     '<label>Coaching phrases<input type="search" data-ca="terms" placeholder="Any description" value="'+esc(opts.terms)+'"></label>'+
     select('level','Corrective',['',['Verbal','Verbal'],['Written','Written'],['Final','Final']].map(x=>x||['','All warnings']),opts.level)+
     '<label>Incident keywords<input type="search" data-ca="incident" placeholder="Any incident" value="'+esc(opts.incident)+'"></label>'+button('apply','Apply','','primary')+'</div>'+
@@ -103,6 +116,11 @@ async function mount(node,api){
     opts[key]=el.type==='checkbox'?el.checked:['weeks','days'].includes(key)?+el.value:el.value.trim();
   }
  }
+ function filters(){
+  controls();if(find('[data-ca=split]')?.dataset.auto==='1')opts.split='';
+  return {mode:'nth',terms:opts.terms,incident:opts.incident,level:opts.level,days:opts.days};
+ }
+ api.registerFilters(filters);
  function sourceNotes(){
   const describe=d=>!d.input?'Not loaded':d.lo==null?'No dates':range(d.lo,d.hi);
   return '<div class="ca-note">Coaching dates · '+describe(data.coaching)+' &nbsp; / &nbsp; Checklist dates · '+describe(data.corrective)+
@@ -258,7 +276,15 @@ async function mount(node,api){
    const b=e.target.closest('[data-ca-action]');if(!b||b.closest('.ca-modal'))return;
    const {caAction:key,value}=b.dataset;
    if(key==='export')return csv();
-   if(key==='milestones'){controls();return api.openStudy({mode:'nth',terms:opts.terms,incident:opts.incident,level:opts.level,days:opts.days})}
+   if(key==='milestones')return api.openStudy(filters());
+   if(key==='save'){
+    filters();
+    const config={opts:{...opts,coach:'',confirm:false},cols};
+    api.save('overview',config,selected,titleText||'Coach comparison'+(opts.terms?' · '+opts.terms:''),entry=>{
+     selected=entry.id;titleText=entry.name;
+     find('.ca-title strong').textContent=entry.name;
+    });return;
+   }
    if(key==='fields'){const box=find('.ca-source');box.open=true;box.scrollIntoView({block:'nearest'});return}
    if(key==='apply')return apply();
    if(key==='latest'){opts.split='';opts.confirm=false;find('[data-ca=split]').dataset.auto='1';return apply()}
@@ -275,7 +301,7 @@ async function mount(node,api){
  };
  function failure(error){if(error.name!=='AbortError'&&live())find('#ca-status').textContent='Check your data fields. '+error.message}
  render();
- try{await refresh()}catch(error){failure(error)}
+ try{await refresh();if(seed.run&&live())find('#ca-results')?.scrollIntoView({block:'start'})}catch(error){failure(error)}
 }
 root.AllStarCoachingActivity={mount};
 })(window);

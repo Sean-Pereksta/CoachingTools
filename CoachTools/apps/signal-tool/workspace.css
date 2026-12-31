@@ -32,6 +32,17 @@
 .seg button.is-on,.seg [data-kpi="Cash"].is-on{background:#105bd2}
 .bar button:hover{background:#eaf2ff}.bar .is-on:hover{background:#144aa6}
 #room{height:calc(100% - 55px)}
+#analytics:has(#corrExtras:not([hidden])){padding-bottom:12px}
+#corrExtras{border-top:1px solid #bacce2;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:22px;padding:16px 0 2px;scroll-margin-top:62px}
+#corrExtras strong{font-size:17px}#corrExtras span{display:block;color:#506789;font-size:13px;margin-top:4px}
+#corrReturn{color:#104fbc;background:#fff;border-color:#becee5}
+#analysisMount [data-corr="extra"]{margin-left:auto;color:#1153b7;background:transparent;border-color:transparent;font-size:13px}
+#analysisMount [data-corr="extra"]:hover{text-decoration:underline}
+body[data-tab="correlations"] #room{height:max(540px,calc(100% - 156px));border-top:1px solid #d6e1f0}
+#corrPicker select{display:block;width:100%;margin:6px 0 14px}
+#corrPicker label{display:block;font-weight:600;font-size:13px}
+#corrPicker p{font-size:13px;color:#486380}
+@media(max-width:750px){#analysisMount [data-corr="extra"]{margin-left:0}}
 .pane[aria-busy=true]{visibility:hidden}
 #loadState{padding:7px 18px;background:#e2efff;color:#133c73;display:flex;align-items:center;gap:14px;font-size:12px}
 #loadState progress{margin-left:auto;height:7px;accent-color:#155ed0}

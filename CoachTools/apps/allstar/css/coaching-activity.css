@@ -54,3 +54,40 @@
 
 #ca #ca-search{width:180px;min-height:33px;padding:6px 10px;color:#163961;border:1px solid #c6d5ea;border-radius:8px;font-size:12px}
 #ca [hidden]{display:none!important}
+
+/* One workspace, two complementary ways to study coaching. */
+#cw{max-width:1550px;margin-inline:auto}
+#cw .cw-heading{display:flex;align-items:center;gap:10px 18px;flex-wrap:wrap;margin:0 0 18px;border-bottom:1px solid #cfdded;padding:0 0 15px}
+#cw .cw-heading h1{font-size:clamp(21px,2vw,27px);margin:0 auto 0 0;letter-spacing:-.75px;color:#102649}
+#cw .cw-switch{display:inline-flex;gap:2px;padding:4px;background:#e1eaf7;border-radius:12px;flex-wrap:wrap}
+#cw .cw-heading button{display:inline-flex;align-items:center;gap:7px;font-size:13px;padding:8px 12px;margin:0;color:#264c77}
+#cw .cw-heading .ri-icon{width:17px;height:17px}
+#cw .cw-switch button{background:none;border:none}
+#cw .cw-switch button:hover{background:#f4f8ff}
+#cw .cw-switch button[aria-pressed=true]{background:#145bd1;color:white;box-shadow:0 2px 4px #0b336c22}
+#cw .cw-heading button span{padding:0 6px;border-radius:5px;background:#e3efff;color:#114fa5;font-size:12px}
+#cw :is(.sl-head,.ca-title) strong{display:block;font-size:16px;color:#112849;overflow-wrap:anywhere}
+#cw :is(.sl-head,.ca-title)>div:first-child{flex:1 1 190px}
+#cw :is(#study-lab,#ca) :is(.sl-head,.ca-title)>div>small{display:block;font-size:12px;font-weight:450;letter-spacing:0;color:#4e617b}
+#cw .sl-head>div:last-child{display:flex;align-items:center;flex-wrap:wrap;gap:5px}
+#cw-message{padding:8px 14px;margin-bottom:12px;background:#e2f3f0;color:#115c51;border-radius:9px;font-weight:600;font-size:13px}
+#cw-message button{padding:3px 8px;font-size:12px}
+#cw .cw-dialog{width:min(465px,94vw);color:#142e50;border:1px solid #c4d5ed;border-radius:17px;box-shadow:0 16px 90px #03183047;padding:24px;background:white;max-height:90vh;overflow:auto}
+#cw .cw-dialog::backdrop{background:#071d3d70}
+#cw .cw-dialog h2{font-size:20px}
+#cw .cw-dialog p{font-size:13px}
+#cw .cw-dialog label{margin:14px 0}
+#cw .cw-dialog [role=alert]{color:#9a321e}
+#cw .cw-dialog .ri-actions{justify-content:flex-end}
+#ri .ri-study[data-coaching] .ri-card-top span{color:#144f9d}
+#ri .ri-study[data-coaching] .ri-options-list p{font-size:12px}
+@media(max-width:940px){
+ #cw .cw-heading h1{flex-basis:100%}
+ #cw .cw-heading button{font-size:12px;padding:7px 9px}
+ #cw .cw-heading{gap:8px}
+}
+@media(max-width:600px){
+ #cw .cw-switch{display:flex;width:100%}
+ #cw .cw-switch button{flex:1 1 108px;justify-content:center}
+ #cw .cw-heading .cw-switch .ri-icon{display:none}
+}

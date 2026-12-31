@@ -24,8 +24,7 @@ const modes=[['nth','After a selected count','Compare outcomes after event 3, 4 
 const groups=[['coach','Coach'],['person','Person or key'],['all','Overall'],['day','Date'],['week','Week'],['month','Month'],['year','Year'],['column','Another field']];
 const filters=[['any','Contains any'],['all','Contains all'],['is','Equals any'],['isnot','Does not equal'],['exclude','Excludes'],['filled','Has a value'],['empty','Is blank'],['gte','At least'],['lte','At most'],['gt','Greater than'],['lt','Less than']];
 const kinds=[['warning','Corrective warning'],['event','Any matching event'],['count','Count rows'],['unique','Count distinct values'],['sum','Total'],['mean','Average'],['ratio','Rate from counts'],['percent','Average rate (0.45 or 45%)'],['points','Average rate (45 means 45%)'],['median','Median'],['min','Minimum'],['max','Maximum']];
-const savedKey='allStar.modular.studies.1';
-function library(){try{const list=JSON.parse(localStorage.getItem(savedKey)||'[]');return Array.isArray(list)?list.filter(entry=>entry?.name&&entry?.config?.a&&entry?.config?.b&&entry.config.lookup&&modes.some(([k])=>k===entry.config.mode)):[]}catch{return []}}
+const library=()=>root.AllStarCoachingStudies.list('builder');
 function csv(name,rows){
  const field=x=>{const s=String(x??'');return '"'+(typeof x==='string'&&/^\s*[+=@-]/.test(s)?"'":'')+s.replace(/"/g,'""')+'"'};
  const blob=new Blob(['\ufeff',rows.map(row=>row.map(field).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'});
@@ -33,6 +32,7 @@ function csv(name,rows){
 }
 function mount(node,api,seed={}){
  const $=s=>node.querySelector(s),live=()=>node.isConnected&&api.current();
+ let selected='',titleText='';
  let q={sheetRows:{}},result,study,ticket=0,issues=[],notice='',search='',limit=75,open=new Set(),dir=-1,sort=0;
  const candidates=()=>{
   const m=new Map();
@@ -78,6 +78,18 @@ function mount(node,api,seed={}){
   if(seed.level)q.b.warning=seed.level;
   if(seed.days&&q.b.source==='checklist')q.before=q.after=q.lookback=+seed.days;
   autoLink();open.clear();notice='';issues=[];clearResults();
+ }
+ function restore(entry,copy=false){
+  init(entry.config.mode);
+  const config=clone(entry.config),defaults=q;
+  q={...defaults,...config,confirm:false};
+  for(const k of ['a','b','lookup']){
+   const values=config[k]||{};
+   q[k]={...defaults[k],...values,filters:Array.isArray(values.filters)?values.filters.filter(x=>x&&typeof x.field==='string'&&typeof x.op==='string'):[]};
+  }
+  q.sheetRows=config.sheetRows&&typeof config.sheetRows==='object'?config.sheetRows:{};
+  selected=copy?'':entry.id;titleText=entry.name+(copy?' copy':'');
+  notice='Loaded '+entry.name+'. Review the fields before running.';
  }
  function clearResults(){ticket++;result=null;study=null;search='';limit=75;dir=-1;sort=0}
  function options(s){const list=candidates();if(s&&!list.some(([id])=>id===s))list.unshift([s,s+' · attach again']);return list}
@@ -169,10 +181,10 @@ function mount(node,api,seed={}){
   return 'Count '+src+' records for '+link+' from the start of the selected history. Compare '+dst+' for '+p.before+' '+p.unit+' before and '+p.after+' after event numbers '+names+'. Exclude the event '+(p.unit==='weeks'?'week':'day')+'.';
  }
  function render(){
-  const saved=library();
-  node.innerHTML='<div class="sl-head"><div><small>ALL-STAR RESEARCH</small><h1>Build a study</h1></div><div>'+
-   '<label class="sl-file">Attach workbook<input type="file" multiple accept=".xlsx,.xls,.csv" data-sl-files></label> '+api.upload+' '+button('save','Save setup')+' '+button('runTop','Run study','','primary')+'</div></div>'+
-   (saved.length?line(select('reuse','Saved setups',[['','Choose a saved study'],...saved.map((r,i)=>[i,r.name])],''),button('forget','Remove saved setup','','sl-link')):'')+
+  const saved=library(),chosen=saved.findIndex(r=>r.id===selected);
+  node.innerHTML='<div class="sl-head"><div><strong>'+esc(titleText||'New study')+'</strong><small>Connect sources, choose a time window and test an outcome.</small></div><div>'+
+   '<label class="sl-file">Attach workbook<input type="file" multiple accept=".xlsx,.xls,.csv" data-sl-files></label> '+api.upload+' '+button('save','Save to Library')+' '+button('runTop','Run study','','primary')+'</div></div>'+
+   (saved.length?line(select('reuse','Open from Library',[['','Choose a saved study'],...saved.map((r,i)=>[i,r.name+' · '+r.folder])],chosen<0?'':chosen),chosen<0?'':button('forget','Remove from Library','','sl-link')):'')+
    '<div class="sl-modes">'+modes.map(([k,label,text])=>'<button type="button" data-sl="mode" data-v="'+k+'" aria-pressed="'+(q.mode===k)+'"><b>'+esc(label)+'</b><small>'+esc(text)+'</small></button>').join('')+'</div>'+
    milestoneNumbers()+'<div class="sl-parts">'+eventPart('a')+eventPart('b')+'</div>'+setup()+
    '<div class="sl-run"><p>'+esc(explain(q))+'</p>'+button('reset','Reset')+button('run','Run study →','','primary')+'</div>'+
@@ -398,7 +410,7 @@ function mount(node,api,seed={}){
   if(k==='reuse'){
    if(v==='')return;
    const saved=library()[+v];if(!saved)return;
-   q=clone(saved.config);notice='Loaded '+saved.name+'. Review the fields before running.';clearResults();render();$('[data-sl-key=reuse]').value=v;return;
+   restore(saved);render();return;
   }
   const [branch,key]=k.split('.');
   if(branch==='header'){
@@ -465,21 +477,15 @@ function mount(node,api,seed={}){
   if(k==='more'){limit+=75;drawRows();return}
   if(k==='evidence')return evidence(v);
   if(k==='export')return exportResults();
-  if(k==='save'||k==='forget'){
-   const all=library();
-   if(k==='forget'){
-    const val=$('[data-sl-key=reuse]')?.value;
-    if(!val||!all[+val]||!confirm('Remove “'+all[+val].name+'” from saved setups?'))return;
-    all.splice(+val,1);notice='Saved setup removed.';
-   }else{
-    const name=prompt('Name this study setup. Records are never saved with it.',modes.find(m=>m[0]===q.mode)[1])?.trim();if(!name)return;
-    const old=all.findIndex(r=>r.name===name);
-    if(old>=0&&!confirm('Update the saved setup “'+name+'”?'))return;
-    if(old>=0)all.splice(old,1);
-    all.unshift({name,config:{...q,confirm:false}});notice='Saved '+name+' on this device.';
-   }
-   try{localStorage.setItem(savedKey,JSON.stringify(all))}catch{notice='Local storage is unavailable. Export the results to keep a copy.'}
-   remember();render();if(result)draw();return;
+  if(k==='save'){
+   remember();
+   api.save('builder',q,selected,titleText||modes.find(m=>m[0]===q.mode)[1],entry=>{
+    selected=entry.id;titleText=entry.name;notice='Saved to Research Library.';render();if(result)draw();
+   });return;
+  }
+  if(k==='forget'){
+   if(!selected||!root.AllStarCoachingStudies.edit(selected,'remove'))return;
+   selected='';titleText='';notice='Removed from Research Library.';api.refresh();remember();render();if(result)draw();return;
   }
   remember();clearResults();q.confirm=false;notice='';
   if(k==='mode'){
@@ -488,7 +494,7 @@ function mount(node,api,seed={}){
    if(v==='prior'&&!['warning','event'].includes(q.b.kind))q.b.kind='event';
    if(v==='same')q.period='week';
   }
-  if(k==='reset')init(q.mode);
+  if(k==='reset'){selected='';titleText='';init(q.mode)}
   if(k==='toggle'){
    const nums=new Set(String(q.counts).split(/[,;|\s]+/).filter(Boolean).map(Number).filter(Number.isSafeInteger));
    if(nums.has(+v))nums.delete(+v);else nums.add(+v);
@@ -499,7 +505,8 @@ function mount(node,api,seed={}){
   if(k==='removeRule'){const [id,i]=v.split(':');q[id].filters.splice(+i,1)}
   render();
  };
- init(seed.mode||'nth');render();
+ if(seed.entry)restore(seed.entry,seed.copy);else init(seed.mode||'nth');
+ render();if(seed.run)run();
 }
 root.AllStarStudyView={mount};
 })(window);
